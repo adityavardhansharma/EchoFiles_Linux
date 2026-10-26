@@ -21,6 +21,7 @@
 //! cli = true                  # off: `ef` refuses to run
 //! skill = false               # EchoFiles skill linked into global agent skill folders
 //! gdrive = false              # let `ef` search Google Drive (separate from [cloud] index)
+//! phone = false               # let `ef phone photos` copy photos from a paired phone
 //!
 //! [appearance]
 //! density = "default"         # "compact", "default" or "comfortable"
@@ -201,11 +202,14 @@ pub struct Agents {
     /// `ef` may search Google Drive. Separate from `[cloud] index`: it never follows it,
     /// and `ef` searches Drive only when both are on.
     pub gdrive: bool,
+    /// `ef phone photos` may copy photos and videos from a paired phone. Off until the
+    /// user turns it on: it hands personal pictures to whatever runs `ef`.
+    pub phone: bool,
 }
 
 impl Default for Agents {
     fn default() -> Self {
-        Agents { cli: true, skill: false, gdrive: false }
+        Agents { cli: true, skill: false, gdrive: false, phone: false }
     }
 }
 
@@ -454,6 +458,12 @@ pub fn state_dir() -> PathBuf {
 /// `$XDG_CONFIG_HOME/echofiles/rclone` — EchoFiles' own rclone config (never the user's).
 pub fn cloud_rclone_dir() -> PathBuf {
     config_dir().join("rclone")
+}
+
+/// `$XDG_CACHE_HOME/echofiles/phone` — photos `ef phone photos` copied, one folder per
+/// phone, laid out like the phone's storage.
+pub fn phone_cache_dir() -> PathBuf {
+    xdg("XDG_CACHE_HOME", ".cache").join("echofiles/phone")
 }
 
 /// `$XDG_CACHE_HOME/echofiles/rclone` — rclone's cache of opened Drive files.

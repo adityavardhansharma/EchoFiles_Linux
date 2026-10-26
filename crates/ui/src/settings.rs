@@ -79,6 +79,7 @@ pub enum SettingsMsg {
     ShowCloud(bool),
     /// `ef` may search Google Drive (separate from Drive's index switch).
     AgentsDrive(bool),
+    AgentsPhone(bool),
     Reveal(PathBuf),
     Saved(Result<(), String>),
 }
@@ -349,6 +350,10 @@ impl App {
             }
             SettingsMsg::AgentsDrive(on) => {
                 self.settings.agents.gdrive = on;
+                self.save_settings()
+            }
+            SettingsMsg::AgentsPhone(on) => {
+                self.settings.agents.phone = on;
                 self.save_settings()
             }
             SettingsMsg::Density(d) => {
@@ -846,6 +851,12 @@ impl App {
                     "Separate from Google Drive's index switch: turning on the index never lets agents see Drive, and this never turns the index on. ef searches Drive only when both are on.",
                     !a.cli,
                     w::switch(p, a.gdrive, a.cli.then(|| Box::new(|b| Message::Settings(SettingsMsg::AgentsDrive(b))) as Box<dyn Fn(bool) -> Message>)),
+                ),
+                self.setting_with(
+                    "Let ef fetch phone photos",
+                    "ef phone photos copies recent photos and videos from your paired phone (today, the last 5…) into EchoFiles' cache and prints where they are, so agents can look at them. Off: ef can't see your phone's photos at all.",
+                    !a.cli,
+                    w::switch(p, a.phone, a.cli.then(|| Box::new(|b| Message::Settings(SettingsMsg::AgentsPhone(b))) as Box<dyn Fn(bool) -> Message>)),
                 ),
             ],
         ));
