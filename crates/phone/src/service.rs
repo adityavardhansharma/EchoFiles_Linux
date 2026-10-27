@@ -1,6 +1,7 @@
 //! Discovery, links and packets.
 //!
-//! Connection set-up, as KDE Connect does it: whoever hears the other's UDP identity opens
+//! Connection set-up (the KDE Connect protocol, version 8, which the link is built on):
+//! whoever hears the other's UDP identity opens
 //! the TCP connection, sends its identity in plain text and becomes the TLS *server*; the
 //! side that accepted reads that identity and becomes the TLS *client*. With protocol 8
 //! both then send their identity again inside TLS. Each link is one thread that writes
@@ -35,85 +36,75 @@ use crate::{Device, Event, Notification, PORT_MAX, PORT_MIN, Sftp, Sms, UDP_PORT
 const PROTOCOL: u32 = 8;
 const PAYLOAD_PORTS: std::ops::RangeInclusive<u16> = 1739..=PORT_MAX;
 const MAX_LINE: usize = 8 << 20;
+/// Before pairing only identity and pair packets are expected: small ones. Anyone on the
+/// network can open a link, so they don't get to make us buffer megabytes.
+const MAX_UNPAIRED_LINE: usize = 64 << 10;
+/// EchoFiles only links with EchoConnect (and EchoConnect only with EchoFiles): a peer
+/// that lists none of the `echofiles.*` packets — stock KDE Connect, GSConnect — is
+/// turned away before it can pair or show up.
+const NOT_OURS: &str = "not EchoFiles or EchoConnect";
 
-/// What a laptop sends, and so what a phone accepts (each side enables a feature when the
-/// other lists its packets). `echofiles.*` are EchoConnect's own; stock KDE Connect ignores them.
-const LAPTOP_SENDS: &[&str] = &[
-    "echofiles.clipboard.image.inline",
-    "echofiles.clipboard.image",
-    "echofiles.files.list",
-    "echofiles.files.read",
-    "echofiles.files.write",
-    "echofiles.settings",
-    "echofiles.call",
+/// Packet types both ends send. Most are a request and its reply sharing one type
+/// (`echofiles.files.list`, `echofiles.photos.read`…), or a feature that runs both ways
+/// (clipboard, battery, ping, file sharing).
+const BOTH_SEND: &[&str] = &[
     "echofiles.backup",
     "echofiles.backup.ack",
+    "echofiles.call",
+    "echofiles.clipboard.image",
+    "echofiles.clipboard.image.inline",
+    "echofiles.dnd",
+    "echofiles.files.list",
+    "echofiles.files.read",
+    "echofiles.files.thumb",
+    "echofiles.files.write",
     "echofiles.photos.read",
-    "kdeconnect.mpris.request",
+    "echofiles.settings",
     "kdeconnect.battery",
     "kdeconnect.battery.request",
     "kdeconnect.clipboard",
     "kdeconnect.clipboard.connect",
+    "kdeconnect.mpris.request",
+    "kdeconnect.ping",
+    "kdeconnect.share.request",
+];
+/// What only a laptop sends (requests to the phone).
+const LAPTOP_ONLY: &[&str] = &[
+    "echofiles.call.request",
+    "echofiles.capture.request",
+    "echofiles.photos.request",
+    "echofiles.photos.thumb.request",
+    "echofiles.theme",
     "kdeconnect.contacts.request_all_uids_timestamps",
     "kdeconnect.contacts.request_vcards_by_uid",
     "kdeconnect.findmyphone.request",
-    "kdeconnect.mpris.request",
     "kdeconnect.notification.action",
     "kdeconnect.notification.reply",
     "kdeconnect.notification.request",
-    "kdeconnect.ping",
-    "kdeconnect.share.request",
     "kdeconnect.sftp.request",
     "kdeconnect.sms.request",
     "kdeconnect.sms.request_attachment",
     "kdeconnect.sms.request_conversation",
     "kdeconnect.sms.request_conversations",
     "kdeconnect.telephony.request_mute",
-    "echofiles.call.request",
-    "echofiles.capture.request",
-    "echofiles.dnd",
-    "echofiles.photos.request",
-    "echofiles.photos.thumb.request",
-    "echofiles.theme",
 ];
-/// What a phone sends, and so what a laptop accepts.
-const PHONE_SENDS: &[&str] = &[
-    "echofiles.clipboard.image.inline",
-    "echofiles.clipboard.image",
-    "echofiles.files.list",
-    "echofiles.files.read",
-    "echofiles.files.write",
-    "echofiles.settings",
-    "echofiles.call",
-    "echofiles.backup",
-    "echofiles.backup.ack",
-    "echofiles.photos.read",
-    "kdeconnect.mpris.request",
-    "kdeconnect.battery",
-    "kdeconnect.battery.request",
-    "kdeconnect.clipboard",
-    "kdeconnect.clipboard.connect",
+/// What only a phone sends (its state, replies and media).
+const PHONE_ONLY: &[&str] = &[
+    "echofiles.capture",
+    "echofiles.lock",
+    "echofiles.photos",
+    "echofiles.photos.error",
+    "echofiles.photos.file",
+    "echofiles.photos.thumb",
     "kdeconnect.connectivity_report",
     "kdeconnect.contacts.response_uids_timestamps",
     "kdeconnect.contacts.response_vcards",
     "kdeconnect.mpris",
     "kdeconnect.notification",
-    "kdeconnect.ping",
-    "kdeconnect.share.request",
     "kdeconnect.sftp",
     "kdeconnect.sms.attachment_file",
     "kdeconnect.sms.messages",
     "kdeconnect.telephony",
-    "echofiles.backup",
-    "echofiles.backup.ack",
-    "echofiles.call",
-    "echofiles.capture",
-    "echofiles.dnd",
-    "echofiles.lock",
-    "echofiles.photos",
-    "echofiles.photos.thumb",
-    "echofiles.photos.file",
-    "echofiles.photos.error",
 ];
 
 /// Which end of the pair this service is.
@@ -124,16 +115,20 @@ pub enum Role {
 }
 
 impl Role {
-    fn sends(self) -> &'static [&'static str] {
-        match self {
-            Role::Laptop => LAPTOP_SENDS,
-            Role::Phone => PHONE_SENDS,
-        }
+    /// What this end sends, and so what the other end accepts (each side enables a
+    /// feature when the other lists its packets). Listing `echofiles.*` is also how each
+    /// end knows the other is EchoFiles or EchoConnect.
+    fn sends(self) -> Vec<&'static str> {
+        let own = match self {
+            Role::Laptop => LAPTOP_ONLY,
+            Role::Phone => PHONE_ONLY,
+        };
+        [BOTH_SEND, own].concat()
     }
-    fn accepts(self) -> &'static [&'static str] {
+    fn accepts(self) -> Vec<&'static str> {
         match self {
-            Role::Laptop => PHONE_SENDS,
-            Role::Phone => LAPTOP_SENDS,
+            Role::Laptop => Role::Phone.sends(),
+            Role::Phone => Role::Laptop.sends(),
         }
     }
 }
@@ -469,6 +464,29 @@ impl Service {
     /// Like [`Service::start_in`], announcing itself as `kind` ("phone" for a stand-in phone
     /// in tests and demos).
     pub fn start_as(dir: PathBuf, name: Option<String>, kind: &str, emit: impl Fn(Event) + Send + Sync + 'static) -> io::Result<Service> {
+        Service::start_with(dir, name, kind, true, emit)
+    }
+
+    /// Like [`Service::start_as`], without UDP discovery: nothing on the network finds
+    /// it and it finds nothing, so only links it's told about reach it
+    /// ([`Service::connect_to`], or Bluetooth through [`Service::adopt`]). Tests use it
+    /// so a network that loops broadcasts back (CI) doesn't add a second link to a peer.
+    pub fn start_without_discovery(
+        dir: PathBuf,
+        name: Option<String>,
+        kind: &str,
+        emit: impl Fn(Event) + Send + Sync + 'static,
+    ) -> io::Result<Service> {
+        Service::start_with(dir, name, kind, false, emit)
+    }
+
+    fn start_with(
+        dir: PathBuf,
+        name: Option<String>,
+        kind: &str,
+        lan: bool,
+        emit: impl Fn(Event) + Send + Sync + 'static,
+    ) -> io::Result<Service> {
         let mut me = identity::load_or_create(&dir)?;
         if let Some(n) = name {
             me.name = n;
@@ -532,14 +550,15 @@ impl Service {
 
         // UDP: hear phones announce themselves. Port 1716 may be taken (another KDE
         // Connect); we still announce ourselves and accept their connections.
-        match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, UDP_PORT)) {
-            Ok(sock) => {
+        match lan.then(|| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, UDP_PORT))) {
+            None => {}
+            Some(Ok(sock)) => {
                 let _ = sock.set_broadcast(true);
                 *inner.udp.lock().unwrap() = sock.try_clone().ok();
                 let i = inner.clone();
                 std::thread::Builder::new().name("phone-udp".into()).spawn(move || listen_udp(&i, sock))?;
             }
-            Err(_) => {
+            Some(Err(_)) => {
                 if let Ok(sock) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
                     let _ = sock.set_broadcast(true);
                     *inner.udp.lock().unwrap() = Some(sock);
@@ -608,7 +627,7 @@ impl Service {
         }
     }
 
-    /// Connect straight to a phone's KDE Connect port (1716 unless it says otherwise) —
+    /// Connect straight to a phone's link port (1716 unless it says otherwise) —
     /// the way in when broadcasts don't get through.
     pub fn connect_to(&self, to: SocketAddr) {
         connect_bounded(&self.inner, to);
@@ -689,19 +708,19 @@ impl Service {
             }
             pairs.remove(id)
         };
-        if let Some(pending) = pending {
-            if complete_pair(&self.inner, id, &pending) {
-                self.inner.send(id, "kdeconnect.pair", json!({ "pair": true }));
-            }
+        if let Some(pending) = pending
+            && complete_pair(&self.inner, id, &pending)
+        {
+            self.inner.send(id, "kdeconnect.pair", json!({ "pair": true }));
         }
     }
 
     pub fn accept_pair(&self, id: &str) {
         let pending = self.inner.pairing.lock().unwrap().remove(id);
-        if let Some(pending) = pending {
-            if complete_pair(&self.inner, id, &pending) {
-                self.inner.send(id, "kdeconnect.pair", json!({ "pair": true }));
-            }
+        if let Some(pending) = pending
+            && complete_pair(&self.inner, id, &pending)
+        {
+            self.inner.send(id, "kdeconnect.pair", json!({ "pair": true }));
         }
     }
 
@@ -999,6 +1018,9 @@ fn run_link<S: Sock>(
     let revoked = Arc::new(AtomicBool::new(false));
     let mut device: Option<Device> = None;
     let mut buf: Vec<u8> = Vec::new();
+    // `buf[..scanned]` holds no newline: each byte is searched once, however many reads
+    // a long packet takes.
+    let mut scanned = 0;
     let mut tmp = vec![0u8; 64 * 1024];
     let started = Instant::now();
     // Older peers don't repeat the identity inside TLS: fall back to the plain one.
@@ -1086,6 +1108,9 @@ fn run_link<S: Sock>(
             && let Some(body) = pending_plain.take()
         {
             let d = device_from(&body, ip, &cert, &identity::trusted(&inner.dir));
+            if !d.echoconnect() {
+                break Err(io::Error::other(NOT_OURS));
+            }
             if !register(&d, &tx) {
                 break Err(io::Error::other("identity certificate mismatch"));
             }
@@ -1095,10 +1120,12 @@ fn run_link<S: Sock>(
             Ok(0) => break Ok(()),
             Ok(n) => {
                 buf.extend_from_slice(&tmp[..n]);
-                if buf.len() > MAX_LINE {
+                let paired = device.as_ref().is_some_and(|d| inner.authorized(&d.id, &cert, generation));
+                if buf.len() > if paired { MAX_LINE } else { MAX_UNPAIRED_LINE } {
                     break Err(io::Error::other("packet too large"));
                 }
-                while let Some(pos) = buf.iter().position(|&c| c == b'\n') {
+                while let Some(pos) = buf[scanned..].iter().position(|&c| c == b'\n').map(|p| scanned + p) {
+                    scanned = 0;
                     let raw: Vec<u8> = buf.drain(..=pos).collect();
                     let Ok(v) = serde_json::from_slice::<Value>(raw.trim_ascii()) else { continue };
                     if v["type"] == "kdeconnect.identity" {
@@ -1110,6 +1137,9 @@ fn run_link<S: Sock>(
                             return Ok(());
                         }
                         pending_plain = None;
+                        if !d.echoconnect() {
+                            return Err(io::Error::other(NOT_OURS));
+                        }
                         if !register(&d, &tx) {
                             return Err(io::Error::other("identity certificate mismatch"));
                         }
@@ -1126,6 +1156,7 @@ fn run_link<S: Sock>(
                         handle(inner, &d.id, ip, generation, &cert, &v);
                     }
                 }
+                scanned = buf.len();
             }
             Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
             Err(e) => break Err(e),
@@ -1641,35 +1672,21 @@ fn upload(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn free_names() {
-        let d = std::env::temp_dir().join(format!("ef-phone-test-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("a.txt"), b"x").unwrap();
-        assert_eq!(free_name(&d, "a.txt"), d.join("a (2).txt"));
-        assert_eq!(free_name(&d, "../../etc/passwd"), d.join("passwd"));
-        assert_eq!(free_name(&d, ".."), d.join("file"));
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
-    fn field_readers() {
-        let v = json!({ "a": "5", "b": 7, "c": true, "d": "true" });
-        assert_eq!(i(&v, "a"), 5);
-        assert_eq!(s(&v, "b"), "7");
-        assert!(b(&v, "c") && b(&v, "d"));
-        assert_eq!(i(&v, "missing"), 0);
-    }
-}
-
 struct Permit(Arc<AtomicUsize>);
 impl Permit {
     fn take(counter: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
-        counter.fetch_update(Ordering::AcqRel, Ordering::Relaxed, |n| (n < max).then_some(n + 1)).ok()?;
+        // A compare-exchange loop rather than fetch_update, which newer Rust deprecates in
+        // favour of try_update (not available on the minimum supported version).
+        let mut n = counter.load(Ordering::Relaxed);
+        loop {
+            if n >= max {
+                return None;
+            }
+            match counter.compare_exchange_weak(n, n + 1, Ordering::AcqRel, Ordering::Relaxed) {
+                Ok(_) => break,
+                Err(actual) => n = actual,
+            }
+        }
         Some(Self(counter.clone()))
     }
 }
@@ -1739,5 +1756,30 @@ impl Drop for Startup {
         if !self.complete {
             Service { inner: self.inner.clone() }.shutdown();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_names() {
+        let d = std::env::temp_dir().join(format!("ef-phone-test-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a.txt"), b"x").unwrap();
+        assert_eq!(free_name(&d, "a.txt"), d.join("a (2).txt"));
+        assert_eq!(free_name(&d, "../../etc/passwd"), d.join("passwd"));
+        assert_eq!(free_name(&d, ".."), d.join("file"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn field_readers() {
+        let v = json!({ "a": "5", "b": 7, "c": true, "d": "true" });
+        assert_eq!(i(&v, "a"), 5);
+        assert_eq!(s(&v, "b"), "7");
+        assert!(b(&v, "c") && b(&v, "d"));
+        assert_eq!(i(&v, "missing"), 0);
     }
 }

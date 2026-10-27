@@ -21,10 +21,11 @@ pub unsafe fn configure() {
         if unset("WGPU_BACKEND") {
             std::env::set_var("WGPU_BACKEND", "vulkan");
         }
-        if unset("VK_LOADER_DRIVERS_SELECT") && !wants_high {
-            if let Some(glob) = display_gpu_driver_glob() {
-                std::env::set_var("VK_LOADER_DRIVERS_SELECT", glob);
-            }
+        if unset("VK_LOADER_DRIVERS_SELECT")
+            && !wants_high
+            && let Some(glob) = display_gpu_driver_glob()
+        {
+            std::env::set_var("VK_LOADER_DRIVERS_SELECT", glob);
         }
     }
 }

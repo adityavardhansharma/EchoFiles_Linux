@@ -64,7 +64,7 @@ impl App {
         let home = config::home();
         let phone = self.phone_storage().filter(|s| location.starts_with(s)).map(Path::to_path_buf);
         let (base, mut out) = if let Some(storage) = phone {
-            // The phone's storage: its name, never kdeconnect@192.168.….
+            // The phone's storage: its name, never the mount folder's path.
             let rest = location.strip_prefix(&storage).unwrap_or(Path::new("")).to_path_buf();
             let name = self.phone_id().map(|i| self.phone_name(&i)).unwrap_or_else(|| "Phone".into());
             (rest, vec![(Some("phone"), name, storage)])
@@ -95,6 +95,21 @@ impl App {
             out.push((None, c.as_os_str().to_string_lossy().into_owned(), acc.clone()));
         }
         out
+    }
+
+    /// About how wide one pane's content is, for fitting paths to it.
+    pub(crate) fn pane_width(&self) -> f32 {
+        let mut w = self.window_size.width;
+        if !self.settings.sidebar.hidden {
+            w -= f32::from(self.settings.sidebar.width) + 5.0;
+        }
+        if self.settings.appearance.preview && !self.pane().special() {
+            w -= crate::preview::WIDTH + 1.0;
+        }
+        if self.tabs[self.tab].panes.len() == 2 {
+            w = w / 2.0 - 1.0;
+        }
+        w.max(0.0)
     }
 
     pub(crate) fn files_view(&self) -> Element<'_, Message> {
@@ -226,6 +241,10 @@ impl App {
     fn tab_strip(&self) -> Element<'_, Message> {
         let p = &self.palette;
         let mut r = row![].spacing(0).align_y(Alignment::End).height(TABS_H);
+        // Tabs share the strip: each gets at most 220 px and shrinks (the title clips) so
+        // the last tab and the New tab button always stay on screen.
+        let room = (self.window_size.width - 48.0).max(0.0);
+        let tab_w = (room / self.tabs.len().max(1) as f32 - 20.0).clamp(48.0, 220.0);
         for (i, t) in self.tabs.iter().enumerate() {
             let active = i == self.tab;
             let pane = &t.panes[t.active];
@@ -242,7 +261,7 @@ impl App {
             } else {
                 "folder"
             };
-            let mut content = row![
+            let mut label = row![
                 self.glyph(icon, 14.0, color(if active { p.accent_ink } else { p.ink_muted })),
                 text(self.pane_title(pane))
                     .size(style::META)
@@ -253,13 +272,15 @@ impl App {
             .spacing(6)
             .align_y(Alignment::Center);
             if t.panes.len() == 2 {
-                content = content.push(self.glyph("columns", 12.0, color(p.ink_faint)));
+                label = label.push(self.glyph("columns", 12.0, color(p.ink_faint)));
             }
+            // The title clips when tabs are narrow; the close button never does.
+            let mut content = row![container(label).width(Length::Fill).clip(true)].spacing(6).align_y(Alignment::Center);
             if self.tabs.len() > 1 {
                 content = content.push(w::icon_button(p, &self.icons, "close", Some(Message::CloseTab(i)), false));
             }
             let pal = p.clone();
-            let tabb = button(container(content).height(TABS_H - 2.0).align_y(Alignment::Center).max_width(220).clip(true))
+            let tabb = button(container(content).height(TABS_H - 2.0).align_y(Alignment::Center).max_width(tab_w).clip(true))
                 .padding([0, 10])
                 .on_press(Message::SelectTab(i))
                 .style(move |_, status| button::Style {
@@ -318,6 +339,9 @@ impl App {
             self.phone_crumbs(page)
         } else if let Some(page) = &pane.shares {
             vec![(Some("network"), page.address.host_port(), PathBuf::new())]
+        } else if self.everywhere() {
+            // Everywhere results aren't inside the folder you were in; say what they are.
+            vec![(Some("search"), "Everywhere".to_string(), PathBuf::new())]
         } else {
             self.crumbs_for(&pane.location)
         };
@@ -401,7 +425,7 @@ impl App {
             trail = trail.push(self.glyph("chevron-right", 12.0, color(p.ink_faint)));
             trail = trail.push(
                 container(
-                    text("Search results")
+                    text(format!("Results for “{}”", pane.query.trim()))
                         .size(style::BODY)
                         .font(style::FONT_BOLD)
                         .color(color(p.ink_strong))
@@ -430,9 +454,27 @@ impl App {
             .on_submit(Message::SearchSubmit)
             .size(style::BODY)
             .font(style::FONT)
-            .padding([5, 10])
+            .padding(Padding { top: 5.0, bottom: 5.0, left: 10.0, right: 28.0 })
             .width(220)
             .style(w::field_style(p, false));
+        // A clear button inside the field's right edge while there is something to clear.
+        // The stack is always there (only its top layer changes) so the field keeps its
+        // focus and state when the first character is typed.
+        let clear: Element<'_, Message> = if pane.query.is_empty() {
+            Space::new().into()
+        } else {
+            self.tip(w::icon_button(p, &self.icons, "close", Some(Message::Search(String::new())), false), "Clear search", Some("Esc"))
+        };
+        let search: Element<'_, Message> = stack![
+            search,
+            container(clear)
+                .width(220)
+                .height(Length::Fill)
+                .align_x(Alignment::End)
+                .align_y(Alignment::Center)
+                .padding(Padding { right: 2.0, ..Padding::ZERO })
+        ]
+        .into();
         let scope = w::segmented(
             p,
             &[("Folder", Message::SetScope(Scope::Folder)), ("Everywhere", Message::SetScope(Scope::Everywhere))],
@@ -493,6 +535,10 @@ impl App {
                 ..Default::default()
             },
         );
+        // No tooltip while a menu is open: it drew on top of the View menu itself.
+        if self.menu.is_some() {
+            return b.into();
+        }
         self.tip(b, "View", None)
     }
 
@@ -760,10 +806,15 @@ impl App {
                     .width(6)
                     .height(6)
                     .style(move |_| container::Style { background: Some(Background::Color(wc)), ..Default::default() }),
+                // A long path keeps its end (the folder you're in) and loses its start.
                 text(if pane.special() {
                     pane.title()
                 } else {
-                    self.net_uri_for(&pane.location).unwrap_or_else(|| config::tilde(&pane.location))
+                    fit_start(
+                        &self.net_uri_for(&pane.location).unwrap_or_else(|| config::tilde(&pane.location)),
+                        self.pane_width() - 48.0,
+                        style::META,
+                    )
                 })
                 .size(style::META)
                 .font(if active { style::FONT_BOLD } else { style::FONT })
@@ -869,11 +920,14 @@ impl App {
         let renaming = self.rename.as_ref().filter(|r| r.pane == pane.id).and_then(|r| r.pos);
         let editor: Option<Element<'a, Message>> = self.rename.as_ref().filter(|_| renaming.is_some()).map(|r| {
             let pal = self.palette.clone();
+            // In the grid the field stands in for the centred label, so it matches it.
+            let (size, align) = if pane.grid() { (style::META, Alignment::Center) } else { (style::BODY, Alignment::Start) };
             text_input("", &r.value)
                 .id(RENAME_ID)
                 .on_input(|v| Message::File(FileMsg::RenameDraft(v)))
                 .on_submit(Message::File(FileMsg::RenameCommit))
-                .size(style::BODY)
+                .size(size)
+                .align_x(align)
                 .font(style::FONT)
                 .padding([3, 6])
                 .style(move |_, _| text_input::Style {
@@ -909,12 +963,14 @@ impl App {
                 active,
                 dragging: self.drag.is_some(),
                 renaming,
+                rename_chars: self.rename.as_ref().map_or(0, |r| r.value.chars().count()),
                 thumb,
                 zoom: pane.zoom,
                 compact: false,
                 decor: self.decor_fn(l),
                 // Column view shows a folder's contents beside it already.
                 peek: self.settings.appearance.peek && self.drag.is_none() && pane.layout != Layout::Columns,
+                highlight: if pane.everywhere() { "" } else { pane.query.trim() },
             },
             &self.palette,
             &self.icons,
@@ -974,6 +1030,10 @@ impl App {
             .align_y(Alignment::Center)
         };
         let row_h = self.settings.appearance.density.row_height();
+        // The location column's share (4 of 7 portions) of what's left after the icon,
+        // size and date columns and the gaps.
+        let loc_w =
+            (self.pane_width() - 40.0 - style::ICON_ROW - style::COL_SIZE - style::COL_DATE - 5.0 * style::SPACE_4).max(0.0) * 4.0 / 7.0;
         let mut rows = column![].spacing(0).padding([0, 4]);
         let mut buf = String::new();
         for (i, h) in res.hits.iter().enumerate() {
@@ -1007,9 +1067,15 @@ impl App {
                 )
                 .width(Length::FillPortion(3))
                 .clip(true),
-                container(meta(if h.gone { "No longer on Google Drive".to_string() } else { h.location.clone() }))
-                    .width(Length::FillPortion(4))
-                    .clip(true),
+                // The end of the location (the folder holding the result) is what matters;
+                // a long one loses its start, not its end.
+                container(meta(if h.gone {
+                    "No longer on Google Drive".to_string()
+                } else {
+                    fit_start(&config::tilde(Path::new(&h.location)), loc_w, style::META)
+                }))
+                .width(Length::FillPortion(4))
+                .clip(true),
                 container(meta(size)).width(style::COL_SIZE).align_x(Alignment::End),
                 meta(date).width(style::COL_DATE),
             ]
@@ -1203,4 +1269,27 @@ impl App {
         }
         w::fill(bar, p.bg_deep).height(style::STATUSBAR).padding([0, 16]).align_y(Alignment::Center).width(Length::Fill).into()
     }
+}
+
+/// `s` if it fits in `width` pixels at `size` (the monospace UI font), else "…" and as much
+/// of its end as fits.
+pub(crate) fn fit_start(s: &str, width: f32, size: f32) -> String {
+    let max = (width / (size * 0.6)).floor().max(4.0) as usize;
+    let n = s.chars().count();
+    if n <= max {
+        return s.to_string();
+    }
+    let tail: String = s.chars().skip(n - (max - 1)).collect();
+    format!("…{tail}")
+}
+
+/// `s` if it fits in `width` pixels at `size` (the monospace UI font), else as much of its
+/// start as fits and "…".
+pub(crate) fn fit_end(s: &str, width: f32, size: f32) -> String {
+    let max = (width / (size * 0.6)).floor().max(4.0) as usize;
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(max - 1).collect();
+    format!("{}…", head.trim_end())
 }

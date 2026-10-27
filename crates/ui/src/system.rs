@@ -13,6 +13,21 @@ use ef_config as config;
 use iced::futures::channel::mpsc;
 
 // ---------------------------------------------------------------------------------------
+// Helper programs
+// ---------------------------------------------------------------------------------------
+
+/// Start a helper program (`xdg-open`, a terminal, `notify-send`…) without waiting for it.
+/// The child is reaped on a thread when it exits, so a long-running EchoFiles doesn't
+/// collect a zombie process for every file it opens.
+pub fn spawn_detached(cmd: &mut std::process::Command) -> std::io::Result<()> {
+    let mut child = cmd.spawn()?;
+    std::thread::Builder::new().name("ef-reap".into()).spawn(move || {
+        let _ = child.wait();
+    })?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------
 // Single instance
 // ---------------------------------------------------------------------------------------
 
@@ -333,12 +348,13 @@ fn decode_path(value: &str) -> PathBuf {
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Some(n) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|s| u8::from_str_radix(s, 16).ok()) {
-                out.push(n);
-                i += 3;
-                continue;
-            }
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Some(n) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|s| u8::from_str_radix(s, 16).ok())
+        {
+            out.push(n);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -368,6 +384,21 @@ fn desktop_arg(value: &str) -> String {
     quoted.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t")
 }
 
+fn private_runtime(socket: &Path) -> bool {
+    socket
+        .parent()
+        .and_then(|p| std::fs::symlink_metadata(p).ok())
+        .is_some_and(|m| m.is_dir() && m.uid() == unsafe { libc::getuid() } && m.mode() & 0o077 == 0)
+}
+
+pub fn remove_own_socket() {
+    if let Some((path, dev, ino)) = OWN_SOCKET.get()
+        && std::fs::symlink_metadata(path).is_ok_and(|m| m.dev() == *dev && m.ino() == *ino)
+    {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 #[cfg(test)]
 mod review_tests {
     use super::*;
@@ -379,20 +410,5 @@ mod review_tests {
         assert!(arg.starts_with('"') && arg.ends_with('"'));
         assert!(arg.contains("%%"));
         assert!(arg.contains("\\\\\""));
-    }
-}
-
-fn private_runtime(socket: &Path) -> bool {
-    socket
-        .parent()
-        .and_then(|p| std::fs::symlink_metadata(p).ok())
-        .is_some_and(|m| m.is_dir() && m.uid() == unsafe { libc::getuid() } && m.mode() & 0o077 == 0)
-}
-
-pub fn remove_own_socket() {
-    if let Some((path, dev, ino)) = OWN_SOCKET.get() {
-        if std::fs::symlink_metadata(path).is_ok_and(|m| m.dev() == *dev && m.ino() == *ino) {
-            let _ = std::fs::remove_file(path);
-        }
     }
 }

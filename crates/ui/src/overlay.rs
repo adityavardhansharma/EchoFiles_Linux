@@ -76,6 +76,9 @@ fn icon_glyph(icon: &str) -> &'static str {
     }
 }
 
+// A menu holds a handful of entries for as long as it is open; boxing items would only
+// add allocations.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum Entry {
     Item(MenuItem),
@@ -236,6 +239,8 @@ pub struct Command {
 #[derive(Debug, Clone)]
 pub enum UiMsg {
     CloseMenu,
+    /// Whether anything can be pasted (checked after a menu opens): `false` disables Paste.
+    PasteAvailable(bool),
     Pick(Box<Message>),
     MenuHover(usize),
     MenuMove(i32),
@@ -293,11 +298,16 @@ impl App {
         self.toasts.push(Toast { id: crate::pane::next_id(), tone, title, body, action, at: Instant::now(), hovered: false });
     }
 
-    /// Success toasts leave after 4 s (not while hovered); errors stay until dismissed.
-    /// Finished transfers leave after 6 s.
+    /// Success toasts leave after 4 s, ones with an action (Undo) after 8 s, errors after
+    /// 15 s; none leaves while hovered. Finished transfers leave after 6 s.
     pub(crate) fn expire_toasts(&mut self) {
         self.toasts.retain(|t| {
-            t.tone == Tone::Danger || t.hovered || t.at.elapsed() < Duration::from_secs(if t.action.is_some() { 8 } else { 4 })
+            let keep = match (t.tone, t.action.is_some()) {
+                (Tone::Danger, _) => 15,
+                (_, true) => 8,
+                _ => 4,
+            };
+            t.hovered || t.at.elapsed() < Duration::from_secs(keep)
         });
         self.transfers.retain(|t| t.finished.is_none_or(|f| f.elapsed() < Duration::from_secs(6)));
     }
@@ -402,7 +412,7 @@ impl App {
                         e.push(item("plus", "Open in new tab", Some("Ctrl+Enter"), f(FileMsg::OpenInTab)));
                         e.push(item("columns", "Open in other pane", Some("F3"), f(FileMsg::OpenInOther)));
                     } else {
-                        e.push(item("external", "Open with…", None, f(FileMsg::OpenWith)));
+                        e.push(item("more-horizontal", "Open with…", None, f(FileMsg::OpenWith)));
                     }
                     e.push(Entry::Sep);
                     e.push(item("cut", "Cut", Some("Ctrl+X"), f(FileMsg::Cut)));
@@ -778,7 +788,7 @@ impl App {
             ("plus", "New tab", Some("Ctrl+T"), Message::NewTab),
             ("close", "Close tab", Some("Ctrl+W"), Message::CloseTab(self.tab)),
             ("columns", "Toggle dual pane", Some("F3"), Message::ToggleDual),
-            ("sidebar", "Toggle preview pane", Some("Space"), Message::TogglePreview),
+            ("info", "Toggle preview pane", Some("Space"), Message::TogglePreview),
             ("sidebar", "Toggle sidebar", Some("Ctrl+B"), Message::ToggleSidebar),
             ("eye", "Toggle hidden files", Some("Ctrl+H"), Message::ToggleHidden),
             ("grid", "View as grid", Some("Ctrl+2"), Message::SetLayout(Layout::Grid)),
@@ -1006,6 +1016,28 @@ impl App {
             }
             UiMsg::OpenMenu(target, at) => {
                 self.open_menu(target, at);
+                // Paste does nothing with an empty clipboard; find out (off the UI thread)
+                // and grey it out rather than offer it.
+                if self.clip.is_none() && self.menu.is_some() {
+                    return crate::app::background(crate::actions::system_clipboard_has_files, |has| {
+                        Message::Ui(UiMsg::PasteAvailable(has))
+                    });
+                }
+                Task::none()
+            }
+            UiMsg::PasteAvailable(has) => {
+                if !has
+                    && self.clip.is_none()
+                    && let Some(menu) = self.menu.as_mut()
+                {
+                    for e in &mut menu.entries {
+                        if let Entry::Item(i) = e
+                            && i.label == "Paste"
+                        {
+                            i.msg = None;
+                        }
+                    }
+                }
                 Task::none()
             }
             UiMsg::CloseDialog => match self.dialog.take() {
@@ -1645,13 +1677,15 @@ impl App {
                 .padding(Padding { top: 12.0 * (1.0 - ti), ..Padding::ZERO }),
             );
         }
+        // Stay clear of the rename message bar along the bottom of the pane.
+        let bottom = if self.rename.as_ref().is_some_and(|r| r.error.is_some()) { 64.0 } else { 36.0 };
         Some(
             container(col)
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Alignment::End)
                 .align_y(Alignment::End)
-                .padding(Padding { right: 16.0, bottom: 36.0, left: 16.0, top: 16.0 })
+                .padding(Padding { right: 16.0, bottom, left: 16.0, top: 16.0 })
                 .into(),
         )
     }

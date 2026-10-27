@@ -337,21 +337,6 @@ impl App {
         }
     }
 
-    /// The width one pane gets in the window (for fitting columns).
-    fn pane_width(&self) -> f32 {
-        let mut w = self.window_size.width;
-        if !self.settings.sidebar.hidden {
-            w -= self.settings.sidebar.width as f32 + 5.0;
-        }
-        if self.settings.appearance.preview && !self.pane().special() {
-            w -= crate::preview::WIDTH + 1.0;
-        }
-        if self.dual() {
-            w = (w - 1.0) / 2.0;
-        }
-        w
-    }
-
     /// A folder's own icon in a list, when it was given a colour or an icon.
     pub(crate) fn decor_fn<'a>(&'a self, l: &'a Listing) -> Box<dyn Fn(usize) -> Option<iced::advanced::svg::Handle> + 'a> {
         if !self.folders.has_decor() {
@@ -388,6 +373,8 @@ impl App {
                 active: false,
                 dragging: false,
                 renaming: None,
+                rename_chars: 0,
+                highlight: "",
                 thumb: Box::new(|_| None),
                 zoom: crate::folders::DEFAULT_ZOOM,
                 compact: true,

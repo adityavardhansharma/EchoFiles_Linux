@@ -566,7 +566,10 @@ fn marks_dir() -> PathBuf {
 }
 
 /// One snapshot line: kind, size, mtime (ns), path; NUL-terminated.
-fn snapshot(root: &Path, ctx: &Ctx, all: bool) -> Result<Vec<(Vec<u8>, char, u64, u128)>, String> {
+/// (path, kind, size, modified in ns) for every entry below a root.
+type Snapshot = Vec<(Vec<u8>, char, u64, u128)>;
+
+fn snapshot(root: &Path, ctx: &Ctx, all: bool) -> Result<Snapshot, String> {
     let mut fargs = vec![String::new(), root.to_string_lossy().into_owned(), "--live".into(), "--json".into()];
     if all {
         fargs.push("-u".into());
@@ -890,7 +893,7 @@ pub fn dupes(args: &[String], ctx: &Ctx) -> u8 {
             out
         })
         .collect();
-    groups.sort_by(|a, b| (b.0 * (b.1.len() as u64 - 1)).cmp(&(a.0 * (a.1.len() as u64 - 1))));
+    groups.sort_by_key(|g| std::cmp::Reverse(g.0 * (g.1.len() as u64 - 1)));
     let waste: u64 = groups.iter().map(|(s, v)| s * (v.len() as u64 - 1)).sum();
     for (size, paths) in &groups {
         outln!(ctx, "{} × {}:", paths.len(), units::human_size(*size));

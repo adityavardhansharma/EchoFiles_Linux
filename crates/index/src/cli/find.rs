@@ -107,7 +107,8 @@ impl Indexes {
         if !settings.search.index {
             return Vec::new();
         }
-        let mut slots = self.slots.lock().unwrap();
+        // A query that panicked while holding the lock leaves valid slots behind.
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
         for root in settings.search.roots() {
             let file = config::index_file_for(&root);
@@ -238,7 +239,10 @@ pub fn build_search(a: &FindArgs) -> Result<Search, String> {
 }
 
 /// The search roots: (as typed, walked path, path for index lookup).
-fn roots(a: &FindArgs, settings: &Settings, cwd: &Path) -> Result<(Vec<(String, PathBuf, PathBuf)>, bool), String> {
+/// (root as written, absolute root, canonical root) for each search root.
+type Roots = Vec<(String, PathBuf, PathBuf)>;
+
+fn roots(a: &FindArgs, settings: &Settings, cwd: &Path) -> Result<(Roots, bool), String> {
     let cwd = &cwd.to_path_buf();
     let mut typed: Vec<String> = a.paths.clone();
     let mut everywhere = false;
@@ -276,7 +280,7 @@ pub struct Ran {
     pub total: usize,
     pub everywhere: bool,
     /// Where all the matches are (by folder, by type), taken before `-n` cut them.
-    pub breakdown: Option<(Vec<(String, usize)>, Vec<(String, usize)>)>,
+    pub breakdown: Option<output::Breakdown>,
     /// The indexed folder each root was answered from (`None` when read live).
     pub index_roots: Vec<Option<PathBuf>>,
     pub stale_note: Option<String>,
@@ -408,8 +412,8 @@ pub fn sort_hits(hits: &mut Vec<Hit>, sort: Sort) {
         Sort::Name => order.sort_unstable_by(|&a, &b| {
             h[a as usize].name().cmp(h[b as usize].name()).then_with(|| h[a as usize].path.cmp(&h[b as usize].path))
         }),
-        Sort::Size => order.sort_by(|&a, &b| size(b).cmp(&size(a))),
-        Sort::Modified => order.sort_by(|&a, &b| time(b).cmp(&time(a))),
+        Sort::Size => order.sort_by_key(|&a| std::cmp::Reverse(size(a))),
+        Sort::Modified => order.sort_by_key(|&a| std::cmp::Reverse(time(a))),
         Sort::None => return,
     }
     let mut slots: Vec<Option<Hit>> = std::mem::take(hits).into_iter().map(Some).collect();

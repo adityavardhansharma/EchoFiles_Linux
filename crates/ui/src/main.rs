@@ -11,6 +11,8 @@
 
 mod actions;
 mod app;
+mod app_index;
+mod app_search;
 mod cloud;
 mod cloud_index;
 mod cloud_live;
@@ -98,7 +100,10 @@ fn main() -> iced::Result {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            eprintln!("Couldn't acquire the EchoFiles instance socket");
+            eprintln!(
+                "EchoFiles couldn't start: another copy holds its lock, or it couldn't listen on {} (check that folder is private and writable)",
+                ef_config::socket_path().display()
+            );
             return Ok(());
         }
         // Answer `ef` from here: settings, index maps and threads stay loaded.
@@ -125,6 +130,7 @@ fn main() -> iced::Result {
     let result = iced::daemon(app::App::boot, app::App::update, app::App::view)
         .title(app::App::title)
         .subscription(app::App::subscription)
+        .theme(app::App::theme)
         .default_font(style::FONT)
         .antialiasing(false)
         .run();

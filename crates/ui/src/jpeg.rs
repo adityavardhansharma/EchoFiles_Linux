@@ -465,7 +465,7 @@ fn scan(
         let stride = c.bw;
         for by in 0..bh {
             for bx in 0..bw {
-                if restart > 0 && done > 0 && done % restart == 0 {
+                if restart > 0 && done > 0 && done.is_multiple_of(restart) {
                     bits.restart();
                     pred.iter_mut().for_each(|p| *p = 0);
                 }
@@ -477,7 +477,7 @@ fn scan(
         let (mcux, mcuy) = (width.div_ceil(8 * hmax), height.div_ceil(8 * vmax));
         for my in 0..mcuy {
             for mx in 0..mcux {
-                if restart > 0 && done > 0 && done % restart == 0 {
+                if restart > 0 && done > 0 && done.is_multiple_of(restart) {
                     bits.restart();
                     pred.iter_mut().for_each(|p| *p = 0);
                 }

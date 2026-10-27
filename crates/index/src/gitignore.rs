@@ -158,7 +158,7 @@ impl RuleSet {
         let rel = match abs.strip_prefix(self.dir.as_slice()) {
             Some(r) if self.dir == b"/" => r,
             Some(r) if r.first() == Some(&b'/') => &r[1..],
-            Some(r) if r.is_empty() => return Verdict::None,
+            Some([]) => return Verdict::None,
             _ => abs,
         };
         let name = rel.rsplit(|&b| b == b'/').next().unwrap_or(rel);

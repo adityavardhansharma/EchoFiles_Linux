@@ -608,7 +608,10 @@ impl Template {
 // ---------------------------------------------------------------------------------------
 
 /// Where the hits are, grouped by their first folders below the root, and by extension.
-pub fn summary(hits: &[Hit], roots: &[RootView]) -> (Vec<(String, usize)>, Vec<(String, usize)>) {
+/// Result counts by folder and by extension, largest first.
+pub type Breakdown = (Vec<(String, usize)>, Vec<(String, usize)>);
+
+pub fn summary(hits: &[Hit], roots: &[RootView]) -> Breakdown {
     let mut by_dir: HashMap<Vec<u8>, usize> = HashMap::new();
     let mut by_ext: HashMap<String, usize> = HashMap::new();
     for h in hits {
@@ -651,7 +654,7 @@ pub fn summary(hits: &[Hit], roots: &[RootView]) -> (Vec<(String, usize)>, Vec<(
     (dirs, exts)
 }
 
-pub fn write_summary(breakdown: &(Vec<(String, usize)>, Vec<(String, usize)>), total: usize, out: &mut Vec<u8>) {
+pub fn write_summary(breakdown: &Breakdown, total: usize, out: &mut Vec<u8>) {
     let (dirs, exts) = breakdown;
     let _ = writeln!(out, "# {total} results. By folder:");
     for (d, n) in dirs.iter().take(10) {

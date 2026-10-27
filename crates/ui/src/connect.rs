@@ -278,7 +278,7 @@ pub fn grant_clipboard(address: &str, code: &str, connect: &str) -> Result<(), S
 }
 
 pub fn lock() {
-    let _ = std::process::Command::new("loginctl").arg("lock-session").spawn();
+    let _ = crate::system::spawn_detached(std::process::Command::new("loginctl").arg("lock-session"));
 }
 
 pub fn otp(text: &str) -> Option<String> {
@@ -372,73 +372,29 @@ pub fn deduplicate_backup(path: &Path) -> std::io::Result<PathBuf> {
     static BACKUP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = BACKUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let marker = index.join(&digest);
-    if let Ok(name) = std::fs::read_to_string(&marker) {
-        if Path::new(&name).file_name().is_some_and(|n| n == name.as_str()) {
-            let original = dir.join(&name);
-            if original != path {
-                if let Ok(mut file) = std::fs::File::open(&original) {
-                    let mut hash = Sha256::new();
-                    loop {
-                        let n = file.read(&mut buf)?;
-                        if n == 0 {
-                            break;
-                        }
-                        hash.update(&buf[..n]);
-                    }
-                    if format!("{:x}", hash.finalize()) == digest {
-                        std::fs::remove_file(path)?;
-                        return Ok(original);
-                    }
+    if let Ok(name) = std::fs::read_to_string(&marker)
+        && Path::new(&name).file_name().is_some_and(|n| n == name.as_str())
+    {
+        let original = dir.join(&name);
+        if original != path
+            && let Ok(mut file) = std::fs::File::open(&original)
+        {
+            let mut hash = Sha256::new();
+            loop {
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    break;
                 }
+                hash.update(&buf[..n]);
+            }
+            if format!("{:x}", hash.finalize()) == digest {
+                std::fs::remove_file(path)?;
+                return Ok(original);
             }
         }
     }
     std::fs::write(marker, path.file_name().unwrap_or_default().as_encoded_bytes())?;
     Ok(path.into())
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn backup_retries_and_stale_markers_preserve_bytes() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = dir.path().join("first.jpg");
-        let second = dir.path().join("second.jpg");
-        std::fs::write(&first, b"photo bytes").unwrap();
-        std::fs::write(&second, b"photo bytes").unwrap();
-        assert_eq!(super::deduplicate_backup(&first).unwrap(), first);
-        assert_eq!(super::deduplicate_backup(&second).unwrap(), first);
-        assert!(!second.exists());
-        std::fs::remove_file(&first).unwrap();
-        std::fs::write(&second, b"photo bytes").unwrap();
-        assert_eq!(super::deduplicate_backup(&second).unwrap(), second);
-        assert!(second.exists());
-        // Editing an original invalidates the marker; the new photo must survive.
-        std::fs::write(&second, b"edited").unwrap();
-        std::fs::write(&first, b"photo bytes").unwrap();
-        assert_eq!(super::deduplicate_backup(&first).unwrap(), first);
-        assert_eq!(std::fs::read(&second).unwrap(), b"edited");
-    }
-    #[test]
-    fn index_scan_pages_and_rejects_outside_paths() {
-        let mut scan = super::PhoneIndexScan::new("test".into());
-        assert_eq!(scan.next().unwrap()["path"], "");
-        scan.accept(
-            &super::json!({"path":"", "next":500, "entries":[{"path":"DCIM", "directory":true},{"path":"../private","directory":true}]}),
-        )
-        .unwrap();
-        assert_eq!(scan.next().unwrap()["offset"], 500);
-        scan.accept(&super::json!({"path":"", "next":-1, "entries":[{"path":"DCIM", "directory":true}]})).unwrap();
-        assert_eq!(scan.next().unwrap()["path"], "DCIM");
-        scan.accept(&super::json!({"path":"DCIM", "next":-1, "entries":[]})).unwrap();
-        assert!(scan.next().is_none());
-        assert!(scan.accept(&super::json!({"error":"permission denied"})).is_err());
-    }
-    #[test]
-    fn codes_need_context() {
-        assert_eq!(super::otp("Your verification code is 194285"), Some("194285".into()));
-        assert_eq!(super::otp("Order 194285 shipped"), None);
-    }
 }
 
 pub fn clipboard_qr() -> Result<(Vec<u8>, String, String), String> {
@@ -460,10 +416,10 @@ fn adb(args: &[&str], input: Option<&str>) -> Result<String, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| "Install android-tools to enable automatic clipboard.".to_string())?;
-    if let Some(text) = input {
-        if let Some(mut stdin) = child.stdin.take() {
-            writeln!(stdin, "{text}").map_err(|e| e.to_string())?;
-        }
+    if let Some(text) = input
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        writeln!(stdin, "{text}").map_err(|e| e.to_string())?;
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
     loop {
@@ -529,4 +485,48 @@ pub fn set_dnd(enabled: bool) {
 pub fn dnd_state() -> Option<bool> {
     let out = std::process::Command::new("makoctl").arg("mode").output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).lines().any(|line| line.trim() == "do-not-disturb"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn backup_retries_and_stale_markers_preserve_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.jpg");
+        let second = dir.path().join("second.jpg");
+        std::fs::write(&first, b"photo bytes").unwrap();
+        std::fs::write(&second, b"photo bytes").unwrap();
+        assert_eq!(super::deduplicate_backup(&first).unwrap(), first);
+        assert_eq!(super::deduplicate_backup(&second).unwrap(), first);
+        assert!(!second.exists());
+        std::fs::remove_file(&first).unwrap();
+        std::fs::write(&second, b"photo bytes").unwrap();
+        assert_eq!(super::deduplicate_backup(&second).unwrap(), second);
+        assert!(second.exists());
+        // Editing an original invalidates the marker; the new photo must survive.
+        std::fs::write(&second, b"edited").unwrap();
+        std::fs::write(&first, b"photo bytes").unwrap();
+        assert_eq!(super::deduplicate_backup(&first).unwrap(), first);
+        assert_eq!(std::fs::read(&second).unwrap(), b"edited");
+    }
+    #[test]
+    fn index_scan_pages_and_rejects_outside_paths() {
+        let mut scan = super::PhoneIndexScan::new("test".into());
+        assert_eq!(scan.next().unwrap()["path"], "");
+        scan.accept(
+            &super::json!({"path":"", "next":500, "entries":[{"path":"DCIM", "directory":true},{"path":"../private","directory":true}]}),
+        )
+        .unwrap();
+        assert_eq!(scan.next().unwrap()["offset"], 500);
+        scan.accept(&super::json!({"path":"", "next":-1, "entries":[{"path":"DCIM", "directory":true}]})).unwrap();
+        assert_eq!(scan.next().unwrap()["path"], "DCIM");
+        scan.accept(&super::json!({"path":"DCIM", "next":-1, "entries":[]})).unwrap();
+        assert!(scan.next().is_none());
+        assert!(scan.accept(&super::json!({"error":"permission denied"})).is_err());
+    }
+    #[test]
+    fn codes_need_context() {
+        assert_eq!(super::otp("Your verification code is 194285"), Some("194285".into()));
+        assert_eq!(super::otp("Order 194285 shipped"), None);
+    }
 }

@@ -36,11 +36,14 @@ pub fn home_trash() -> PathBuf {
 /// Make sure the home trash and its `files`/`info` folders exist (private, ours), so the
 /// Trash view opens even after another tool removed them while emptying the trash.
 pub fn ensure_home() -> io::Result<()> {
-    let home = home_trash();
+    ensure_at(&home_trash())
+}
+
+fn ensure_at(home: &Path) -> io::Result<()> {
     if let Some(parent) = home.parent() {
         fs::create_dir_all(parent)?;
     }
-    secure_dir(&home)?;
+    secure_dir(home)?;
     for sub in ["files", "info"] {
         secure_dir(&home.join(sub))?;
     }
@@ -73,9 +76,9 @@ pub fn topdir(p: &Path) -> PathBuf {
 }
 
 /// The trash directory for `path` and the `Path=` value its info file records.
-fn trash_for(path: &Path) -> io::Result<(PathBuf, PathBuf, File)> {
+fn trash_for(path: &Path, home: &Path) -> io::Result<(PathBuf, PathBuf, File)> {
     let dev = fs::symlink_metadata(path)?.dev();
-    let home = home_trash();
+    let home = home.to_path_buf();
     if dev_of(&home) == Some(dev) {
         if let Some(parent) = home.parent() {
             fs::create_dir_all(parent)?;
@@ -177,8 +180,8 @@ impl Bin {
     }
 }
 
-fn bin_for(path: &Path) -> io::Result<Bin> {
-    let (dir, recorded, root) = trash_for(path)?;
+fn bin_for(path: &Path, home: &Path) -> io::Result<Bin> {
+    let (dir, recorded, root) = trash_for(path, home)?;
     let top = (recorded != path).then(|| topdir(path));
     let pinned = Bin::pinned(&root);
     let files_fd = secure_dir(&pinned.join("files"))?;
@@ -191,6 +194,12 @@ fn bin_for(path: &Path) -> io::Result<Bin> {
 /// written before any item moves, and the batch has one durability barrier. Results are in
 /// input order.
 pub fn trash_many(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
+    trash_many_in(paths, &home_trash())
+}
+
+/// [`trash_many`] with `home` as the home trash (tests use a private one rather than
+/// changing `XDG_DATA_HOME` under other threads).
+fn trash_many_in(paths: &[PathBuf], home: &Path) -> Vec<io::Result<Trashed>> {
     let small = paths.len() <= 64;
     let date = now_local();
     let mut bins: std::collections::HashMap<u64, Result<Bin, (io::ErrorKind, String)>> = Default::default();
@@ -201,7 +210,7 @@ pub fn trash_many(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
         reserved.push((|| {
             let path = if path.is_absolute() { path.clone() } else { std::env::current_dir()?.join(path) };
             let dev = fs::symlink_metadata(&path)?.dev();
-            let bin = bins.entry(dev).or_insert_with(|| bin_for(&path).map_err(|e| (e.kind(), e.to_string())));
+            let bin = bins.entry(dev).or_insert_with(|| bin_for(&path, home).map_err(|e| (e.kind(), e.to_string())));
             let bin = bin.as_ref().map_err(|(k, m)| io::Error::new(*k, m.clone()))?;
             let base = path
                 .file_name()
@@ -550,32 +559,34 @@ mod tests {
         let base = std::env::temp_dir().join(format!("ef-trash-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
-        // Use a private XDG_DATA_HOME so the test never touches the real trash.
-        // SAFETY: tests in this module run on one thread per test; nothing else reads it.
-        unsafe { std::env::set_var("XDG_DATA_HOME", base.join("data")) };
+        // A private home trash, so the test never touches the real one. (Setting
+        // XDG_DATA_HOME instead would race with tests running on other threads.)
         let f = base.join("a.txt");
         fs::write(&f, b"x").unwrap();
-        let t = trash(&f).unwrap();
+        let bin = base.join("data/Trash");
+        let put = |f: &Path| trash_many_in(std::slice::from_ref(&f.to_path_buf()), &bin).pop().unwrap().unwrap();
+        let t = put(&f);
         assert!(!f.exists() && t.file.exists() && t.info.exists());
         let e = entry_for(&t.file).unwrap();
         assert_eq!(e.trashed.original, f);
         assert_eq!(restore(&t).unwrap(), f);
         assert!(f.exists() && !t.info.exists());
         // Deleting an item from the trash removes its record too.
-        let t = trash(&f).unwrap();
-        assert!(crate::ops::delete(std::slice::from_ref(&t.file), &crate::ops::Progress::default()).is_empty());
+        let t = put(&f);
+        fs::remove_file(&t.file).unwrap();
+        forget(&t.file);
         assert!(!t.file.exists() && !t.info.exists());
         // Emptying works through the held-open directories.
         fs::create_dir(&f).unwrap();
         fs::write(f.join("inner"), b"y").unwrap();
-        let t = trash(&f).unwrap();
-        empty_home().unwrap();
-        assert!(!t.file.exists() && !t.info.exists() && home_trash().join("files").is_dir());
+        let t = put(&f);
+        empty(&bin).unwrap();
+        assert!(!t.file.exists() && !t.info.exists() && bin.join("files").is_dir());
         // Another tool removed files/ and info/: opening the Trash brings them back.
-        fs::remove_dir(home_trash().join("files")).unwrap();
-        fs::remove_dir(home_trash().join("info")).unwrap();
-        ensure_home().unwrap();
-        assert!(is_trash_files(&home_trash().join("files")));
+        fs::remove_dir(bin.join("files")).unwrap();
+        fs::remove_dir(bin.join("info")).unwrap();
+        ensure_at(&bin).unwrap();
+        assert!(bin.join("files").is_dir() && bin.join("info").is_dir());
         fs::remove_dir_all(&base).unwrap();
     }
 

@@ -502,8 +502,10 @@ fn excluded_paths_leave_search_entirely() {
     assert_eq!(got(&idx).len(), 2);
 
     // Search settings: only excluded paths inside a root apply to it.
-    let mut cfg = ef_index::config::SearchConfig::default();
-    cfg.exclude_paths = vec![format!("{}/Private/", root.display()), "/elsewhere/x".into()];
+    let cfg = ef_index::config::SearchConfig {
+        exclude_paths: vec![format!("{}/Private/", root.display()), "/elsewhere/x".into()],
+        ..Default::default()
+    };
     let o = ef_index::Options::from_search(&cfg, root);
     assert_eq!(o.exclude_paths, [root.join("Private").as_os_str().as_bytes().to_vec()]);
     assert!(o.exclude_names.contains(&b"node_modules".to_vec()));

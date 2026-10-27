@@ -260,9 +260,32 @@ impl App {
                     (new > 0).then(|| format!("{new} new")),
                 ));
             }
+            // Texts and notifications are pages of their own too, not only hub tiles.
+            if open && current.as_deref() == Some(t.id.as_str()) && self.phone_online(&t.id) {
+                if self.settings.phone.messages {
+                    col = col.push(self.phone_sub(
+                        "message",
+                        "Messages",
+                        pm(PhoneMsg::Open(PhonePage::Messages)),
+                        pane.phone == Some(PhonePage::Messages),
+                        None,
+                    ));
+                }
+                if self.settings.phone.notifications != ef_config::PhoneNotifications::Off {
+                    let n = self.phone.notifications.len();
+                    col = col.push(self.phone_sub(
+                        "bell",
+                        "Notifications",
+                        pm(PhoneMsg::Open(PhonePage::Notifications)),
+                        pane.phone == Some(PhonePage::Notifications),
+                        (n > 0).then(|| n.to_string()),
+                    ));
+                }
+            }
         }
         if open {
-            col = col.push(self.side_button("plus", "Connect another phone", pm(PhoneMsg::Dialog(true)), false));
+            // Short enough for the narrowest sidebar (it wrapped to two lines).
+            col = col.push(self.side_button("plus", "Add a phone", pm(PhoneMsg::Dialog(true)), false));
         }
         col.into()
     }
@@ -303,22 +326,38 @@ impl App {
         } else {
             color(p.ink_muted)
         };
-        let head = text(name.clone())
+        let meter = match (online, battery) {
+            (true, Some((lv, ch))) => Some((lv, ch)),
+            _ => None,
+        };
+        // Room for the name: the sidebar less its padding and scrollbar, the row's padding,
+        // the icon and, when shown, the battery meter. A long name ends in "…" before the
+        // meter (the font is monospaced), and still clips there if the estimate is off.
+        let room = f32::from(self.settings.sidebar.width)
+            - 16.0
+            - 8.0
+            - 24.0
+            - 16.0
+            - style::SPACE_4
+            - meter.map_or(0.0, |(_, ch)| style::SPACE_3 + 22.0 + if ch { 13.0 } else { 0.0 });
+        let head = text(elide(&name, (room / (style::BODY * 0.6)).floor() as usize))
             .size(style::BODY)
             .font(if active { style::FONT_BOLD } else { style::FONT })
             .color(ink)
-            .wrapping(text::Wrapping::None)
-            .width(Length::Fill);
-        let mut top = row![head].spacing(style::SPACE_3).align_y(Alignment::Center);
-        if let (true, Some((lv, ch))) = (online, battery) {
+            .wrapping(text::Wrapping::None);
+        let mut top = row![container(head).width(Length::Fill).clip(true)].spacing(style::SPACE_3).align_y(Alignment::Center);
+        if let Some((lv, ch)) = meter {
             top = top.push(self.battery_meter(lv, ch));
         }
         let meta: Element<'a, Message> = if self.phone.code.as_ref().is_some_and(|c| c.0 == id) {
             w::pill(p, "Pairing…", Some(p.info))
         } else if online {
             let ip = self.phone.devices.get(id).map(|d| d.ip.to_string()).unwrap_or_default();
-            let mut r =
-                row![self.pt(format!("Wi-Fi · {ip}"), style::LABEL, p.ink_muted).wrapping(text::Wrapping::None).width(Length::Fill)];
+            let mut r = row![
+                container(self.pt(format!("Wi-Fi · {ip}"), style::LABEL, p.ink_muted).wrapping(text::Wrapping::None))
+                    .width(Length::Fill)
+                    .clip(true)
+            ];
             if let Some((lv, _)) = battery {
                 r = r.push(self.pt(format!("{lv}%"), style::LABEL, p.ink));
             }
@@ -362,7 +401,7 @@ impl App {
         let tip = if online {
             format!("{name} · drop files here to send them")
         } else {
-            format!("{name} · open KDE Connect on the phone to connect")
+            format!("{name} · open EchoConnect on the phone to connect")
         };
         let item = self.tip(body, &tip, None);
         mouse_area(item)
@@ -426,7 +465,7 @@ impl App {
             column![
                 iced::widget::svg(self.icons.color("phone")).width(64).height(64),
                 self.ptb("Connect your phone", 22.0, p.ink_strong),
-                self.pt("Browse its files and photos, send files both ways, share the clipboard and see its notifications — over Wi-Fi, with the free KDE Connect app on the phone.", style::META, p.ink_muted).width(420).align_x(Alignment::Center),
+                self.pt("Browse its files and photos, send files both ways, share the clipboard and see its notifications — over Wi-Fi, with the EchoConnect app on the phone.", style::META, p.ink_muted).width(420).align_x(Alignment::Center),
                 w::text_button(p, &self.icons, "Connect phone", Some("phone"), None, Variant::Primary, Some(pm(PhoneMsg::Dialog(true)))),
             ]
             .spacing(style::SPACE_4)
@@ -664,7 +703,7 @@ impl App {
         if let Some(ip) = ip {
             meta = meta.push(fact("wifi", ip));
         }
-        meta = meta.push(fact("link", "KDE Connect".into()));
+        meta = meta.push(fact("link", "EchoConnect".into()));
         meta = meta.push(fact("shield", "Paired".into()));
 
         let (lv, ch) = self.phone.battery.get(id).copied().unwrap_or((0, false));
@@ -764,11 +803,7 @@ impl App {
             facts = facts.push(
                 row![
                     w::glyph(&self.icons, "alert", 14.0, color(p.warning.ink)),
-                    self.pt(
-                        format!("Files aren't shared: {e} Turn on Filesystem expose in KDE Connect and allow All files access."),
-                        style::META,
-                        p.warning.ink
-                    )
+                    self.pt(format!("Files aren't shared: {e}"), style::META, p.warning.ink)
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -870,35 +905,65 @@ impl App {
         let lower: Element<'a, Message> =
             if narrow { column![left, right].spacing(style::SPACE_5).into() } else { row![left, right].spacing(style::SPACE_5).into() };
 
-        scrollable(container(column![hero, lower, Space::new().height(24)].spacing(style::SPACE_5).max_width(1080)).padding([24, 28]))
-            .height(Length::Fill)
-            .into()
+        // Centred in the page (it hugged the left edge with a ragged gap on the right).
+        scrollable(
+            container(container(column![hero, lower, Space::new().height(24)].spacing(style::SPACE_5)).max_width(1080))
+                .center_x(Length::Fill)
+                .padding([24, 28]),
+        )
+        .id(crate::phone::PAGE_SCROLL)
+        .height(Length::Fill)
+        .into()
     }
 
     fn connect_controls(&self) -> Element<'_, Message> {
         let p = &self.palette;
-        let action = |label: &str, name: &str| {
-            w::text_button(p, &self.icons, label, None, None, Variant::Secondary, Some(pm(PhoneMsg::Extra(name.into()))))
+        let action = |label: &str, icon: Option<&str>, name: &str| {
+            w::text_button(p, &self.icons, label, icon, None, Variant::Secondary, Some(pm(PhoneMsg::Extra(name.into()))))
+        };
+        // One setting per row with a switch, like Settings (they were buttons reading
+        // "Sync Do Not Disturb · Off").
+        let setting = |label: &str, help: &str, on: bool, msg: Message| -> Element<'_, Message> {
+            row![
+                column![self.pt(label.to_string(), style::BODY, p.ink), self.pt(help.to_string(), style::LABEL, p.ink_muted)]
+                    .spacing(2)
+                    .width(Length::Fill),
+                w::switch(p, on, Some(Box::new(move |_| msg.clone()))),
+            ]
+            .spacing(style::SPACE_3)
+            .align_y(Alignment::Center)
+            .into()
         };
         let mut c = column![self.ptb("ECHOCONNECT", style::LABEL, p.ink_muted)].spacing(style::SPACE_3);
         if !self.phone.signal.is_empty() {
-            c = c.push(self.pt(self.phone.signal.clone(), style::META, p.ink_muted));
-        }
-        c = c.push(action("Refresh media players", "media-refresh"));
-        for (player, state) in &self.phone.players {
-            c = c.push(self.pt(
-                format!("{} · {}", state["title"].as_str().unwrap_or(player), state["artist"].as_str().unwrap_or("")),
-                style::META,
-                p.ink,
-            ));
             c = c.push(
                 row![
-                    action("Previous", &format!("media:Previous:{player}")),
-                    action("Play / pause", &format!("media:PlayPause:{player}")),
-                    action("Next", &format!("media:Next:{player}"))
+                    w::glyph(&self.icons, "phone", 14.0, color(p.ink_muted)),
+                    self.pt(format!("Mobile signal · {}", self.phone.signal), style::META, p.ink_muted)
                 ]
-                .spacing(8),
+                .spacing(6)
+                .align_y(Alignment::Center),
             );
+        }
+        for (player, state) in &self.phone.players {
+            let title = format!("{} · {}", state["title"].as_str().unwrap_or(player), state["artist"].as_str().unwrap_or(""));
+            let tool = |icon: &str, tip: &str, cmd: &str| {
+                self.tip(w::icon_button(p, &self.icons, icon, Some(pm(PhoneMsg::Extra(format!("media:{cmd}:{player}")))), false), tip, None)
+            };
+            c = c.push(
+                row![
+                    w::glyph(&self.icons, "music", 14.0, color(p.ink_muted)),
+                    self.pt(crate::view::fit_end(&title, 220.0, style::META), style::META, p.ink).width(Length::Fill),
+                    tool("chevron-left", "Previous", "Previous"),
+                    tool("play", "Play / pause", "PlayPause"),
+                    tool("chevron-right", "Next", "Next"),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+        }
+        if self.phone.players.is_empty() {
+            c = c.push(action("Find media playing on the phone", Some("music"), "media-refresh"));
         }
         if let Some(call) = &self.phone.call {
             c = c
@@ -907,39 +972,70 @@ impl App {
                     style::BODY,
                     p.ink_strong,
                 ))
-                .push(row![action("Answer on laptop", "answer"), action("Hang up", "hangup"), action("Use phone", "phone")].spacing(8));
+                .push(
+                    row![action("Answer on laptop", None, "answer"), action("Hang up", None, "hangup"), action("Use phone", None, "phone")]
+                        .spacing(8),
+                );
         }
-        c = c.push(row![action("Take photo", "photo"), action("Scan document", "scan")].spacing(8));
-        for (label, key, on) in [
-            ("Sync Do Not Disturb", "dnd-sync", self.settings.phone.dnd_sync),
-            ("Copy one-time codes", "otp", self.settings.phone.otp),
-            ("Lock laptop when away", "autolock", self.settings.phone.autolock),
-            ("Index phone files", "index", self.settings.phone.phone_index),
-            ("Receive camera backup", "backup", self.settings.phone.backup),
+        c = c.push(row![action("Take photo", Some("image"), "photo"), action("Scan document", Some("file"), "scan")].spacing(8));
+        c = c.push(w::hline(p.line));
+        let s = &self.settings.phone;
+        c = c.push(setting(
+            "Do Not Disturb on the phone",
+            "Silence the phone now.",
+            self.phone.dnd,
+            pm(PhoneMsg::Extra(if self.phone.dnd { "dnd-off" } else { "dnd" }.into())),
+        ));
+        for (label, help, key, on) in [
+            ("Sync Do Not Disturb", "The laptop and the phone go quiet together.", "dnd-sync", s.dnd_sync),
+            ("Copy one-time codes", "Codes from texts land on the laptop's clipboard.", "otp", s.otp),
+            ("Lock laptop when away", "Locks when the phone leaves the Wi-Fi.", "autolock", s.autolock),
+            ("Index phone files", "Phone file names show in Everywhere search.", "index", s.phone_index),
+            ("Receive camera backup", "New camera photos save to ~/Pictures/Phone/Backup.", "backup", s.backup),
         ] {
-            c = c.push(action(&format!("{} · {}", label, if on { "On" } else { "Off" }), key));
+            c = c.push(setting(label, help, on, pm(PhoneMsg::Extra(key.into()))));
         }
-        c = c.push(row![action("Do Not Disturb on", "dnd"), action("Off", "dnd-off")].spacing(8));
-        c = c.push(self.ptb("AUTOMATIC CLIPBOARD", style::LABEL, p.ink_muted))
-            .push(self.pt("On the phone: Developer options → Wireless debugging → Pair device with pairing code. Enter its pairing address, code and connection address below.", style::META, p.ink_muted));
-        for (i, label, value) in [
-            (0, "Pairing IP:port", &self.phone.extra_address),
-            (1, "Six-digit pairing code", &self.phone.extra_code),
-            (2, "Connection IP:port", &self.phone.extra_connect),
-        ] {
+        c = c.push(w::hline(p.line));
+        // The adb pairing form is a one-time setup: folded away until asked for.
+        let open = self.phone.clipboard_setup;
+        c = c.push(
+            row![
+                self.ptb("AUTOMATIC CLIPBOARD", style::LABEL, p.ink_muted).width(Length::Fill),
+                w::text_button(
+                    p,
+                    &self.icons,
+                    if open { "Hide" } else { "Set up…" },
+                    None,
+                    None,
+                    Variant::Ghost,
+                    Some(pm(PhoneMsg::ClipboardSetup(!open)))
+                ),
+            ]
+            .align_y(Alignment::Center),
+        );
+        if open {
+            c = c.push(self.pt("On the phone: Developer options → Wireless debugging → Pair device with pairing code. Enter its pairing address, code and connection address below.", style::META, p.ink_muted));
+            for (i, label, value) in [
+                (0, "Pairing IP:port", &self.phone.extra_address),
+                (1, "Six-digit pairing code", &self.phone.extra_code),
+                (2, "Connection IP:port", &self.phone.extra_connect),
+            ] {
+                c = c.push(
+                    text_input(label, value)
+                        .on_input(move |v| pm(PhoneMsg::ExtraField(i, v)))
+                        .size(style::BODY)
+                        .font(style::FONT)
+                        .padding(8)
+                        .style(w::field_style(p, false)),
+                );
+            }
             c = c.push(
-                text_input(label, value)
-                    .on_input(move |v| pm(PhoneMsg::ExtraField(i, v)))
-                    .size(style::BODY)
-                    .font(style::FONT)
-                    .padding(8)
-                    .style(w::field_style(p, false)),
+                row![action("Grant permission", Some("key"), "clipboard-setup"), action("Use a QR code", Some("qr"), "clipboard-qr")]
+                    .spacing(8),
             );
-        }
-        c = c.push(action("Grant clipboard permission", "clipboard-setup"));
-        c = c.push(action("Set up with a QR code", "clipboard-qr"));
-        if let Some(qr) = &self.phone.clipboard_qr {
-            c = c.push(svg(qr.clone()).width(240).height(240));
+            if let Some(qr) = &self.phone.clipboard_qr {
+                c = c.push(svg(qr.clone()).width(240).height(240));
+            }
         }
         if !self.phone.extra_status.is_empty() {
             c = c.push(self.pt(self.phone.extra_status.clone(), style::META, p.ink_muted));
@@ -1086,7 +1182,7 @@ impl App {
             column![
                 w::glyph(&self.icons, "phone", 40.0, color(p.ink_faint)),
                 self.ptb(format!("{} isn't nearby", self.phone_name(id)), 18.0, p.ink_strong),
-                self.pt(format!("Open KDE Connect on the phone, on the same Wi-Fi, to see its {what}."), style::META, p.ink_muted),
+                self.pt(format!("Open EchoConnect on the phone, on the same Wi-Fi, to see its {what}."), style::META, p.ink_muted),
             ]
             .spacing(style::SPACE_4)
             .align_x(Alignment::Center),
@@ -1118,7 +1214,7 @@ impl App {
                             Some("refresh"),
                             None,
                             Variant::Secondary,
-                            Some(pm(PhoneMsg::Files(Want::Photos)))
+                            Some(pm(PhoneMsg::RetryPhotos))
                         )
                     ]
                     .spacing(style::SPACE_4)
@@ -1191,8 +1287,11 @@ impl App {
             let (bg, edge) = (p.accent_soft, p.accent);
             col = col.push(container(bar).padding([6, 12]).width(Length::Fill).style(bordered(p, bg, edge)));
         }
-        let avail = self.window_size.width - if self.settings.sidebar.hidden { 0.0 } else { self.settings.sidebar.width as f32 } - 56.0;
+        // Tiles stretch (118 px or more) so a row fills the width the header and selection
+        // bar use, instead of stopping short of them.
+        let avail = self.pane_width() - 56.0 - 12.0;
         let per_row = ((avail + 4.0) / 122.0).floor().max(2.0) as usize;
+        let tile = ((avail - 4.0 * (per_row as f32 - 1.0)) / per_row as f32).floor().max(118.0);
         let mut day = String::new();
         let mut group: Vec<&phone::Photo> = Vec::new();
         let limit = self.phone.photo_limit;
@@ -1204,15 +1303,23 @@ impl App {
             for chunk in group.chunks(per_row) {
                 let mut r = row![].spacing(4);
                 for ph in chunk {
-                    r = r.push(self.photo_tile(ph));
+                    r = r.push(self.photo_tile(ph, tile));
                 }
                 grid = grid.push(r);
             }
             col.push(
                 column![
-                    row![self.ptb(day.to_string(), 15.0, p.ink_strong), self.pt(group.len().to_string(), style::LABEL, p.ink_muted)]
-                        .spacing(style::SPACE_3)
-                        .align_y(Alignment::End),
+                    // "26 photos", not a bare 26 that reads like a year after the date.
+                    row![
+                        self.ptb(day.to_string(), 15.0, p.ink_strong),
+                        self.pt(
+                            format!("· {} {}", group.len(), if group.len() == 1 { "item" } else { "items" }),
+                            style::LABEL,
+                            p.ink_muted
+                        )
+                    ]
+                    .spacing(style::SPACE_3)
+                    .align_y(Alignment::End),
                     grid
                 ]
                 .spacing(style::SPACE_3),
@@ -1245,10 +1352,10 @@ impl App {
         if shown.is_empty() {
             col = col.push(self.pt("No photos here.", style::BODY, p.ink_muted));
         }
-        scrollable(container(col.push(Space::new().height(24))).padding([24, 28])).height(Length::Fill).into()
+        scrollable(container(col.push(Space::new().height(24))).padding([24, 28])).id(crate::phone::PAGE_SCROLL).height(Length::Fill).into()
     }
 
-    fn photo_tile<'a>(&'a self, ph: &'a phone::Photo) -> Element<'a, Message> {
+    fn photo_tile<'a>(&'a self, ph: &'a phone::Photo, size: f32) -> Element<'a, Message> {
         let p = &self.palette;
         let sel = self.phone.photo_sel.contains(&ph.path);
         let inner: Element<'a, Message> = match self.phone.photo_thumbs.get(&ph.path).cloned().flatten() {
@@ -1257,7 +1364,7 @@ impl App {
                 .center(Length::Fill)
                 .into(),
         };
-        let mut layers: Vec<Element<'a, Message>> = vec![container(inner).padding(if sel { 8 } else { 0 }).width(118).height(118).into()];
+        let mut layers: Vec<Element<'a, Message>> = vec![container(inner).padding(if sel { 8 } else { 0 }).width(size).height(size).into()];
         if ph.video {
             layers.push(
                 pin(container(w::glyph(&self.icons, "play", 10.0, Color::WHITE)).padding([1, 5]).style(|_| container::Style {
@@ -1265,8 +1372,8 @@ impl App {
                     border: Border { radius: 2.0.into(), ..Border::default() },
                     ..Default::default()
                 }))
-                .x(90.0)
-                .y(96.0)
+                .x(size - 28.0)
+                .y(size - 22.0)
                 .into(),
             );
         }
@@ -1284,7 +1391,7 @@ impl App {
             );
         }
         let pal = p.clone();
-        let tile = button(stack(layers).width(118).height(118)).padding(0).on_press(pm(PhoneMsg::PhotoToggle(ph.path.clone()))).style(
+        let tile = button(stack(layers).width(size).height(size)).padding(0).on_press(pm(PhoneMsg::PhotoToggle(ph.path.clone()))).style(
             move |_, st| button::Style {
                 background: Some(Background::Color(color(pal.bg_deep))),
                 border: Border {
@@ -1361,25 +1468,27 @@ impl App {
         if threads.is_empty() {
             list = list.push(container(self.pt("Loading conversations…", style::META, p.ink_muted)).padding(12));
         }
+        // The list grows with the window (it was 300 px even full screen); names and the
+        // last message end in "…" instead of running into the date.
+        let list_w = (self.pane_width() * 0.32).clamp(300.0, 440.0);
+        let text_w = list_w - 16.0 - 32.0 - 2.0 * style::SPACE_3 - 48.0;
         for m in threads.iter().take(200) {
             let active = self.phone.open_thread == Some(m.thread);
             let unread = !m.read && !m.outgoing;
+            let who = self.phone.contacts.get(&m.address).cloned().unwrap_or_else(|| m.address.clone());
+            let last = format!("{}{}", if m.outgoing { "You: " } else { "" }, m.body.lines().next().unwrap_or_default());
             let r = row![
-                avatar(&m.address),
+                // The contact's initial, not the first digit of their number.
+                avatar(&who),
                 column![
                     self.pt(
-                        self.phone.contacts.get(&m.address).cloned().unwrap_or_else(|| m.address.clone()),
+                        crate::view::fit_end(&who, text_w, style::BODY),
                         style::BODY,
                         if unread || active { p.ink_strong } else { p.ink }
                     )
                     .font(if unread { style::FONT_BOLD } else { style::FONT })
                     .wrapping(text::Wrapping::None),
-                    self.pt(
-                        format!("{}{}", if m.outgoing { "You: " } else { "" }, m.body.lines().next().unwrap_or_default()),
-                        style::META,
-                        p.ink_muted
-                    )
-                    .wrapping(text::Wrapping::None),
+                    self.pt(crate::view::fit_end(&last, text_w, style::META), style::META, p.ink_muted).wrapping(text::Wrapping::None),
                 ]
                 .spacing(2)
                 .width(Length::Fill)
@@ -1390,7 +1499,11 @@ impl App {
             .align_y(Alignment::Center);
             list = list.push(w::row_button(p, container(r).padding([8, 0]).into(), active, Some(pm(PhoneMsg::Thread(m.thread)))));
         }
-        let left = w::fill(scrollable(list.padding([12, 8])).height(Length::Fill), p.bg_sunken).width(300).height(Length::Fill);
+        let bar = scrollable::Scrollbar::new().width(4).scroller_width(4).spacing(2);
+        let left =
+            w::fill(scrollable(list.padding([12, 8])).direction(scrollable::Direction::Vertical(bar)).height(Length::Fill), p.bg_sunken)
+                .width(list_w)
+                .height(Length::Fill);
 
         let right: Element<'a, Message> = match self.phone.open_thread {
             None => container(self.pt("Pick a conversation.", style::BODY, p.ink_muted)).center(Length::Fill).into(),
@@ -1510,11 +1623,23 @@ impl App {
             "Shown here only — no desktop pop-ups. Change it in Settings → Phone."
         };
         let any = self.phone.notifications.iter().any(|n| n.dismissable);
-        let mut col = column![self.page_header(
-            "Notifications",
-            sub.into(),
-            vec![w::text_button(p, &self.icons, "Dismiss all", Some("close"), None, Variant::Ghost, any.then(|| pm(PhoneMsg::DismissAll)))]
-        )]
+        // The header is as wide as the cards, so Dismiss all sits above them, not far away.
+        let mut col = column![
+            container(self.page_header(
+                "Notifications",
+                sub.into(),
+                vec![w::text_button(
+                    p,
+                    &self.icons,
+                    "Dismiss all",
+                    Some("close"),
+                    None,
+                    Variant::Ghost,
+                    any.then(|| pm(PhoneMsg::DismissAll))
+                )]
+            ))
+            .max_width(760)
+        ]
         .spacing(style::SPACE_4);
         if self.phone.notifications.is_empty() {
             col = col.push(self.pt("Nothing new on the phone.", style::BODY, p.ink_muted));
@@ -1541,19 +1666,42 @@ impl App {
             ];
             for n in items {
                 g = g.push(w::hline(p.line));
-                let mut line = row![
-                    column![
-                        self.ptb(if n.title.is_empty() { n.app.clone() } else { n.title.clone() }, style::BODY, p.ink_strong)
-                            .wrapping(text::Wrapping::None),
-                        self.pt(n.text.clone(), style::META, p.ink_muted)
-                    ]
-                    .spacing(2)
-                    .width(Length::Fill)
-                    .clip(true),
-                    self.pt(short_time(n.time), style::LABEL, p.ink_muted),
+                // A long body (an email) shows its first lines; "Show all" opens the rest.
+                let lines: Vec<&str> = n.text.lines().collect();
+                let expanded = self.phone.expanded.contains(&n.key);
+                let long = lines.len() > 4 || n.text.chars().count() > 400;
+                let shown = if long && !expanded {
+                    let mut s: String = lines.iter().take(4).copied().collect::<Vec<_>>().join("\n");
+                    if s.chars().count() > 400 {
+                        s = s.chars().take(400).collect();
+                    }
+                    format!("{}…", s.trim_end())
+                } else {
+                    n.text.clone()
+                };
+                let mut text_col = column![
+                    self.ptb(if n.title.is_empty() { n.app.clone() } else { n.title.clone() }, style::BODY, p.ink_strong)
+                        .wrapping(text::Wrapping::None),
+                    self.pt(shown, style::META, p.ink_muted)
                 ]
-                .spacing(style::SPACE_4)
-                .align_y(Alignment::Center);
+                .spacing(2)
+                .width(Length::Fill)
+                .clip(true);
+                if long {
+                    text_col = text_col.push(w::text_button(
+                        p,
+                        &self.icons,
+                        if expanded { "Show less" } else { "Show all" },
+                        None,
+                        None,
+                        Variant::Ghost,
+                        Some(pm(PhoneMsg::ToggleNotification(n.key.clone()))),
+                    ));
+                }
+                // Time and Dismiss sit at the top of the card, beside the title.
+                let mut line = row![text_col, self.pt(short_time(n.time), style::LABEL, p.ink_muted),]
+                    .spacing(style::SPACE_4)
+                    .align_y(Alignment::Start);
                 if n.dismissable {
                     line = line.push(self.tip(
                         w::icon_button(p, &self.icons, "close", Some(pm(PhoneMsg::Dismiss(n.key.clone()))), false),
@@ -1562,16 +1710,21 @@ impl App {
                     ));
                 }
                 let mut body = column![line].spacing(style::SPACE_3);
-                for action in &n.actions {
-                    body = body.push(w::text_button(
-                        p,
-                        &self.icons,
-                        action,
-                        None,
-                        None,
-                        Variant::Secondary,
-                        Some(pm(PhoneMsg::NotificationAction(n.key.clone(), action.clone()))),
-                    ));
+                // Actions side by side (they stacked one per line).
+                if !n.actions.is_empty() {
+                    let mut acts = row![].spacing(style::SPACE_3);
+                    for action in &n.actions {
+                        acts = acts.push(w::text_button(
+                            p,
+                            &self.icons,
+                            action,
+                            None,
+                            None,
+                            Variant::Secondary,
+                            Some(pm(PhoneMsg::NotificationAction(n.key.clone(), action.clone()))),
+                        ));
+                    }
+                    body = body.push(acts.wrap());
                 }
                 if n.reply_id.is_some() {
                     let draft = self.phone.reply.get(&n.key).cloned().unwrap_or_default();
@@ -1605,7 +1758,7 @@ impl App {
             }
             col = col.push(container(g).max_width(760).width(Length::Fill).style(bordered(p, p.bg_raised, p.line)));
         }
-        scrollable(container(col.push(Space::new().height(24))).padding([24, 28])).height(Length::Fill).into()
+        scrollable(container(col.push(Space::new().height(24))).padding([24, 28])).id(crate::phone::PAGE_SCROLL).height(Length::Fill).into()
     }
 
     // ------------------------------------------------------------------ Connect phone
@@ -1725,12 +1878,13 @@ impl App {
                         p.ink,
                     ));
                 } else {
-                    body = body.push(self.pt(
-                        format!("Paired with {name}. One switch left so EchoFiles can see the phone's files:"),
-                        style::BODY,
-                        p.ink,
-                    ));
-                    body = body.push(self.pt("1. In KDE Connect, open the device's Plugin settings.\n2. Turn on Filesystem expose, and allow All files access when Android asks.", style::META, p.ink_muted));
+                    body = body.push(self.pt(format!("Paired with {name}. The phone's files aren't open yet:"), style::BODY, p.ink));
+                    let why = self
+                        .phone
+                        .sftp_error
+                        .clone()
+                        .unwrap_or_else(|| "On the phone, allow All files access for EchoConnect when Android asks.".into());
+                    body = body.push(self.pt(why, style::META, p.ink_muted));
                 }
                 let status: Element<'_, Message> = if self.phone.mount.is_some() {
                     w::pill(p, "Files available", Some(p.success))
@@ -1765,7 +1919,11 @@ impl App {
                 ));
             }
             (None, None) => {
-                body = body.push(self.pt("Open EchoConnect on your phone and scan this code. Keep both on the same Wi-Fi. KDE Connect also works with manual pairing.", style::META, p.ink_muted));
+                body = body.push(self.pt(
+                    "Open EchoConnect on your phone and scan this code. Keep both on the same Wi-Fi.",
+                    style::META,
+                    p.ink_muted,
+                ));
                 if let Some(qr) = &self.phone.qr {
                     body = body.push(svg(qr.clone()).width(200).height(200));
                 }
@@ -1775,7 +1933,7 @@ impl App {
                     list = list.push(
                         row![
                             w::glyph(&self.icons, "sync", 14.0, color(p.info.ink)),
-                            self.pt("Looking for EchoConnect or KDE Connect…", style::META, p.ink_muted)
+                            self.pt("Looking for EchoConnect…", style::META, p.ink_muted)
                         ]
                         .spacing(6)
                         .align_y(Alignment::Center),
@@ -1808,18 +1966,18 @@ impl App {
                 if d.since.elapsed().as_secs() >= 10 && unpaired_none {
                     let mut help = column![
                         self.ptb("Can't see your phone?", style::BODY, p.ink_strong),
-                        self.pt("Check both are on the same Wi-Fi and the KDE Connect app is open on the phone.", style::META, p.ink_muted)
+                        self.pt("Check both are on the same Wi-Fi and EchoConnect is open on the phone.", style::META, p.ink_muted)
                     ]
                     .spacing(style::SPACE_3);
                     if self.phone.ufw == Some(true) {
                         let fw: Element<'_, Message> = match &d.firewall {
-                            Some(Ok(())) => w::pill(p, "Firewall allows KDE Connect", Some(p.success)),
+                            Some(Ok(())) => w::pill(p, "Firewall allows EchoConnect", Some(p.success)),
                             Some(Err(e)) => self.pt(format!("Couldn't change the firewall: {e}"), style::META, p.danger.ink).into(),
                             None => row![
                                 w::text_button(
                                     p,
                                     &self.icons,
-                                    if d.firewall_busy { "Asking…" } else { "Allow KDE Connect…" },
+                                    if d.firewall_busy { "Asking…" } else { "Allow EchoConnect…" },
                                     Some("shield"),
                                     None,
                                     Variant::Secondary,
@@ -1883,4 +2041,24 @@ pub fn fs_space(p: &Path) -> Option<(u64, u64)> {
     }
     let bs = s.f_frsize.max(1);
     Some((s.f_bavail * bs, s.f_blocks * bs))
+}
+
+/// `s` cut to `max` characters, ending in "…" when it was longer.
+fn elide(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn long_names_end_in_an_ellipsis() {
+        assert_eq!(super::elide("Aditya Vardhan's S24+", 30), "Aditya Vardhan's S24+");
+        assert_eq!(super::elide("Aditya Vardhan's S24+", 10), "Aditya Va…");
+        assert_eq!(super::elide("S24", 0), "…");
+    }
 }

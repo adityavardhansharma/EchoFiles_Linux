@@ -242,7 +242,28 @@ impl Pane {
                 Ok(fd) => fd,
                 Err(e) => return send(Message::LoadFailed { generation, error: describe(&dir, &e) }),
             };
-            let mut names = match listing::read_names(&dir, &fd) {
+            // A slow folder (the phone, over Wi-Fi) paints what's been read so far every
+            // quarter second instead of waiting for its last entry.
+            let partial = |names: &Listing| {
+                let names = names.clone();
+                let keys = Arc::new(NameKeys::build(&names));
+                let order = Arc::new(sort::order(&names, &keys, spec, show_hidden));
+                let hidden = (0..names.len()).filter(|&i| names.is_hidden(i)).count();
+                send(Message::Loaded {
+                    generation,
+                    loaded: Arc::new(Loaded {
+                        listing: names,
+                        keys,
+                        metadata_ready: false,
+                        hidden,
+                        names_ms: ms(t0),
+                        meta_ms: 0.0,
+                        sort_ms: 0.0,
+                    }),
+                    order,
+                });
+            };
+            let mut names = match listing::read_names_with(&dir, &fd, Duration::from_millis(250), partial) {
                 Ok(l) => l,
                 Err(e) => return send(Message::LoadFailed { generation, error: describe(&dir, &e) }),
             };
@@ -313,7 +334,7 @@ impl Pane {
             self.marking = false;
         }
         let keep_sel: HashSet<OsString> = if same_dir { self.selected_names().into_iter().collect() } else { HashSet::new() };
-        if first {
+        if first && self.pending {
             self.pending = false;
             self.skeleton = false;
             self.first_paint_ms = ms(self.nav_started);
@@ -420,6 +441,21 @@ impl Pane {
         }
         self.cursor = Some(pos);
         self.anchor = Some(pos);
+    }
+
+    /// Drop selected entries that the current order (the search filter) doesn't show.
+    pub fn retain_visible_selection(&mut self) {
+        if self.selected.iter().all(|&w| w == 0) {
+            return;
+        }
+        let mut visible = vec![0u64; self.selected.len()];
+        for &i in self.order.iter() {
+            let i = i as usize;
+            if file_list::is_selected(&self.selected, i) {
+                file_list::set_bit(&mut visible, i, true);
+            }
+        }
+        self.selected = visible;
     }
 
     pub fn select_all(&mut self) {

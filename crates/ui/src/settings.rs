@@ -97,6 +97,9 @@ pub struct SettingsUi {
     /// Validation message under one field.
     error: Option<(Field, String)>,
     save: SaveState,
+    /// When the last change was saved: "Saved" shows for a few seconds after a change,
+    /// not forever (it read as if something had just happened).
+    saved_at: Option<std::time::Instant>,
     /// A problem applying a setting to the system (autostart file, skill link).
     problem: Option<String>,
     skill_installed: bool,
@@ -110,6 +113,7 @@ impl SettingsUi {
             drafts: Default::default(),
             error: None,
             save: load_error.map_or(SaveState::Saved, SaveState::Failed),
+            saved_at: None,
             problem: None,
             skill_installed: system::skill_installed(),
             starts_at_login: system::starts_at_login(),
@@ -372,7 +376,10 @@ impl App {
                     self.notice = Some(format!("Settings were not saved: {e}"));
                 }
                 self.settings_ui.save = match r {
-                    Ok(()) => SaveState::Saved,
+                    Ok(()) => {
+                        self.settings_ui.saved_at = Some(std::time::Instant::now());
+                        SaveState::Saved
+                    }
                     Err(e) => SaveState::Failed(e),
                 };
                 Task::none()
@@ -408,7 +415,9 @@ impl App {
 
     fn settings_bar(&self) -> Element<'_, Message> {
         let p = &self.palette;
+        let recent = self.settings_ui.saved_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3));
         let status: Element<'_, Message> = match &self.settings_ui.save {
+            SaveState::Saved if !recent => Space::new().into(),
             SaveState::Saved => row![
                 w::glyph(&self.icons, "check", 14.0, color(p.success.ink)),
                 text("Saved").size(style::META).font(style::FONT).color(color(p.ink_muted))
@@ -870,7 +879,7 @@ impl App {
         let p = &self.palette;
         let mut index_rows = vec![self.setting(
             "Search index",
-            "A list of file names kept on disk so Everywhere search answers instantly and AI agents can use ef. Updates within seconds in Downloads, Desktop and Documents and every minute elsewhere. Turning it off deletes the index.",
+            "A list of file names kept on disk so Everywhere search answers instantly and AI agents can use ef. Updates within a minute in Downloads, Desktop, Documents and the folder you have open, every 30 minutes elsewhere, and every 6 hours on other drives. Turning it off deletes the index.",
             self.toggle(s.index, SettingsMsg::Index),
         )];
         index_rows.push(self.index_status());
@@ -1042,7 +1051,15 @@ impl App {
     fn page_appearance(&self) -> Element<'_, Message> {
         let p = &self.palette;
         let mut swatches = row![].spacing(6);
+        // Themes reuse colours across roles (accent and warning are often one orange); show
+        // each colour once.
+        let mut seen: Vec<ef_theme::Rgb> = Vec::new();
         for c in [p.bg, p.bg_raised, p.ink, p.accent, p.world_linux, p.world_windows, p.success.base, p.warning.base, p.danger.base] {
+            let close = |a: &ef_theme::Rgb| (a.r - c.r).abs() + (a.g - c.g).abs() + (a.b - c.b).abs() < 0.03;
+            if seen.iter().any(close) {
+                continue;
+            }
+            seen.push(c);
             let edge = color(p.line_strong);
             swatches = swatches.push(container(Space::new()).width(18).height(18).style(move |_| container::Style {
                 background: Some(Background::Color(color(c))),
@@ -1079,7 +1096,7 @@ impl App {
                 ),
             ), self.setting(
                 "Folders open as",
-                "Automatic uses a grid in Pictures, Videos and camera folders and a list everywhere else. Columns opens each folder in a new column. Changing this resets views you switched by hand (Ctrl+1, Ctrl+2, Ctrl+3).",
+                "Automatic uses a grid in Pictures, Videos, camera folders and any folder that is mostly photos or videos, and a list everywhere else. Columns opens each folder in a new column. Changing this resets views you switched by hand (Ctrl+1, Ctrl+2, Ctrl+3).",
                 w::segmented(
                     p,
                     &[
@@ -1145,7 +1162,7 @@ impl App {
         let this = match self.phone_id() {
             None => vec![self.setting(
                 "No phone yet",
-                "Pair your Android phone over Wi-Fi with the free KDE Connect app.",
+                "Pair your Android phone over Wi-Fi with the EchoConnect app.",
                 w::text_button(p, &self.icons, "Connect phone", Some("phone"), None, Variant::Primary, Some(ph(PhoneMsg::Dialog(true)))),
             )],
             Some(id) => {
@@ -1211,7 +1228,7 @@ impl App {
             vec![
                 self.setting(
                     "Files and photos",
-                    "Browse the phone in the sidebar and copy both ways. Needs Filesystem expose on in KDE Connect.",
+                    "Browse the phone in the sidebar and copy both ways. EchoConnect needs All files access on the phone.",
                     sw(s.files, PhoneMsg::SetFiles),
                 ),
                 self.setting(
@@ -1229,6 +1246,23 @@ impl App {
                     "A notice when the phone drops to 15%.",
                     sw(s.battery_warning, PhoneMsg::SetBatteryWarning),
                 ),
+            ],
+        ));
+        // EchoConnect's extras, here as well as on the hub, so every phone setting has a
+        // home in Settings.
+        let extra = |on: bool, key: &'static str| w::switch(p, on, Some(Box::new(move |_| Message::Phone(PhoneMsg::Extra(key.into())))));
+        groups.push(self.group(
+            "EchoConnect",
+            vec![
+                self.setting("Sync Do Not Disturb", "The laptop and the phone go quiet together.", extra(s.dnd_sync, "dnd-sync")),
+                self.setting("Copy one-time codes", "Codes from texts land on the laptop's clipboard.", extra(s.otp, "otp")),
+                self.setting("Lock laptop when away", "Locks this session when the phone leaves the Wi-Fi.", extra(s.autolock, "autolock")),
+                self.setting(
+                    "Index phone files",
+                    "Phone file names show in Everywhere search, even offline.",
+                    extra(s.phone_index, "index"),
+                ),
+                self.setting("Receive camera backup", "New camera photos save to ~/Pictures/Phone/Backup.", extra(s.backup, "backup")),
             ],
         ));
         groups.push(self.group(
@@ -1307,7 +1341,7 @@ impl App {
         self.page(
             self.page_head(
                 "Phone",
-                "Your Android phone over Wi-Fi, through the KDE Connect app. Features you turn off stop on both devices.",
+                "Your Android phone over Wi-Fi, through the EchoConnect app. Features you turn off stop on both devices.",
             ),
             groups,
         )

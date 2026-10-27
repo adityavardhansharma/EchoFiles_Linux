@@ -279,7 +279,9 @@ pub fn why_nothing(a: &FindArgs, ctx: &Ctx, _s: &Search) -> Vec<String> {
         let s = build_search(&b).ok()?;
         run(&b, ctx, &s).ok().map(|r| r.total)
     };
-    let mut tries: Vec<(String, Box<dyn Fn(&mut FindArgs)>)> = Vec::new();
+    // (what was relaxed, how to relax it)
+    type Try = (String, Box<dyn Fn(&mut FindArgs)>);
+    let mut tries: Vec<Try> = Vec::new();
     if !a.hidden {
         tries.push(("include hidden files (-H)".into(), Box::new(|b: &mut FindArgs| b.hidden = true)));
     }

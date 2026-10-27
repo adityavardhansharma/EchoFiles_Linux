@@ -16,6 +16,7 @@
 //! exclude_paths = []
 //! exclude_names = ["node_modules", …]
 //! skip_cache_folders = true
+//! index_drives = false        # true: also index every drive mounted on this computer
 //!
 //! [agents]
 //! cli = true                  # off: `ef` refuses to run
@@ -51,7 +52,7 @@
 //! notifications = "app"       # "off", "app" (Notifications page only) or "desktop"
 //! muted_apps = []
 //! battery_warning = true
-//! auto_accept = true          # save files the phone sends without asking
+//! auto_accept = false         # true: save files the phone sends without asking
 //! save_to = "~/Downloads/Phone"
 //! picture = "photo"           # what the phone on the hub shows: "photo" or "echofiles"
 //!
@@ -171,7 +172,9 @@ pub struct SearchConfig {
     pub exclude_paths: Vec<String>,
     pub exclude_names: Vec<String>,
     pub skip_cache_folders: bool,
-    /// Also index every drive mounted on this computer (see [`drives`]).
+    /// Also index every drive mounted on this computer (see [`drives`]). Off by default:
+    /// it records the name of every file on any USB stick plugged in, and keeps external
+    /// disks busy.
     pub index_drives: bool,
 }
 
@@ -184,7 +187,7 @@ impl Default for SearchConfig {
             exclude_paths: Vec::new(),
             exclude_names: DEFAULT_EXCLUDE_NAMES.iter().map(|s| s.to_string()).collect(),
             skip_cache_folders: true,
-            index_drives: true,
+            index_drives: false,
         }
     }
 }
@@ -425,7 +428,8 @@ pub struct Phone {
     /// App names whose notifications are dropped.
     pub muted_apps: Vec<String>,
     pub battery_warning: bool,
-    /// Save files the phone sends without asking.
+    /// Save files the phone sends without asking (off by default: each file is offered
+    /// with an Accept button).
     pub auto_accept: bool,
     pub save_to: String,
     pub picture: PhonePicture,
@@ -445,7 +449,7 @@ impl Default for Phone {
             notifications: PhoneNotifications::App,
             muted_apps: Vec::new(),
             battery_warning: true,
-            auto_accept: true,
+            auto_accept: false,
             save_to: "~/Downloads/Phone".into(),
             picture: PhonePicture::Photo,
         }
@@ -509,11 +513,6 @@ pub fn cloud_index_dir() -> PathBuf {
     state_dir().join("cloud-index")
 }
 
-/// `$XDG_RUNTIME_DIR/echofiles` — the rclone control socket and the Drive mounts.
-pub fn runtime_dir() -> PathBuf {
-    socket_path().parent().map(|p| p.join("echofiles")).unwrap_or_else(|| config_dir().join("runtime/echofiles"))
-}
-
 /// `$XDG_RUNTIME_DIR/echofiles/cloud` — one folder per mounted Drive account.
 pub fn cloud_mount_root() -> PathBuf {
     runtime_dir().join("cloud")
@@ -524,11 +523,28 @@ pub fn is_cloud_path(p: &Path) -> bool {
     p.starts_with(cloud_mount_root())
 }
 
-/// `$XDG_RUNTIME_DIR/echofiles.sock` — the running app listens here.
-pub fn socket_path() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
+/// `$XDG_RUNTIME_DIR/echofiles` — per-login, private: the phone's folder is mounted here.
+/// Without a runtime dir, a private folder in the config dir stands in.
+pub fn runtime_dir() -> PathBuf {
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
+        .map(|p| p.join("echofiles"))
+        .unwrap_or_else(|| config_dir().join("runtime"));
+    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir);
+    dir
+}
+
+/// `$XDG_RUNTIME_DIR/echofiles.sock` — the running app listens here. A Unix socket path
+/// holds at most 107 bytes; when the runtime folder's path is too long for the longest
+/// socket name (`echofiles-ef.sock`), the private folder in the config dir is used, so
+/// the app doesn't fail to start with a vague error.
+pub fn socket_path() -> PathBuf {
+    const LONGEST: usize = "/echofiles-ef.sock".len();
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.as_os_str().len() + LONGEST <= 107)
         .unwrap_or_else(|| {
             use std::os::unix::fs::DirBuilderExt;
             let dir = config_dir().join("runtime");
@@ -733,7 +749,7 @@ mod tests {
 25 22 259:8 / /boot rw - vfat /dev/nvme0n1p8 rw
 26 22 0:40 / /media/data106 rw - btrfs /dev/mapper/data106 rw
 27 22 0:40 /sub /media/data106-bind rw - btrfs /dev/mapper/data106 rw
-28 22 8:17 / /run/media/me/USB\040Stick rw - exfat /dev/sdb1 rw
+28 22 8:17 / /run/media/me/USB\\040Stick rw - exfat /dev/sdb1 rw
 29 22 0:50 / /run/user/1000/doc rw - fuse.portal portal rw
 30 22 0:51 / /mnt/nas rw - cifs //nas/share rw
 31 22 0:52 / /tmp rw - tmpfs tmpfs rw
@@ -742,8 +758,11 @@ mod tests {
 34 22 7:0 / /var/lib/snapd/snap/core rw - squashfs /dev/loop0 ro
 ";
         // Mount points that don't exist here fail the readability check, so the realistic
-        // table above can only lose entries; every rule is checked below with "/media",
-        // which exists on any test machine.
+        // table above can only lose entries. Every rule is checked below with this crate's
+        // own folder, which exists and is readable wherever the tests run (CI containers
+        // have no /media), and lies outside the system places (/tmp would be skipped).
+        let m = env!("CARGO_MANIFEST_DIR");
+        assert!(!m.contains(' '), "mountinfo escapes spaces; keep the test path simple");
         for d in drives_from(info, Path::new("/home/me")) {
             assert!(
                 !d.starts_with("/boot")
@@ -756,27 +775,28 @@ mod tests {
         }
         let names = |i: &str| drives_from(i, Path::new("/home/me"));
         assert!(
-            names("22 1 0:25 /@ / rw - btrfs /dev/mapper/root rw\n23 22 0:25 /@home /media rw - btrfs /dev/mapper/root rw\n").is_empty(),
+            names(&format!("22 1 0:25 /@ / rw - btrfs /dev/mapper/root rw\n23 22 0:25 /@home {m} rw - btrfs /dev/mapper/root rw\n"))
+                .is_empty(),
             "same device as the system"
         );
         assert_eq!(
-            names(
-                "22 1 0:25 /@ / rw - btrfs /dev/mapper/root rw\n26 22 0:40 / /media rw - btrfs /dev/mapper/data rw\n27 22 0:40 /x /media/deeper rw - btrfs /dev/mapper/data rw\n"
-            ),
-            vec![PathBuf::from("/media")],
+            names(&format!(
+                "22 1 0:25 /@ / rw - btrfs /dev/mapper/root rw\n26 22 0:40 / {m} rw - btrfs /dev/mapper/data rw\n27 22 0:40 /x {m}/src rw - btrfs /dev/mapper/data rw\n"
+            )),
+            vec![PathBuf::from(m)],
             "one path per drive, the shortest"
         );
         assert!(
-            names("22 1 0:25 /@ / rw - btrfs /dev/mapper/root rw\n30 22 0:51 / /media rw - cifs //nas/share rw\n").is_empty(),
+            names(&format!("22 1 0:25 /@ / rw - btrfs /dev/mapper/root rw\n30 22 0:51 / {m} rw - cifs //nas/share rw\n")).is_empty(),
             "network"
         );
         assert!(
-            names("22 1 0:25 /@ / rw - btrfs /dev/mapper/root rw\n29 22 0:50 / /media rw - fuse.portal portal rw\n").is_empty(),
+            names(&format!("22 1 0:25 /@ / rw - btrfs /dev/mapper/root rw\n29 22 0:50 / {m} rw - fuse.portal portal rw\n")).is_empty(),
             "virtual"
         );
         assert_eq!(
-            names("22 1 0:25 /@ / rw - btrfs /dev/mapper/root rw\n33 22 8:49 / /media rw - fuseblk /dev/sdd1 rw\n"),
-            vec![PathBuf::from("/media")],
+            names(&format!("22 1 0:25 /@ / rw - btrfs /dev/mapper/root rw\n33 22 8:49 / {m} rw - fuseblk /dev/sdd1 rw\n")),
+            vec![PathBuf::from(m)],
             "ntfs-3g"
         );
         assert!(
