@@ -242,6 +242,8 @@ pub enum UiMsg {
     /// Whether anything can be pasted (checked after a menu opens): `false` disables Paste.
     PasteAvailable(bool),
     Pick(Box<Message>),
+    /// A dialog's confirm button: close the dialog (not a cancel), then run the action.
+    Confirm(Box<Message>),
     MenuHover(usize),
     MenuMove(i32),
     MenuActivate,
@@ -962,6 +964,10 @@ impl App {
                 self.command = None;
                 self.update(*m)
             }
+            UiMsg::Confirm(m) => {
+                self.dialog = None;
+                self.update(*m)
+            }
             UiMsg::MenuHover(i) => {
                 if let Some(m) = &mut self.menu {
                     m.hover = Some(i);
@@ -1384,7 +1390,7 @@ impl App {
                         Some("trash"),
                         None,
                         Variant::Secondary,
-                        Message::Ui(UiMsg::Pick(Box::new(Message::File(FileMsg::Trash)))),
+                        Message::Ui(UiMsg::Confirm(Box::new(Message::File(FileMsg::Trash)))),
                     ));
                 }
                 let paths = paths.clone();
@@ -1393,7 +1399,7 @@ impl App {
                     Some("trash"),
                     None,
                     Variant::Danger,
-                    Message::Ui(UiMsg::Pick(Box::new(Message::File(FileMsg::Delete(paths))))),
+                    Message::Ui(UiMsg::Confirm(Box::new(Message::File(FileMsg::Delete(paths))))),
                 ));
                 self.dialog_frame("trash-full", format!("Delete {what} permanently?"), self.body_text(body), foot, true, *opened)
             }
@@ -1406,7 +1412,7 @@ impl App {
                         Some("trash"),
                         None,
                         Variant::Danger,
-                        Message::Ui(UiMsg::Pick(Box::new(Message::File(FileMsg::EmptyTrash)))),
+                        Message::Ui(UiMsg::Confirm(Box::new(Message::File(FileMsg::EmptyTrash)))),
                     ),
                 ];
                 self.dialog_frame(
@@ -1587,7 +1593,7 @@ impl App {
                         Some("unlock"),
                         None,
                         Variant::Danger,
-                        Message::Ui(UiMsg::Pick(Box::new(Message::Drive(DriveMsg::AllowWrite(*drive))))),
+                        Message::Ui(UiMsg::Confirm(Box::new(Message::Drive(DriveMsg::AllowWrite(*drive))))),
                     ),
                 ];
                 self.dialog_frame(
