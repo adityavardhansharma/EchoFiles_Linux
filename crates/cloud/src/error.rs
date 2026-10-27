@@ -73,13 +73,29 @@ pub fn classify(message: &str) -> Kind {
     let any = |xs: &[&str]| xs.iter().any(|x| m.contains(x));
     if any(&["storagequotaexceeded", "quota for this account", "drive storage quota"]) {
         Kind::StorageFull
-    } else if any(&["invalid_grant", "token has been expired or revoked", "couldn't fetch token", "cannot fetch token", "unauthorized_client", "invalid_client", "empty token found"]) {
+    } else if any(&[
+        "invalid_grant",
+        "token has been expired or revoked",
+        "couldn't fetch token",
+        "cannot fetch token",
+        "unauthorized_client",
+        "invalid_client",
+        "empty token found",
+    ]) {
         Kind::SignedOut
     } else if any(&["ratelimitexceeded", "userratelimitexceeded", "rate limit exceeded", "too many requests", "error 429"]) {
         Kind::RateLimited
     } else if any(&["insufficientpermissions", "insufficient permission", "permission denied", "forbidden"]) {
         Kind::PermissionDenied
-    } else if any(&["no such host", "network is unreachable", "dial tcp", "i/o timeout", "connection reset", "tls handshake timeout", "temporary failure in name resolution"]) {
+    } else if any(&[
+        "no such host",
+        "network is unreachable",
+        "dial tcp",
+        "i/o timeout",
+        "connection reset",
+        "tls handshake timeout",
+        "temporary failure in name resolution",
+    ]) {
         Kind::Offline
     } else if any(&["directory not found", "object not found", "file not found", "not found", "error 404"]) {
         Kind::NotFound
@@ -94,11 +110,20 @@ mod tests {
 
     #[test]
     fn sorts_google_reasons() {
-        assert_eq!(classify("googleapi: Error 403: The user's Drive storage quota has been exceeded., storageQuotaExceeded"), Kind::StorageFull);
-        assert_eq!(classify("couldn't list files: oauth2: cannot fetch token: 400 Bad Request Response: {\"error\": \"invalid_grant\"}"), Kind::SignedOut);
+        assert_eq!(
+            classify("googleapi: Error 403: The user's Drive storage quota has been exceeded., storageQuotaExceeded"),
+            Kind::StorageFull
+        );
+        assert_eq!(
+            classify("couldn't list files: oauth2: cannot fetch token: 400 Bad Request Response: {\"error\": \"invalid_grant\"}"),
+            Kind::SignedOut
+        );
         assert_eq!(classify("googleapi: Error 403: Rate Limit Exceeded, rateLimitExceeded"), Kind::RateLimited);
         assert_eq!(classify("googleapi: Error 403: Insufficient Permission, insufficientPermissions"), Kind::PermissionDenied);
-        assert_eq!(classify("Get \"https://www.googleapis.com/drive/v3/files\": dial tcp: lookup www.googleapis.com: no such host"), Kind::Offline);
+        assert_eq!(
+            classify("Get \"https://www.googleapis.com/drive/v3/files\": dial tcp: lookup www.googleapis.com: no such host"),
+            Kind::Offline
+        );
         assert_eq!(classify("directory not found"), Kind::NotFound);
         assert_eq!(classify("something odd"), Kind::Other);
     }

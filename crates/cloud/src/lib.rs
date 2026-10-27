@@ -7,18 +7,18 @@
 //! No iced here: plain functions, data and threads, like `ef-net`, so the UI decides
 //! threading and `ef` can reuse what it needs.
 
-pub mod paths;
-pub mod rclone;
-pub mod rc;
+pub mod catalog;
+pub mod changes;
+pub mod crawl;
+pub mod drive;
 pub mod error;
+pub mod live;
+pub mod paths;
+pub mod rc;
+pub mod rclone;
+pub mod signin;
 pub mod supervisor;
 pub mod uri;
-pub mod drive;
-pub mod signin;
-pub mod catalog;
-pub mod crawl;
-pub mod live;
-pub mod changes;
 
 pub use error::{Error, Kind};
 pub use rc::Rc;

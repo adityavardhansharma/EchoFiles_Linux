@@ -46,7 +46,23 @@ fn lexical_abs(p: &Path, cwd: &Path) -> PathBuf {
 
 /// The innermost folder at or above `from` that looks like a project root.
 pub fn project_root(from: &Path) -> Option<PathBuf> {
-    const MARKERS: &[&str] = &[".git", "Cargo.toml", "package.json", "pyproject.toml", "go.mod", "build.gradle", "build.gradle.kts", "pom.xml", "Gemfile", "composer.json", "mix.exs", "deno.json", "Makefile", "CMakeLists.txt", ".hg"];
+    const MARKERS: &[&str] = &[
+        ".git",
+        "Cargo.toml",
+        "package.json",
+        "pyproject.toml",
+        "go.mod",
+        "build.gradle",
+        "build.gradle.kts",
+        "pom.xml",
+        "Gemfile",
+        "composer.json",
+        "mix.exs",
+        "deno.json",
+        "Makefile",
+        "CMakeLists.txt",
+        ".hg",
+    ];
     let mut best = None;
     for dir in from.ancestors() {
         if MARKERS.iter().any(|m| dir.join(m).exists()) {
@@ -157,7 +173,9 @@ pub fn build_search(a: &FindArgs) -> Result<Search, String> {
     }
     // Smart case is decided once for all patterns (with `--and`), as fd does.
     let case = match a.case {
-        crate::pattern::Case::Smart if a.pattern.iter().chain(&a.and).any(|p| crate::pattern::needs_case(p, syntax)) => crate::pattern::Case::Sensitive,
+        crate::pattern::Case::Smart if a.pattern.iter().chain(&a.and).any(|p| crate::pattern::needs_case(p, syntax)) => {
+            crate::pattern::Case::Sensitive
+        }
         crate::pattern::Case::Smart => crate::pattern::Case::Insensitive,
         c => c,
     };
@@ -323,7 +341,10 @@ pub fn run_planned(a: &FindArgs, ctx: &Ctx, s: &Search, p: Plan) -> Result<Ran, 
                 index = None;
             } else {
                 let age = Indexes::age(m.root()).map(|d| units::ago(SystemTime::now() - d, SystemTime::now())).unwrap_or_default();
-                stale_note = Some(format!("index of {} (saved {age}; EchoFiles isn't running, so it may miss recent changes — add --live to read the disk)", config::tilde(m.root())));
+                stale_note = Some(format!(
+                    "index of {} (saved {age}; EchoFiles isn't running, so it may miss recent changes — add --live to read the disk)",
+                    config::tilde(m.root())
+                ));
             }
         }
         let exclusions = a.respect_settings.then(|| Options::from_search(&ctx.settings.search, canon));
@@ -337,13 +358,21 @@ pub fn run_planned(a: &FindArgs, ctx: &Ctx, s: &Search, p: Plan) -> Result<Ran, 
         specs.push(RootSpec { walk: walk.clone(), lookup: canon.clone(), index, exclusions, keep_best });
     }
     let mut outcome = engine::run(s, &specs);
-    let index_roots = specs.iter().zip(&outcome.roots).map(|(sp, r)| (r.source == Source::Index).then(|| sp.index.map(|m| m.root().to_path_buf())).flatten()).collect();
+    let index_roots = specs
+        .iter()
+        .zip(&outcome.roots)
+        .map(|(sp, r)| (r.source == Source::Index).then(|| sp.index.map(|m| m.root().to_path_buf())).flatten())
+        .collect();
     // Each root inside another searched root is searched on its own.
     if specs.len() > 1 {
         let walks: Vec<Vec<u8>> = specs.iter().map(|r| r.walk.as_os_str().as_bytes().to_vec()).collect();
         outcome.hits.retain(|h| {
             !walks.iter().enumerate().any(|(j, w)| {
-                j != h.root as usize && w.len() > walks[h.root as usize].len() && w.starts_with(&walks[h.root as usize]) && h.path.starts_with(w) && h.path.get(w.len()) == Some(&b'/')
+                j != h.root as usize
+                    && w.len() > walks[h.root as usize].len()
+                    && w.starts_with(&walks[h.root as usize])
+                    && h.path.starts_with(w)
+                    && h.path.get(w.len()) == Some(&b'/')
             })
         });
     }
@@ -372,9 +401,13 @@ pub fn sort_hits(hits: &mut Vec<Hit>, sort: Sort) {
     let size = |i: u32| h[i as usize].meta.as_ref().map_or(0, |m| m.size);
     let time = |i: u32| h[i as usize].meta.as_ref().map(|m| m.mtime);
     match sort {
-        Sort::Rank => order.sort_unstable_by(|&a, &b| h[a as usize].rank.cmp(&h[b as usize].rank).then_with(|| h[a as usize].path.cmp(&h[b as usize].path))),
+        Sort::Rank => order.sort_unstable_by(|&a, &b| {
+            h[a as usize].rank.cmp(&h[b as usize].rank).then_with(|| h[a as usize].path.cmp(&h[b as usize].path))
+        }),
         Sort::Path => order.sort_unstable_by(|&a, &b| h[a as usize].path.cmp(&h[b as usize].path)),
-        Sort::Name => order.sort_unstable_by(|&a, &b| h[a as usize].name().cmp(h[b as usize].name()).then_with(|| h[a as usize].path.cmp(&h[b as usize].path))),
+        Sort::Name => order.sort_unstable_by(|&a, &b| {
+            h[a as usize].name().cmp(h[b as usize].name()).then_with(|| h[a as usize].path.cmp(&h[b as usize].path))
+        }),
         Sort::Size => order.sort_by(|&a, &b| size(b).cmp(&size(a))),
         Sort::Modified => order.sort_by(|&a, &b| time(b).cmp(&time(a))),
         Sort::None => return,
@@ -584,7 +617,10 @@ pub fn main(flavor: Flavor, argv: &[String], ctx: &Ctx) -> u8 {
             errln!(ctx, "ef: {note}");
         }
     } else if a.drive_live {
-        errln!(ctx, "ef: --drive-live needs both Settings → Google Drive → Include Google Drive in search index and Settings → AI agents → Let ef search Google Drive");
+        errln!(
+            ctx,
+            "ef: --drive-live needs both Settings → Google Drive → Include Google Drive in search index and Settings → AI agents → Let ef search Google Drive"
+        );
     }
     if flavor == Flavor::Ef {
         ran.outcome.hits.sort_unstable_by(|x, y| x.path.cmp(&y.path));
@@ -683,4 +719,3 @@ fn finish(ctx: &Ctx, ran: Ran, code: u8) -> u8 {
     }
     code
 }
-

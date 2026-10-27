@@ -5,8 +5,8 @@
 
 use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime};
 
 use ef_config::{self as config, SearchConfig};
@@ -79,7 +79,9 @@ pub fn open_existing(cfg: &SearchConfig) -> Vec<RootIndex> {
             let file = config::index_file_for(&root);
             let updated = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
             match MappedIndex::open(&file) {
-                Ok(m) if m.options() == &Options::from_search(cfg, &root) => RootIndex { root, map: Some(Arc::new(m)), updated, error: None },
+                Ok(m) if m.options() == &Options::from_search(cfg, &root) => {
+                    RootIndex { root, map: Some(Arc::new(m)), updated, error: None }
+                }
                 _ => RootIndex { root, map: None, updated: None, error: None },
             }
         })
@@ -99,13 +101,24 @@ pub fn build_all(cfg: &SearchConfig, generation: u64) -> Vec<RootIndex> {
         build_in_child(&cfg).map(|ok| ok && GENERATION.load(Ordering::Acquire) == generation)
     };
     match child {
-        Some(true) => cfg.roots().into_iter().map(|root| {
-            match MappedIndex::open(&config::index_file_for(&root)) {
+        Some(true) => cfg
+            .roots()
+            .into_iter()
+            .map(|root| match MappedIndex::open(&config::index_file_for(&root)) {
                 Ok(m) => RootIndex { root, map: Some(Arc::new(m)), updated: Some(SystemTime::now()), error: None },
-                Err(e) => RootIndex { root: root.clone(), map: None, updated: None, error: Some(format!("Couldn't index {}: {e}", config::tilde(&root))) },
-            }
-        }).collect(),
-        Some(false) if GENERATION.load(Ordering::Acquire) != generation => cfg.roots().into_iter().map(|root| RootIndex { root, map: None, updated: None, error: Some("index settings changed during the crawl".into()) }).collect(),
+                Err(e) => RootIndex {
+                    root: root.clone(),
+                    map: None,
+                    updated: None,
+                    error: Some(format!("Couldn't index {}: {e}", config::tilde(&root))),
+                },
+            })
+            .collect(),
+        Some(false) if GENERATION.load(Ordering::Acquire) != generation => cfg
+            .roots()
+            .into_iter()
+            .map(|root| RootIndex { root, map: None, updated: None, error: Some("index settings changed during the crawl".into()) })
+            .collect(),
         _ => build_here(&cfg, generation),
     }
 }
@@ -127,15 +140,23 @@ fn build_in_child(cfg: &SearchConfig) -> Option<bool> {
 pub fn worker_main() -> std::process::ExitCode {
     use std::io::Read;
     let mut input = Vec::new();
-    let Ok(cfg) = std::io::stdin().read_to_end(&mut input).map_err(|e| e.to_string()).and_then(|_| serde_json::from_slice::<SearchConfig>(&input).map_err(|e| e.to_string())) else {
+    let Ok(cfg) = std::io::stdin()
+        .read_to_end(&mut input)
+        .map_err(|e| e.to_string())
+        .and_then(|_| serde_json::from_slice::<SearchConfig>(&input).map_err(|e| e.to_string()))
+    else {
         eprintln!("index worker: invalid settings on stdin");
         return std::process::ExitCode::FAILURE;
     };
     let mut ok = true;
     let _ = std::fs::create_dir_all(config::index_dir());
     for root in cfg.roots() {
-        let result = Index::build_with(&root, &Options::from_search(&cfg, &root)).and_then(|idx| idx.save_if_changed(&config::index_file_for(&root)));
-        if let Err(e) = result { eprintln!("index worker: {}: {e}", root.display()); ok = false; }
+        let result = Index::build_with(&root, &Options::from_search(&cfg, &root))
+            .and_then(|idx| idx.save_if_changed(&config::index_file_for(&root)));
+        if let Err(e) = result {
+            eprintln!("index worker: {}: {e}", root.display());
+            ok = false;
+        }
     }
     remove_stale_files(&cfg);
     if ok { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
@@ -150,10 +171,14 @@ fn remove_stale_files(cfg: &SearchConfig) {
         for e in dir.flatten() {
             let p = e.path();
             let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > week);
-            if p.extension().is_some_and(|x| x == "efidx") && !keep.contains(&p) && old { let _ = std::fs::remove_file(&p); }
+            if p.extension().is_some_and(|x| x == "efidx") && !keep.contains(&p) && old {
+                let _ = std::fs::remove_file(&p);
+            }
         }
     }
-    if let Some(legacy) = config::index_dir().parent().map(|d| d.join("home.efidx")) { let _ = std::fs::remove_file(legacy); }
+    if let Some(legacy) = config::index_dir().parent().map(|d| d.join("home.efidx")) {
+        let _ = std::fs::remove_file(legacy);
+    }
 }
 
 /// The crawl in this process (fallback when the worker can't run).
@@ -164,21 +189,27 @@ fn build_here(cfg: &SearchConfig, generation: u64) -> Vec<RootIndex> {
             .into_iter()
             .map(|root| {
                 let file = config::index_file_for(&root);
-                let built = Index::build_with(&root, &Options::from_search(&cfg, &root))
-                    .and_then(|idx| {
-                        let _publication = PUBLICATION.lock().unwrap();
-                        if GENERATION.load(Ordering::Acquire) != generation { return Err(std::io::Error::other("index settings changed during the crawl")); }
-                        std::fs::create_dir_all(config::index_dir())?;
-                        idx.save_if_changed(&file)?;
-                        if GENERATION.load(Ordering::Acquire) != generation {
-                            let _ = std::fs::remove_file(&file);
-                            return Err(std::io::Error::other("index settings changed during publication"));
-                        }
-                        MappedIndex::open(&file)
-                    });
+                let built = Index::build_with(&root, &Options::from_search(&cfg, &root)).and_then(|idx| {
+                    let _publication = PUBLICATION.lock().unwrap();
+                    if GENERATION.load(Ordering::Acquire) != generation {
+                        return Err(std::io::Error::other("index settings changed during the crawl"));
+                    }
+                    std::fs::create_dir_all(config::index_dir())?;
+                    idx.save_if_changed(&file)?;
+                    if GENERATION.load(Ordering::Acquire) != generation {
+                        let _ = std::fs::remove_file(&file);
+                        return Err(std::io::Error::other("index settings changed during publication"));
+                    }
+                    MappedIndex::open(&file)
+                });
                 match built {
                     Ok(m) => RootIndex { root, map: Some(Arc::new(m)), updated: Some(SystemTime::now()), error: None },
-                    Err(e) => RootIndex { root: root.clone(), map: None, updated: None, error: Some(format!("Couldn't index {}: {e}", config::tilde(&root))) },
+                    Err(e) => RootIndex {
+                        root: root.clone(),
+                        map: None,
+                        updated: None,
+                        error: Some(format!("Couldn't index {}: {e}", config::tilde(&root))),
+                    },
                 }
             })
             .collect()
@@ -188,7 +219,9 @@ fn build_here(cfg: &SearchConfig, generation: u64) -> Vec<RootIndex> {
 /// Delete the index files (search index turned off).
 pub fn remove_files(cfg: &SearchConfig, generation: u64) {
     let _publication = PUBLICATION.lock().unwrap();
-    if GENERATION.load(Ordering::Acquire) != generation { return; }
+    if GENERATION.load(Ordering::Acquire) != generation {
+        return;
+    }
     for root in cfg.roots() {
         let _ = std::fs::remove_file(config::index_file_for(&root));
     }
@@ -289,7 +322,15 @@ impl Watcher {
     /// The fixed set: where new files usually land.
     pub fn watch_landing_folders(&self) {
         let home = config::home();
-        for p in [home.clone(), home.join("Downloads"), home.join("Desktop"), home.join("Documents"), home.join("Pictures"), home.join("Videos"), home.join("Music")] {
+        for p in [
+            home.clone(),
+            home.join("Downloads"),
+            home.join("Desktop"),
+            home.join("Documents"),
+            home.join("Pictures"),
+            home.join("Videos"),
+            home.join("Music"),
+        ] {
             if p.is_dir() {
                 self.add(&p);
             }
@@ -303,7 +344,9 @@ impl Watcher {
         let landing = |wd: i32| {
             let home = config::home();
             self.watches.lock().unwrap().iter().any(|(w, p)| {
-                *w == wd && (p == &home || ["Downloads", "Desktop", "Documents", "Pictures", "Videos", "Music"].iter().any(|n| p == &home.join(n)))
+                *w == wd
+                    && (p == &home
+                        || ["Downloads", "Desktop", "Documents", "Pictures", "Videos", "Music"].iter().any(|n| p == &home.join(n)))
             })
         };
         let wanted: Vec<i32> = paths.iter().filter_map(|p| self.add(p)).collect();

@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use ef_config::KeyMode;
-use iced::widget::{button, column, container, mouse_area, row, scrollable, stack, text, Space};
+use iced::widget::{Space, button, column, container, mouse_area, row, scrollable, stack, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Task, Vector};
 
 use crate::actions::FileMsg;
@@ -21,57 +21,75 @@ const HALF_PAGE: isize = 12;
 
 /// Every shortcut, grouped for the F1 sheet: (group, [(keys, what they do)]).
 pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
-    ("Move around", &[
-        ("Enter", "open"),
-        ("Backspace  Alt+↑", "parent folder"),
-        ("Alt+←  Alt+→", "back · forward"),
-        ("→  ←", "column view: into the folder · back up"),
-        ("Ctrl+L", "type a path"),
-        ("Ctrl+K", "command palette"),
-        ("letters", "jump to a name"),
-    ]),
-    ("Select", &[
-        ("↑ ↓  Home End", "move"),
-        ("Shift+↑ ↓", "extend the selection"),
-        ("Ctrl+click", "add or remove one"),
-        ("Ctrl+A", "select all"),
-        ("Esc", "clear the selection, filter or search"),
-    ]),
-    ("Files", &[
-        ("Ctrl+C  Ctrl+X  Ctrl+V", "copy · cut · paste"),
-        ("F2", "rename"),
-        ("Del", "move to the Trash"),
-        ("Shift+Del", "delete permanently"),
-        ("Ctrl+Shift+N", "new folder"),
-        ("Ctrl+Z", "undo"),
-        ("Ctrl+Shift+Z  Ctrl+Y", "redo"),
-        ("Ctrl+Shift+C", "copy path"),
-        ("Alt+Enter", "properties"),
-        ("F5  F6", "dual pane: copy · move to the other side"),
-    ]),
-    ("Find", &[
-        ("Ctrl+F", "filter this folder"),
-        ("Ctrl+Shift+F", "filter with subfolders"),
-        ("/", "search box"),
-        ("Ctrl+E", "search this folder ↔ everywhere"),
-    ]),
-    ("View", &[
-        ("Ctrl+1  Ctrl+2  Ctrl+3", "list · grid · columns"),
-        ("Ctrl+=  Ctrl+-  Ctrl+0", "bigger · smaller · default icons"),
-        ("Ctrl+wheel", "icon size"),
-        ("Ctrl+H", "hidden files"),
-        ("Space", "preview pane"),
-        ("Ctrl+B", "sidebar"),
-        ("F3  Tab", "dual pane · switch side"),
-    ]),
-    ("Tabs and app", &[
-        ("Ctrl+T  Ctrl+W", "new tab · close tab"),
-        ("Ctrl+Tab", "next tab"),
-        ("Ctrl+Shift+Y", "10xer keys on or off"),
-        ("F1", "this sheet"),
-        ("Ctrl+,", "settings"),
-        ("Ctrl+Q", "quit"),
-    ]),
+    (
+        "Move around",
+        &[
+            ("Enter", "open"),
+            ("Backspace  Alt+↑", "parent folder"),
+            ("Alt+←  Alt+→", "back · forward"),
+            ("→  ←", "column view: into the folder · back up"),
+            ("Ctrl+L", "type a path"),
+            ("Ctrl+K", "command palette"),
+            ("letters", "jump to a name"),
+        ],
+    ),
+    (
+        "Select",
+        &[
+            ("↑ ↓  Home End", "move"),
+            ("Shift+↑ ↓", "extend the selection"),
+            ("Ctrl+click", "add or remove one"),
+            ("Ctrl+A", "select all"),
+            ("Esc", "clear the selection, filter or search"),
+        ],
+    ),
+    (
+        "Files",
+        &[
+            ("Ctrl+C  Ctrl+X  Ctrl+V", "copy · cut · paste"),
+            ("F2", "rename"),
+            ("Del", "move to the Trash"),
+            ("Shift+Del", "delete permanently"),
+            ("Ctrl+Shift+N", "new folder"),
+            ("Ctrl+Z", "undo"),
+            ("Ctrl+Shift+Z  Ctrl+Y", "redo"),
+            ("Ctrl+Shift+C", "copy path"),
+            ("Alt+Enter", "properties"),
+            ("F5  F6", "dual pane: copy · move to the other side"),
+        ],
+    ),
+    (
+        "Find",
+        &[
+            ("Ctrl+F", "filter this folder"),
+            ("Ctrl+Shift+F", "filter with subfolders"),
+            ("/", "search box"),
+            ("Ctrl+E", "search this folder ↔ everywhere"),
+        ],
+    ),
+    (
+        "View",
+        &[
+            ("Ctrl+1  Ctrl+2  Ctrl+3", "list · grid · columns"),
+            ("Ctrl+=  Ctrl+-  Ctrl+0", "bigger · smaller · default icons"),
+            ("Ctrl+wheel", "icon size"),
+            ("Ctrl+H", "hidden files"),
+            ("Space", "preview pane"),
+            ("Ctrl+B", "sidebar"),
+            ("F3  Tab", "dual pane · switch side"),
+        ],
+    ),
+    (
+        "Tabs and app",
+        &[
+            ("Ctrl+T  Ctrl+W", "new tab · close tab"),
+            ("Ctrl+Tab", "next tab"),
+            ("Ctrl+Shift+Y", "10xer keys on or off"),
+            ("F1", "this sheet"),
+            ("Ctrl+,", "settings"),
+            ("Ctrl+Q", "quit"),
+        ],
+    ),
 ];
 
 /// The 10xer keys (Yazi's, where EchoFiles has the same thing).
@@ -249,11 +267,19 @@ impl App {
         }
         let p = &self.palette;
         let group = |title: &str, keys: &[(&str, &str)]| -> Element<'_, Message> {
-            let mut col = column![text(title.to_uppercase()).size(style::LABEL).font(style::FONT_BOLD).color(color(p.ink_muted))].spacing(5);
+            let mut col =
+                column![text(title.to_uppercase()).size(style::LABEL).font(style::FONT_BOLD).color(color(p.ink_muted))].spacing(5);
             for (k, what) in keys {
                 col = col.push(
                     row![
-                        container(text(k.to_string()).size(style::META).font(style::FONT_BOLD).color(color(p.accent_ink)).wrapping(text::Wrapping::None)).width(178),
+                        container(
+                            text(k.to_string())
+                                .size(style::META)
+                                .font(style::FONT_BOLD)
+                                .color(color(p.accent_ink))
+                                .wrapping(text::Wrapping::None)
+                        )
+                        .width(178),
                         text(what.to_string()).size(style::META).font(style::FONT).color(color(p.ink)),
                     ]
                     .spacing(style::SPACE_3),
@@ -279,18 +305,31 @@ impl App {
         .spacing(style::SPACE_4)
         .align_y(Alignment::Center);
         let pal = p.clone();
-        let panel = container(column![head, scrollable(row![left, right].spacing(style::SPACE_5 * 2.0).padding(Padding { right: 16.0, ..Padding::ZERO })).height(Length::Shrink)].spacing(style::SPACE_5))
-            .width(820)
-            .max_height(self.window_size.height - 80.0)
-            .padding(20)
-            .style(move |_| container::Style {
-                background: Some(Background::Color(color(pal.bg_raised))),
-                border: Border { color: color(pal.accent), width: 2.0, radius: 0.0.into() },
-                shadow: Shadow { color: Color { a: 0.45, ..Color::BLACK }, offset: Vector::new(0.0, 12.0), blur_radius: 32.0 },
-                ..Default::default()
-            });
+        let panel = container(
+            column![
+                head,
+                scrollable(row![left, right].spacing(style::SPACE_5 * 2.0).padding(Padding { right: 16.0, ..Padding::ZERO }))
+                    .height(Length::Shrink)
+            ]
+            .spacing(style::SPACE_5),
+        )
+        .width(820)
+        .max_height(self.window_size.height - 80.0)
+        .padding(20)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color(pal.bg_raised))),
+            border: Border { color: color(pal.accent), width: 2.0, radius: 0.0.into() },
+            shadow: Shadow { color: Color { a: 0.45, ..Color::BLACK }, offset: Vector::new(0.0, 12.0), blur_radius: 32.0 },
+            ..Default::default()
+        });
         let scrim = color(p.scrim);
-        let back = mouse_area(container(Space::new()).width(Length::Fill).height(Length::Fill).style(move |_| container::Style { background: Some(Background::Color(scrim)), ..Default::default() })).on_press(Message::ToggleHelp);
+        let back = mouse_area(
+            container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| container::Style { background: Some(Background::Color(scrim)), ..Default::default() }),
+        )
+        .on_press(Message::ToggleHelp);
         Some(stack![back, container(iced::widget::opaque(panel)).center(Length::Fill)].into())
     }
 
@@ -301,7 +340,11 @@ impl App {
             return vec![("Enter", "rename"), ("Esc", "cancel")];
         }
         if pane.filter_bar {
-            return vec![("Enter", "open"), ("Ctrl+Shift+F", if pane.deep { "this folder only" } else { "include subfolders" }), ("Esc", "close filter")];
+            return vec![
+                ("Enter", "open"),
+                ("Ctrl+Shift+F", if pane.deep { "this folder only" } else { "include subfolders" }),
+                ("Esc", "close filter"),
+            ];
         }
         if self.everywhere() {
             return vec![("Enter", "open"), ("Alt+Enter", "show in folder"), ("Esc", "clear")];
@@ -313,7 +356,15 @@ impl App {
             if pane.visual.is_some() {
                 return vec![("j k", "extend"), ("y x", "copy · cut"), ("d", "Trash"), ("Esc", "end")];
             }
-            return vec![("j k", "move"), ("h l", "up · open"), ("Space", "mark"), ("y x p", "copy · cut · paste"), ("d", "Trash"), ("f", "filter"), ("F1", "all keys")];
+            return vec![
+                ("j k", "move"),
+                ("h l", "up · open"),
+                ("Space", "mark"),
+                ("y x p", "copy · cut · paste"),
+                ("d", "Trash"),
+                ("f", "filter"),
+                ("F1", "all keys"),
+            ];
         }
         let mut v = vec![("Enter", "open"), ("F2", "rename"), ("Del", "Trash"), ("Ctrl+C X V", "copy · cut · paste"), ("Ctrl+F", "filter")];
         if pane.layout == crate::pane::Layout::Columns {
@@ -333,10 +384,24 @@ impl App {
         if self.tenxer() {
             let mode = if self.pane().visual.is_some() { "VISUAL" } else { "10XER" };
             let pal = p.clone();
-            left = left.push(container(text(mode).size(style::LABEL).font(style::FONT_BOLD).color(color(p.on_accent))).padding([1, 6]).style(move |_| container::Style { background: Some(Background::Color(color(pal.accent))), border: Border { radius: 2.0.into(), ..Border::default() }, ..Default::default() }));
+            left =
+                left.push(container(text(mode).size(style::LABEL).font(style::FONT_BOLD).color(color(p.on_accent))).padding([1, 6]).style(
+                    move |_| container::Style {
+                        background: Some(Background::Color(color(pal.accent))),
+                        border: Border { radius: 2.0.into(), ..Border::default() },
+                        ..Default::default()
+                    },
+                ));
         }
         for (k, what) in self.hints() {
-            left = left.push(row![text(k).size(style::LABEL).font(style::FONT_BOLD).color(color(p.ink)), text(what).size(style::LABEL).font(style::FONT).color(color(p.ink_muted))].spacing(5).align_y(Alignment::Center));
+            left = left.push(
+                row![
+                    text(k).size(style::LABEL).font(style::FONT_BOLD).color(color(p.ink)),
+                    text(what).size(style::LABEL).font(style::FONT).color(color(p.ink_muted))
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            );
         }
         let mut bar = row![container(left).width(Length::Fill).clip(true)].spacing(style::SPACE_4).align_y(Alignment::Center);
         match &self.clip {
@@ -347,17 +412,35 @@ impl App {
                     n => format!("“{first}” and {} more", n - 1),
                 };
                 bar = bar.push(w::glyph(&self.icons, if c.cut { "cut" } else { "copy" }, 13.0, color(p.accent_ink)));
-                bar = bar.push(text(format!("{} {what}", if c.cut { "Cut" } else { "Copied" })).size(style::LABEL).font(style::FONT).color(color(p.ink)).wrapping(text::Wrapping::None));
+                bar = bar.push(
+                    text(format!("{} {what}", if c.cut { "Cut" } else { "Copied" }))
+                        .size(style::LABEL)
+                        .font(style::FONT)
+                        .color(color(p.ink))
+                        .wrapping(text::Wrapping::None),
+                );
                 let pal = p.clone();
                 bar = bar.push(
                     button(text("Clear").size(style::LABEL).font(style::FONT).color(color(p.ink_muted)))
                         .padding([0, 4])
                         .on_press(Message::ClearClip)
-                        .style(move |_, s| button::Style { background: matches!(s, button::Status::Hovered).then(|| Background::Color(color(pal.state_hover))), text_color: color(pal.ink), border: Border { radius: 2.0.into(), ..Border::default() }, ..Default::default() }),
+                        .style(move |_, s| button::Style {
+                            background: matches!(s, button::Status::Hovered).then(|| Background::Color(color(pal.state_hover))),
+                            text_color: color(pal.ink),
+                            border: Border { radius: 2.0.into(), ..Border::default() },
+                            ..Default::default()
+                        }),
                 );
             }
             None => bar = bar.push(text("Clipboard empty").size(style::LABEL).font(style::FONT).color(color(p.ink_faint))),
         }
-        Some(w::fill(bar, p.bg_sunken).height(22).padding(Padding { left: 16.0, right: 12.0, ..Padding::ZERO }).align_y(Alignment::Center).width(Length::Fill).into())
+        Some(
+            w::fill(bar, p.bg_sunken)
+                .height(22)
+                .padding(Padding { left: 16.0, right: 12.0, ..Padding::ZERO })
+                .align_y(Alignment::Center)
+                .width(Length::Fill)
+                .into(),
+        )
     }
 }

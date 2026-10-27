@@ -57,7 +57,8 @@ const PLACES: [&str; 2] = ["/usr/bin/rclone", "/usr/local/bin/rclone"];
 
 /// `rclone` on PATH, then the usual places.
 pub fn locate() -> Option<PathBuf> {
-    let on_path = std::env::var_os("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).map(|d| d.join("rclone"));
+    let on_path =
+        std::env::var_os("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).map(|d| d.join("rclone"));
     on_path.chain(PLACES.iter().map(PathBuf::from)).find(|p| is_executable(p))
 }
 
@@ -79,7 +80,12 @@ pub fn check() -> Availability {
 
 /// FUSE 3's mount helper; without it Drive can't show as a folder.
 pub fn fuse_available() -> bool {
-    std::env::var_os("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).map(|d| d.join("fusermount3")).chain([PathBuf::from("/usr/bin/fusermount3")]).any(|p| is_executable(&p))
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .map(|d| d.join("fusermount3"))
+        .chain([PathBuf::from("/usr/bin/fusermount3")])
+        .any(|p| is_executable(&p))
 }
 
 /// The install command for this distribution, from `/etc/os-release`.
@@ -88,7 +94,13 @@ pub fn install_command() -> String {
 }
 
 pub fn install_command_for(os_release: &str) -> String {
-    let field = |k: &str| os_release.lines().find_map(|l| l.strip_prefix(k).and_then(|v| v.strip_prefix('='))).map(|v| v.trim_matches('"').to_ascii_lowercase()).unwrap_or_default();
+    let field = |k: &str| {
+        os_release
+            .lines()
+            .find_map(|l| l.strip_prefix(k).and_then(|v| v.strip_prefix('=')))
+            .map(|v| v.trim_matches('"').to_ascii_lowercase())
+            .unwrap_or_default()
+    };
     let ids = format!("{} {}", field("ID"), field("ID_LIKE"));
     let has = |n: &str| ids.split_whitespace().any(|w| w == n);
     if has("arch") {

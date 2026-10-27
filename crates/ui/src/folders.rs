@@ -141,7 +141,9 @@ fn unescape(s: &str) -> PathBuf {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && let Some(v) = b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+        if b[i] == b'%'
+            && let Some(v) = b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
             out.push(v);
             i += 3;
             continue;
@@ -247,7 +249,15 @@ mod tests {
     fn round_trips_and_ignores_unknown_values() {
         let mut f = Folders::default();
         let music = PathBuf::from("/home/me/Music");
-        f.map.insert(music.clone(), Prefs { sort: Some(SortSpec { by: SortBy::Size, descending: true, ..SortSpec::default() }), zoom: Some(3), color: Some("green".into()), icon: Some("folder-music".into()) });
+        f.map.insert(
+            music.clone(),
+            Prefs {
+                sort: Some(SortSpec { by: SortBy::Size, descending: true, ..SortSpec::default() }),
+                zoom: Some(3),
+                color: Some("green".into()),
+                icon: Some("folder-music".into()),
+            },
+        );
         f.map.insert(PathBuf::from("/tmp/a b"), Prefs { zoom: Some(0), ..Prefs::default() });
         // Names no line-per-folder text could hold as they are: a newline, a tab, a literal
         // `%41`, and bytes that aren't UTF-8.
@@ -258,7 +268,10 @@ mod tests {
         assert_eq!(back.decor(&music), Some(("folder-music", Some("green"))));
         assert_eq!(back.zoom(Path::new("/elsewhere")), DEFAULT_ZOOM);
         let odd = Folders::parse("color=plaid;zoom=99;icon=../../x;sort=size:desc\t/x\n\t/empty\n");
-        assert_eq!(odd.get(Path::new("/x")).unwrap(), &Prefs { sort: Some(SortSpec { by: SortBy::Size, descending: true, ..SortSpec::default() }), ..Prefs::default() });
+        assert_eq!(
+            odd.get(Path::new("/x")).unwrap(),
+            &Prefs { sort: Some(SortSpec { by: SortBy::Size, descending: true, ..SortSpec::default() }), ..Prefs::default() }
+        );
         assert!(odd.get(Path::new("/empty")).is_none());
     }
 

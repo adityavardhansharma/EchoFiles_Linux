@@ -86,14 +86,9 @@ mod embedded {
 
 impl Icons {
     pub fn new(palette: &Palette) -> Self {
-        let color = embedded::COLOR
-            .iter()
-            .map(|(name, svg)| (*name, svg::Handle::from_memory(palette.recolor_icon(svg).into_bytes())))
-            .collect();
-        let glyph = embedded::GLYPHS
-            .iter()
-            .map(|(name, svg)| (*name, svg::Handle::from_memory(svg.as_bytes())))
-            .collect();
+        let color =
+            embedded::COLOR.iter().map(|(name, svg)| (*name, svg::Handle::from_memory(palette.recolor_icon(svg).into_bytes()))).collect();
+        let glyph = embedded::GLYPHS.iter().map(|(name, svg)| (*name, svg::Handle::from_memory(svg.as_bytes()))).collect();
         let tinted = embedded::COLOR
             .iter()
             .filter(|(n, _)| *n == "folder" || crate::folders::ICONS.iter().any(|i| i.0 == *n))

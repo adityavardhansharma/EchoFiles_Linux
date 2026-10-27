@@ -109,7 +109,12 @@ impl Agent {
         let user = uid.and_then(user_name).ok_or_else(|| zbus::fdo::Error::Failed("no user to authenticate as".into()))?;
         for attempt in 0..ATTEMPTS {
             let (tx, rx) = oneshot::channel();
-            (self.on_prompt)(Prompt { message: message.clone(), user: user.clone(), retry: attempt > 0, reply: Arc::new(Mutex::new(Some(tx))) });
+            (self.on_prompt)(Prompt {
+                message: message.clone(),
+                user: user.clone(),
+                retry: attempt > 0,
+                reply: Arc::new(Mutex::new(Some(tx))),
+            });
             let password = match rx.await {
                 Ok(Some(p)) => p,
                 _ => return Err(zbus::fdo::Error::Failed("cancelled".into())),

@@ -99,7 +99,9 @@ pub fn runs_locally(argv: &[String]) -> bool {
     let (flavor, rest) = match cmd {
         "fd" => (Flavor::Fd, &argv[1..]),
         "find" | "f" => (Flavor::Ef, &argv[1..]),
-        "why" | "map" | "tree" | "recent" | "related" | "mark" | "changed" | "dupes" | "status" | "help" | "version" | "phone" => return false,
+        "why" | "map" | "tree" | "recent" | "related" | "mark" | "changed" | "dupes" | "status" | "help" | "version" | "phone" => {
+            return false;
+        }
         _ => (Flavor::Ef, argv),
     };
     args::parse(flavor, rest).is_ok_and(|a| a.exec.is_some() || a.list_details)

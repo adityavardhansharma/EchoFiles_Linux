@@ -12,8 +12,8 @@
 //! reaches it over the socket it already uses ([`crate::phone::link`]).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
@@ -136,7 +136,13 @@ impl Item {
     }
     fn from_json(v: &Value) -> Option<Item> {
         let path = clean_path(v["path"].as_str()?)?;
-        Some(Item { id: v["id"].as_u64(), path, date: v["date"].as_i64()?, size: v["size"].as_u64().unwrap_or(0), video: v["video"].as_bool().unwrap_or(false) })
+        Some(Item {
+            id: v["id"].as_u64(),
+            path,
+            date: v["date"].as_i64()?,
+            size: v["size"].as_u64().unwrap_or(0),
+            video: v["video"].as_bool().unwrap_or(false),
+        })
     }
 }
 
@@ -254,7 +260,9 @@ fn parse(args: &[String], kind: Kind) -> Result<Opts, String> {
     };
     let mut all = false;
     let now = SystemTime::now();
-    let time = |s: &str| units::parse_time(s, now).map(units::to_unix).ok_or_else(|| format!("can't read the time {s:?} (try 2d, 2026-10-01 or @unix)"));
+    let time = |s: &str| {
+        units::parse_time(s, now).map(units::to_unix).ok_or_else(|| format!("can't read the time {s:?} (try 2d, 2026-10-01 or @unix)"))
+    };
     // Windows from several words widen to cover them all.
     let window = |o: &mut Opts, since: i64, until: Option<i64>| {
         o.want.since = Some(o.want.since.map_or(since, |s| s.min(since)));
@@ -296,7 +304,9 @@ fn parse(args: &[String], kind: Kind) -> Result<Opts, String> {
             "--phone" | "--device" => o.phone = Some(val(a)?),
             "--max" => o.max = val(a)?.parse().map_err(|_| "--max needs a number".to_string())?,
             "--max-size" => o.max_bytes = parse_bytes(&val(a)?).ok_or("--max-size takes a size like 500m or 2g")?,
-            w if w.starts_with('-') && w.len() > 1 && !w[1..].starts_with(|c: char| c.is_ascii_digit()) => return Err(format!("unknown option {w}; see `ef phone help`")),
+            w if w.starts_with('-') && w.len() > 1 && !w[1..].starts_with(|c: char| c.is_ascii_digit()) => {
+                return Err(format!("unknown option {w}; see `ef phone help`"));
+            }
             w => {
                 let w = w.to_ascii_lowercase();
                 let mut set = |o: &mut Opts, s: i64, u: Option<i64>| {
@@ -490,7 +500,8 @@ fn fetch(link: &dyn Link, device: &str, item: &Item) -> Result<PathBuf, String> 
     let dest = local_path(device, item);
     let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
     static N: AtomicUsize = AtomicUsize::new(0);
-    let incoming = root.join(device).join(".incoming").join(format!("{stamp}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let incoming =
+        root.join(device).join(".incoming").join(format!("{stamp}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     private_dir(&incoming).map_err(|e| e.to_string())?;
     struct Gone(PathBuf);
     impl Drop for Gone {
@@ -503,7 +514,9 @@ fn fetch(link: &dyn Link, device: &str, item: &Item) -> Result<PathBuf, String> 
     let wait = Duration::from_secs(60 + item.size / (1 << 20));
     let by_path = || link.fetch(device, "echofiles.files.read", json!({"path": item.path}), &incoming, wait);
     let got = match item.id {
-        Some(id) => link.fetch(device, "echofiles.photos.read", json!({"id": id}), &incoming, wait).or_else(|e| by_path().map_err(|_| e))?,
+        Some(id) => {
+            link.fetch(device, "echofiles.photos.read", json!({"id": id}), &incoming, wait).or_else(|e| by_path().map_err(|_| e))?
+        }
         None => by_path()?,
     };
     if let Some(parent) = dest.parent() {
@@ -563,12 +576,20 @@ fn pick(phones: &[LinkPhone], wanted: Option<&str>) -> Result<(String, String, b
             return Ok((w.to_owned(), w.to_owned(), false));
         }
         let names: Vec<&str> = phones.iter().map(|p| p.name.as_str()).collect();
-        return Err(format!("no paired phone called {w:?}{}", if names.is_empty() { String::new() } else { format!(" (paired: {})", names.join(", ")) }));
+        return Err(format!(
+            "no paired phone called {w:?}{}",
+            if names.is_empty() { String::new() } else { format!(" (paired: {})", names.join(", ")) }
+        ));
     }
     let online: Vec<&LinkPhone> = phones.iter().filter(|p| p.online && p.echoconnect).collect();
     match online.as_slice() {
         [p] => return Ok((p.id.clone(), p.name.clone(), true)),
-        [_, _, ..] => return Err(format!("several phones are nearby ({}); pick one with --phone", online.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "))),
+        [_, _, ..] => {
+            return Err(format!(
+                "several phones are nearby ({}); pick one with --phone",
+                online.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+            ));
+        }
         [] => {}
     }
     if let [p] = phones {
@@ -683,7 +704,15 @@ fn photos(args: &[String], ctx: &Ctx, kind: Kind) -> u8 {
     let use_phone = match o.from {
         From::Saved => false,
         From::Phone if !reachable => {
-            return fail(ctx, 1, if link.is_none() { "EchoFiles isn't running, so the phone can't be asked (start EchoFiles, or use --from saved)".to_string() } else { format!("{name} isn't nearby; use --from saved for the saved list") });
+            return fail(
+                ctx,
+                1,
+                if link.is_none() {
+                    "EchoFiles isn't running, so the phone can't be asked (start EchoFiles, or use --from saved)".to_string()
+                } else {
+                    format!("{name} isn't nearby; use --from saved for the saved list")
+                },
+            );
         }
         _ => reachable,
     };
@@ -713,7 +742,15 @@ fn photos(args: &[String], ctx: &Ctx, kind: Kind) -> u8 {
         chosen.truncate(n);
     }
     if chosen.is_empty() {
-        errln!(ctx, "ef: no {} on {name} match", match o.want.kind { Kind::Photo => "photos", Kind::Video => "videos", Kind::All => "photos or videos" });
+        errln!(
+            ctx,
+            "ef: no {} on {name} match",
+            match o.want.kind {
+                Kind::Photo => "photos",
+                Kind::Video => "videos",
+                Kind::All => "photos or videos",
+            }
+        );
         if o.json {
             outln!(ctx, "[]");
         }
@@ -784,7 +821,9 @@ fn photos(args: &[String], ctx: &Ctx, kind: Kind) -> u8 {
         let mut r = r.into_inner().unwrap().unwrap_or_else(|| Err("not copied".into()));
         if let (Ok(p), Some(to)) = (&r, &o.to) {
             let dir = ctx.abs(to);
-            r = std::fs::create_dir_all(&dir).and_then(|_| copy_to(p, &dir, i.name())).map_err(|e| format!("can't copy into {}: {e}", dir.display()));
+            r = std::fs::create_dir_all(&dir)
+                .and_then(|_| copy_to(p, &dir, i.name()))
+                .map_err(|e| format!("can't copy into {}: {e}", dir.display()));
         }
         rows.push((*i, r, was_cached));
     }
@@ -906,7 +945,13 @@ mod tests {
         fn ask(&self, _: &str, _: &str, body: Value, _: Duration) -> Result<Value, String> {
             self.1.fetch_add(1, Ordering::Relaxed);
             let before = (body["before"].as_i64().unwrap_or(i64::MAX), body["beforeId"].as_u64().unwrap_or(u64::MAX));
-            let page: Vec<Value> = self.0.iter().filter(|i| i.key() < before).take(100).map(|i| json!({"id": i.id, "name": i.name(), "folder": "DCIM/Camera/", "date": i.date, "size": i.size, "video": false})).collect();
+            let page: Vec<Value> = self
+                .0
+                .iter()
+                .filter(|i| i.key() < before)
+                .take(100)
+                .map(|i| json!({"id": i.id, "name": i.name(), "folder": "DCIM/Camera/", "date": i.date, "size": i.size, "video": false}))
+                .collect();
             let more = page.len() == 100;
             Ok(json!({"photos": page, "more": more}))
         }

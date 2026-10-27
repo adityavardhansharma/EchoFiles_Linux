@@ -26,11 +26,11 @@ pub mod glob;
 pub mod live;
 pub(crate) mod matcher;
 pub mod pattern;
+mod store;
 pub mod suggest;
 pub mod units;
-mod walk;
-mod store;
 mod view;
+mod walk;
 
 pub use store::MappedIndex;
 
@@ -240,7 +240,9 @@ fn open_dir(path: &[u8], follow: bool) -> io::Result<rustix::fd::OwnedFd> {
 }
 
 fn walk<'s>(path: Vec<u8>, dir: u32, crawl: &'s Crawl<'s>, scope: &rayon::Scope<'s>) {
-    if crawl.opts.excludes_path(Path::new(OsStr::from_bytes(&path))) { return; }
+    if crawl.opts.excludes_path(Path::new(OsStr::from_bytes(&path))) {
+        return;
+    }
     let Ok(fd) = open_dir(&path, dir == 0) else {
         crawl.unreadable.fetch_add(1, Ordering::Relaxed);
         return;
@@ -503,10 +505,8 @@ impl Index {
     /// instead, up to the root. Call it with the folder an inotify event names (for a
     /// create, delete or rename, that's the parent folder of the changed entry).
     pub fn rescan(&mut self, path: &Path) -> io::Result<Stats> {
-        let (mut id, _) = self
-            .view()
-            .locate(path)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is outside the indexed root"))?;
+        let (mut id, _) =
+            self.view().locate(path).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is outside the indexed root"))?;
         while self.kind(id) != Kind::Dir {
             id = self.parent[id as usize];
         }
@@ -593,9 +593,9 @@ impl Index {
     }
 }
 
+pub mod drive;
 /// Cached phone file names remain searchable when the phone is offline.
 pub mod phone;
-pub mod drive;
 
 /// The common cross-root ranking key, also used when merging live and mapped results.
 pub fn rank_name(text: &str, name: &[u8]) -> u64 {
@@ -625,5 +625,7 @@ pub fn rank_paths(paths: &mut Vec<PathBuf>, q: &Query) {
     let ranker = Ranker::new(q.text);
     paths.sort_by_cached_key(|p| (ranker.rank(p.file_name().unwrap_or_default().as_bytes()), p.clone()));
     paths.dedup();
-    if let Some(limit) = q.limit { paths.truncate(limit); }
+    if let Some(limit) = q.limit {
+        paths.truncate(limit);
+    }
 }

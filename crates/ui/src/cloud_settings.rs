@@ -5,13 +5,13 @@
 use std::path::PathBuf;
 
 use ef_cloud::drive::{self, Client};
-use ef_cloud::{paths, Availability};
+use ef_cloud::{Availability, paths};
 use ef_config::{self as config, CloudAccess};
 use iced::widget::{column, row, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
-use crate::app::{background, App, Message};
-use crate::cloud::{usage_text, CloudMsg};
+use crate::app::{App, Message, background};
+use crate::cloud::{CloudMsg, usage_text};
 use crate::style::{self, color};
 use crate::widgets::{self as w, Variant};
 
@@ -81,10 +81,12 @@ impl App {
             tasks.push(background(
                 move || {
                     let Some(rc) = sup.running() else { return Vec::new() };
-                    ids.into_iter().map(|id| {
-                        let c = drive::client_id(&rc, &id).ok().flatten();
-                        (id, c)
-                    }).collect()
+                    ids.into_iter()
+                        .map(|id| {
+                            let c = drive::client_id(&rc, &id).ok().flatten();
+                            (id, c)
+                        })
+                        .collect()
                 },
                 |v| Message::Cloud(CloudMsg::ClientsRead(v)),
             ));
@@ -120,11 +122,14 @@ impl App {
                 let client = if matches!(msg, CloudMsg::SaveClient) {
                     let (id, secret) = (self.cloud.form.client_id.trim().to_string(), self.cloud.form.client_secret.trim().to_string());
                     if !drive::valid_client_id(&id) {
-                        self.cloud.form.client_error = Some("A client ID ends with .apps.googleusercontent.com. Copy it from Google Cloud Console → Credentials.".into());
+                        self.cloud.form.client_error = Some(
+                            "A client ID ends with .apps.googleusercontent.com. Copy it from Google Cloud Console → Credentials.".into(),
+                        );
                         return iced::widget::operation::focus(CLIENT_ID);
                     }
                     if secret.is_empty() {
-                        self.cloud.form.client_error = Some("Paste the client secret too. It's next to the client ID in Google Cloud Console.".into());
+                        self.cloud.form.client_error =
+                            Some("Paste the client secret too. It's next to the client ID in Google Cloud Console.".into());
                         return iced::widget::operation::focus(CLIENT_SECRET);
                     }
                     Some(Client { id, secret })
@@ -160,7 +165,12 @@ impl App {
                             self.cloud.status.entry(a.id.clone()).or_default().signed_out = true;
                         }
                     }
-                    self.cloud.again = Some(crate::cloud_settings::Again { account: account.clone(), prev_client: Some(prev), prev_access: None, new_access: None });
+                    self.cloud.again = Some(crate::cloud_settings::Again {
+                        account: account.clone(),
+                        prev_client: Some(prev),
+                        prev_access: None,
+                        new_access: None,
+                    });
                     let t = self.cloud_signin_again(&account);
                     Task::batch([t, self.cloud_settings_opened()])
                 }
@@ -173,9 +183,17 @@ impl App {
                 let Some(a) = self.cloud_account(&id).cloned() else { return Task::none() };
                 let Some(sup) = self.cloud.sup.clone() else { return Task::none() };
                 let new = if a.access == CloudAccess::Full { CloudAccess::Read } else { CloudAccess::Full };
-                self.cloud.again = Some(Again { account: id.clone(), prev_client: None, prev_access: Some(a.access), new_access: Some(new) });
+                self.cloud.again =
+                    Some(Again { account: id.clone(), prev_client: None, prev_access: Some(a.access), new_access: Some(new) });
                 let i2 = id.clone();
-                background(move || sup.ensure().map_err(|e| e.explain()).and_then(|(rc, _)| drive::set_scope(&rc, &i2, new.into()).map_err(|e| e.explain())), move |r| Message::Cloud(CloudMsg::ScopeSet(id.clone(), r)))
+                background(
+                    move || {
+                        sup.ensure()
+                            .map_err(|e| e.explain())
+                            .and_then(|(rc, _)| drive::set_scope(&rc, &i2, new.into()).map_err(|e| e.explain()))
+                    },
+                    move |r| Message::Cloud(CloudMsg::ScopeSet(id.clone(), r)),
+                )
             }
             CloudMsg::ScopeSet(id, r) => match r {
                 Ok(()) => self.cloud_signin_again(&id),
@@ -222,7 +240,8 @@ impl App {
                 self.cloud.form.clearing = true;
                 let sup = self.cloud.sup.clone();
                 let mounted: Vec<String> = self.cloud.status.iter().filter(|(_, s)| s.mounted).map(|(id, _)| id.clone()).collect();
-                let opts: Vec<(String, drive::MountOptions)> = mounted.iter().filter_map(|id| self.cloud_account(id).map(|a| (id.clone(), self.cloud_mount_options(a)))).collect();
+                let opts: Vec<(String, drive::MountOptions)> =
+                    mounted.iter().filter_map(|id| self.cloud_account(id).map(|a| (id.clone(), self.cloud_mount_options(a)))).collect();
                 background(
                     move || {
                         // Unmount, empty the cache, mount again: rclone must not be using it meanwhile.
@@ -268,12 +287,27 @@ impl App {
     /// Mount every connected account again (new cache limit, new credentials).
     pub(crate) fn cloud_remount_all(&mut self) -> Task<Message> {
         let Some(sup) = self.cloud.sup.clone() else { return Task::none() };
-        let accounts: Vec<(String, drive::MountOptions)> = self.settings.cloud.accounts.iter().filter(|a| self.cloud.status.get(&a.id).is_some_and(|s| s.mounted)).map(|a| (a.id.clone(), self.cloud_mount_options(a))).collect();
-        Task::batch(accounts.into_iter().map(|(id, o)| {
-            let s2 = sup.clone();
-            let i2 = id.clone();
-            background(move || s2.ensure().and_then(|(rc, _)| drive::remount(&rc, &i2, o)), move |r| Message::Cloud(CloudMsg::Mounted(id.clone(), r)))
-        }).collect::<Vec<_>>())
+        let accounts: Vec<(String, drive::MountOptions)> = self
+            .settings
+            .cloud
+            .accounts
+            .iter()
+            .filter(|a| self.cloud.status.get(&a.id).is_some_and(|s| s.mounted))
+            .map(|a| (a.id.clone(), self.cloud_mount_options(a)))
+            .collect();
+        Task::batch(
+            accounts
+                .into_iter()
+                .map(|(id, o)| {
+                    let s2 = sup.clone();
+                    let i2 = id.clone();
+                    background(
+                        move || s2.ensure().and_then(|(rc, _)| drive::remount(&rc, &i2, o)),
+                        move |r| Message::Cloud(CloudMsg::Mounted(id.clone(), r)),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )
     }
 
     // ------------------------------------------------------------------ view
@@ -290,10 +324,19 @@ impl App {
         let rclone_missing = matches!(self.cloud.avail, Some(Availability::Missing | Availability::TooOld { .. }));
         if rclone_missing {
             let why = match &self.cloud.avail {
-                Some(Availability::TooOld { found, .. }) => format!("rclone {found} is too old; EchoFiles needs {} or newer. Update it with: {}", ef_cloud::rclone::MIN_VERSION, ef_cloud::rclone::install_command()),
+                Some(Availability::TooOld { found, .. }) => format!(
+                    "rclone {found} is too old; EchoFiles needs {} or newer. Update it with: {}",
+                    ef_cloud::rclone::MIN_VERSION,
+                    ef_cloud::rclone::install_command()
+                ),
                 _ => format!("rclone isn't installed. Install it with: {}", ef_cloud::rclone::install_command()),
             };
-            rows.push(self.block(self.note(p.warning, "alert", why, Some(("Check again", crate::settings::SettingsMsg::Page(crate::settings::Page::Cloud))))));
+            rows.push(self.block(self.note(
+                p.warning,
+                "alert",
+                why,
+                Some(("Check again", crate::settings::SettingsMsg::Page(crate::settings::Page::Cloud))),
+            )));
         }
         for a in c.accounts.iter().filter(|a| a.under.is_none()) {
             let st = self.cloud.status.get(&a.id).cloned().unwrap_or_default();
@@ -313,9 +356,25 @@ impl App {
             }
             let controls = row![
                 w::text_button(p, &self.icons, "Rename…", None, None, Variant::Ghost, Some(cmsg(CloudMsg::AskRename(a.id.clone())))),
-                w::text_button(p, &self.icons, if a.access == CloudAccess::Full { "Make read-only…" } else { "Allow changes…" }, None, None, Variant::Ghost, (!rclone_missing).then(|| cmsg(CloudMsg::ChangeAccess(a.id.clone())))),
+                w::text_button(
+                    p,
+                    &self.icons,
+                    if a.access == CloudAccess::Full { "Make read-only…" } else { "Allow changes…" },
+                    None,
+                    None,
+                    Variant::Ghost,
+                    (!rclone_missing).then(|| cmsg(CloudMsg::ChangeAccess(a.id.clone())))
+                ),
                 if st.signed_out {
-                    w::text_button(p, &self.icons, "Sign in again", Some("key"), None, Variant::Primary, (!rclone_missing).then(|| cmsg(CloudMsg::Click(a.id.clone()))))
+                    w::text_button(
+                        p,
+                        &self.icons,
+                        "Sign in again",
+                        Some("key"),
+                        None,
+                        Variant::Primary,
+                        (!rclone_missing).then(|| cmsg(CloudMsg::Click(a.id.clone()))),
+                    )
                 } else {
                     w::text_button(p, &self.icons, "Sign out…", None, None, Variant::Danger, Some(cmsg(CloudMsg::AskSignOut(a.id.clone()))))
                 },
@@ -332,18 +391,43 @@ impl App {
                 let id = child.id.clone();
                 let controls = row![
                     text("In search index").size(style::META).font(style::FONT).color(color(p.ink_muted)),
-                    w::switch(p, child.indexed, c.index.then(|| Box::new(move |b| Message::Cloud(CloudMsg::PlaceIndexed(id.clone(), b))) as Box<dyn Fn(bool) -> Message>)),
+                    w::switch(
+                        p,
+                        child.indexed,
+                        c.index.then(
+                            || Box::new(move |b| Message::Cloud(CloudMsg::PlaceIndexed(id.clone(), b))) as Box<dyn Fn(bool) -> Message>
+                        )
+                    ),
                     w::text_button(p, &self.icons, "Remove", None, None, Variant::Ghost, Some(cmsg(CloudMsg::SignOut(child.id.clone())))),
                 ]
                 .spacing(style::SPACE_3)
                 .align_y(Alignment::Center);
-                rows.push(self.setting(&format!("    {}", child.name), &format!("{what}. {}", if c.index { "Not in the search index unless switched on here." } else { "Turn on the Google Drive index first." }), controls.into()));
+                rows.push(self.setting(
+                    &format!("    {}", child.name),
+                    &format!(
+                        "{what}. {}",
+                        if c.index { "Not in the search index unless switched on here." } else { "Turn on the Google Drive index first." }
+                    ),
+                    controls.into(),
+                ));
             }
         }
         rows.push(self.setting(
             if c.accounts.is_empty() { "Connect Google Drive" } else { "Add another account" },
-            if c.accounts.is_empty() { "Your Google Drive in the sidebar. You sign in on Google's page in your browser, through rclone." } else { "Each account gets its own place in the sidebar." },
-            w::text_button(p, &self.icons, "Connect Google Drive", Some("plus"), None, Variant::Secondary, (!rclone_missing).then(|| cmsg(CloudMsg::OpenConnect))),
+            if c.accounts.is_empty() {
+                "Your Google Drive in the sidebar. You sign in on Google's page in your browser, through rclone."
+            } else {
+                "Each account gets its own place in the sidebar."
+            },
+            w::text_button(
+                p,
+                &self.icons,
+                "Connect Google Drive",
+                Some("plus"),
+                None,
+                Variant::Secondary,
+                (!rclone_missing).then(|| cmsg(CloudMsg::OpenConnect)),
+            ),
         ));
         groups.push(self.group("Account", rows));
 
@@ -372,12 +456,22 @@ impl App {
         // Storage
         let cache_text = f.cache.clone().unwrap_or_else(|| c.cache_max_gb.to_string());
         let cache_field = row![
-            text_input("10", &cache_text).id(CACHE_ID).on_input(|t| Message::Cloud(CloudMsg::CacheDraft(t))).on_submit(Message::Cloud(CloudMsg::CacheSubmit)).size(style::BODY).font(style::FONT).padding([5, 10]).width(64).style(w::field_style(p, f.cache_error.is_some())),
+            text_input("10", &cache_text)
+                .id(CACHE_ID)
+                .on_input(|t| Message::Cloud(CloudMsg::CacheDraft(t)))
+                .on_submit(Message::Cloud(CloudMsg::CacheSubmit))
+                .size(style::BODY)
+                .font(style::FONT)
+                .padding([5, 10])
+                .width(64)
+                .style(w::field_style(p, f.cache_error.is_some())),
             text("GB").size(style::META).font(style::FONT).color(color(p.ink_muted)),
         ]
         .spacing(style::SPACE_3)
         .align_y(Alignment::Center);
-        let cache_desc = f.cache_error.clone().unwrap_or_else(|| "Files you open are kept here so they open instantly next time. Between 1 and 500 GB; press Enter to apply.".into());
+        let cache_desc = f.cache_error.clone().unwrap_or_else(|| {
+            "Files you open are kept here so they open instantly next time. Between 1 and 500 GB; press Enter to apply.".into()
+        });
         let mut cached = String::from("Cached now: ");
         match f.cached {
             Some(n) => ef_core::fmt::size(n, &mut cached),
@@ -390,8 +484,20 @@ impl App {
                 self.setting("Cache size limit", &cache_desc, cache_field.into()),
                 self.setting(
                     &cached,
-                    &if uploading { format!("{} · can't clear while files are uploading", config::tilde(&config::cloud_cache_dir())) } else { config::tilde(&config::cloud_cache_dir()) },
-                    w::text_button(p, &self.icons, if f.clearing { "Clearing…" } else { "Clear cache" }, None, None, Variant::Ghost, (!uploading && !f.clearing).then_some(cmsg(CloudMsg::ClearCache))),
+                    &if uploading {
+                        format!("{} · can't clear while files are uploading", config::tilde(&config::cloud_cache_dir()))
+                    } else {
+                        config::tilde(&config::cloud_cache_dir())
+                    },
+                    w::text_button(
+                        p,
+                        &self.icons,
+                        if f.clearing { "Clearing…" } else { "Clear cache" },
+                        None,
+                        None,
+                        Variant::Ghost,
+                        (!uploading && !f.clearing).then_some(cmsg(CloudMsg::ClearCache)),
+                    ),
                 ),
             ],
         ));
@@ -413,24 +519,82 @@ impl App {
         )];
         if f.advanced {
             let field = |id: &'static str, ph: &'static str, v: &str, secure: bool, on: fn(String) -> CloudMsg| -> Element<'_, Message> {
-                text_input(ph, v).id(id).secure(secure).on_input(move |t| Message::Cloud(on(t))).on_submit(Message::Cloud(CloudMsg::SaveClient)).size(style::BODY).font(style::FONT).padding([6, 10]).style(w::field_style(p, f.client_error.is_some())).into()
+                text_input(ph, v)
+                    .id(id)
+                    .secure(secure)
+                    .on_input(move |t| Message::Cloud(on(t)))
+                    .on_submit(Message::Cloud(CloudMsg::SaveClient))
+                    .size(style::BODY)
+                    .font(style::FONT)
+                    .padding([6, 10])
+                    .style(w::field_style(p, f.client_error.is_some()))
+                    .into()
             };
             let muted = color(p.ink_muted);
             fn labeled<'a>(label: &str, muted: iced::Color, e: Element<'a, Message>) -> Element<'a, Message> {
-                column![text(label.to_string()).size(style::LABEL).font(style::FONT_BOLD).color(muted), e].spacing(4).width(Length::Fill).into()
+                column![text(label.to_string()).size(style::LABEL).font(style::FONT_BOLD).color(muted), e]
+                    .spacing(4)
+                    .width(Length::Fill)
+                    .into()
             }
-            let secret = row![field(CLIENT_SECRET, "Client secret", &f.client_secret, !f.show_secret, CloudMsg::SecretDraft), self.tip(w::icon_button(p, &self.icons, if f.show_secret { "eye-off" } else { "eye" }, Some(cmsg(CloudMsg::ToggleSecret)), false), if f.show_secret { "Hide secret" } else { "Show secret" }, None)].spacing(style::SPACE_3).align_y(Alignment::Center);
+            let secret = row![
+                field(CLIENT_SECRET, "Client secret", &f.client_secret, !f.show_secret, CloudMsg::SecretDraft),
+                self.tip(
+                    w::icon_button(
+                        p,
+                        &self.icons,
+                        if f.show_secret { "eye-off" } else { "eye" },
+                        Some(cmsg(CloudMsg::ToggleSecret)),
+                        false
+                    ),
+                    if f.show_secret { "Hide secret" } else { "Show secret" },
+                    None
+                )
+            ]
+            .spacing(style::SPACE_3)
+            .align_y(Alignment::Center);
             let mut form = column![
-                row![labeled("Client ID", muted, field(CLIENT_ID, "…apps.googleusercontent.com", &f.client_id, false, CloudMsg::ClientDraft)), labeled("Client secret", muted, secret.into())].spacing(style::SPACE_4),
                 row![
-                    text(if c.accounts.len() > 1 { "Every account signs in again with your app." } else { "Google Drive signs in again with your app." }).size(style::META).font(style::FONT).color(color(p.ink_muted)).width(Length::Fill),
-                    w::text_button(p, &self.icons, "Save and sign in again", Some("key"), None, Variant::Primary, (!rclone_missing).then_some(cmsg(CloudMsg::SaveClient))),
+                    labeled(
+                        "Client ID",
+                        muted,
+                        field(CLIENT_ID, "…apps.googleusercontent.com", &f.client_id, false, CloudMsg::ClientDraft)
+                    ),
+                    labeled("Client secret", muted, secret.into())
+                ]
+                .spacing(style::SPACE_4),
+                row![
+                    text(if c.accounts.len() > 1 {
+                        "Every account signs in again with your app."
+                    } else {
+                        "Google Drive signs in again with your app."
+                    })
+                    .size(style::META)
+                    .font(style::FONT)
+                    .color(color(p.ink_muted))
+                    .width(Length::Fill),
+                    w::text_button(
+                        p,
+                        &self.icons,
+                        "Save and sign in again",
+                        Some("key"),
+                        None,
+                        Variant::Primary,
+                        (!rclone_missing).then_some(cmsg(CloudMsg::SaveClient))
+                    ),
                 ]
                 .align_y(Alignment::Center),
             ]
             .spacing(style::SPACE_4);
             if let Some(e) = &f.client_error {
-                form = form.push(row![w::glyph(&self.icons, "error", 14.0, color(p.danger.ink)), text(e.clone()).size(style::META).font(style::FONT).color(color(p.danger.ink))].spacing(6).align_y(Alignment::Center));
+                form = form.push(
+                    row![
+                        w::glyph(&self.icons, "error", 14.0, color(p.danger.ink)),
+                        text(e.clone()).size(style::META).font(style::FONT).color(color(p.danger.ink))
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                );
             }
             rows.push(self.block(form));
             rows.push(self.block(self.mono_block(&[
@@ -449,25 +613,43 @@ impl App {
 
         // rclone
         let (label, desc, ok) = match &self.cloud.avail {
-            Some(Availability::Ready(r)) => (format!("rclone {}", r.version), format!("{} · log in {}", r.path.display(), config::tilde(&paths::log_file())), true),
+            Some(Availability::Ready(r)) => {
+                (format!("rclone {}", r.version), format!("{} · log in {}", r.path.display(), config::tilde(&paths::log_file())), true)
+            }
             Some(Availability::TooOld { found, path }) => (format!("rclone {found} (too old)"), path.display().to_string(), false),
             Some(Availability::Missing) => ("rclone not found".into(), "Looked on PATH, /usr/bin and /usr/local/bin.".into(), false),
             None => ("rclone".into(), "Looking…".into(), false),
         };
-        let mut rows = vec![self.setting(&label, &desc, w::text_button(p, &self.icons, "Open log", Some("file-text"), None, Variant::Ghost, ok.then_some(cmsg(CloudMsg::OpenLog))))];
+        let mut rows = vec![self.setting(
+            &label,
+            &desc,
+            w::text_button(p, &self.icons, "Open log", Some("file-text"), None, Variant::Ghost, ok.then_some(cmsg(CloudMsg::OpenLog))),
+        )];
         if ok && !self.cloud.fuse {
-            rows.push(self.block(self.note(p.warning, "alert", "FUSE isn't installed, so Google Drive can't show as a folder. Install the fuse3 package.".into(), None)));
+            rows.push(self.block(self.note(
+                p.warning,
+                "alert",
+                "FUSE isn't installed, so Google Drive can't show as a folder. Install the fuse3 package.".into(),
+                None,
+            )));
         }
         groups.push(self.group("rclone", rows));
 
-        self.page(self.page_head("Google Drive", "Your Google Drive in the sidebar, through rclone. Sign-in happens in your browser."), groups)
+        self.page(
+            self.page_head("Google Drive", "Your Google Drive in the sidebar, through rclone. Sign-in happens in your browser."),
+            groups,
+        )
     }
 
     /// Put back what changed before a sign-in that didn't finish.
     pub(crate) fn cloud_restore_again(&mut self) -> Task<Message> {
         let Some(again) = self.cloud.again.take() else { return Task::none() };
         let Some(sup) = self.cloud.sup.clone() else { return Task::none() };
-        let ids: Vec<String> = if again.prev_client.is_some() { self.settings.cloud.accounts.iter().map(|a| a.id.clone()).collect() } else { vec![again.account.clone()] };
+        let ids: Vec<String> = if again.prev_client.is_some() {
+            self.settings.cloud.accounts.iter().map(|a| a.id.clone()).collect()
+        } else {
+            vec![again.account.clone()]
+        };
         for id in &ids {
             if let Some(s) = self.cloud.status.get_mut(id) {
                 s.signed_out = false;

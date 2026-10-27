@@ -44,10 +44,12 @@ impl DriveUri {
         let rel = p.strip_prefix(ef_config::cloud_mount_root()).ok()?;
         let mut parts = rel.components();
         let Some(Component::Normal(account)) = parts.next() else { return None };
-        let path: Vec<String> = parts.map(|c| match c {
-            Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
-            _ => None,
-        }).collect::<Option<_>>()?;
+        let path: Vec<String> = parts
+            .map(|c| match c {
+                Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
         DriveUri::new(account.to_string_lossy(), path.join("/"))
     }
 
@@ -63,7 +65,10 @@ impl DriveUri {
     }
 
     pub fn join(&self, name: &str) -> DriveUri {
-        DriveUri { account: self.account.clone(), path: if self.path.is_empty() { name.to_string() } else { format!("{}/{name}", self.path) } }
+        DriveUri {
+            account: self.account.clone(),
+            path: if self.path.is_empty() { name.to_string() } else { format!("{}/{name}", self.path) },
+        }
     }
 }
 

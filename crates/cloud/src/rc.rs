@@ -44,7 +44,10 @@ impl Rc {
         })?;
         s.set_write_timeout(Some(timeout)).map_err(io)?;
         let body = serde_json::to_vec(params).map_err(|e| Error::new(Kind::Io, e.to_string()))?;
-        let head = format!("POST /{method} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+        let head = format!(
+            "POST /{method} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
         s.write_all(head.as_bytes()).map_err(io)?;
         s.write_all(&body).map_err(io)?;
         let mut reply = Vec::new();
@@ -83,7 +86,11 @@ pub fn parse_reply(raw: &[u8]) -> Result<Value, Error> {
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| Error::new(Kind::Io, "rclone sent an incomplete reply"))?;
     let head = String::from_utf8_lossy(&raw[..split]);
     let mut lines = head.split("\r\n");
-    let status: u16 = lines.next().and_then(|l| l.split_whitespace().nth(1)).and_then(|c| c.parse().ok()).ok_or_else(|| Error::new(Kind::Io, "rclone sent a reply without a status"))?;
+    let status: u16 = lines
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|c| c.parse().ok())
+        .ok_or_else(|| Error::new(Kind::Io, "rclone sent a reply without a status"))?;
     let chunked = lines.any(|l| {
         let l = l.to_ascii_lowercase();
         l.starts_with("transfer-encoding:") && l.contains("chunked")
@@ -162,9 +169,13 @@ mod tests {
                             break;
                         }
                     }
-                    if n == 0 { break; }
+                    if n == 0 {
+                        break;
+                    }
                 }
-                if !r.is_empty() { c.write_all(r).unwrap(); }
+                if !r.is_empty() {
+                    c.write_all(r).unwrap();
+                }
             }
             seen
         });
@@ -189,7 +200,11 @@ mod tests {
         // A server that accepts but never answers.
         let sock = dir.path().join("slow.sock");
         let l = UnixListener::bind(&sock).unwrap();
-        let t = std::thread::spawn(move || { let (c, _) = l.accept().unwrap(); std::thread::sleep(Duration::from_millis(600)); drop(c); });
+        let t = std::thread::spawn(move || {
+            let (c, _) = l.accept().unwrap();
+            std::thread::sleep(Duration::from_millis(600));
+            drop(c);
+        });
         let e = Rc::new(&sock).call("core/version", &json!({}), Duration::from_millis(200)).unwrap_err();
         assert_eq!(e.kind, Kind::Timeout);
         t.join().unwrap();

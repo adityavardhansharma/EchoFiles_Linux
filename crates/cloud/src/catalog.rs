@@ -14,7 +14,7 @@ use std::io::{self, BufRead, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::drive::Entry as DriveEntry;
 use crate::paths;
@@ -77,7 +77,16 @@ impl Entry {
 
     /// From an `operations/list` / `lsjson` item (parent filled in later).
     pub fn from_drive(e: &DriveEntry, md5: String) -> Entry {
-        Entry { id: e.id.clone(), parent: String::new(), path: e.path.trim_matches('/').to_string(), dir: e.dir, size: e.size, modified: e.modified, mime: e.mime.clone(), md5 }
+        Entry {
+            id: e.id.clone(),
+            parent: String::new(),
+            path: e.path.trim_matches('/').to_string(),
+            dir: e.dir,
+            size: e.size,
+            modified: e.modified,
+            mime: e.mime.clone(),
+            md5,
+        }
     }
 }
 
@@ -140,7 +149,12 @@ impl Catalog {
     /// `dir`'s direct children are exactly `entries` (a fresh listing of one folder).
     pub fn replace_folder(&mut self, dir: &str, entries: Vec<Entry>) {
         let dir = dir.trim_matches('/');
-        let gone: Vec<(String, String)> = self.by_key.values().filter(|e| e.dirname() == dir && !entries.iter().any(|n| n.key() == e.key() || n.path == e.path)).map(|e| (e.id.clone(), e.path.clone())).collect();
+        let gone: Vec<(String, String)> = self
+            .by_key
+            .values()
+            .filter(|e| e.dirname() == dir && !entries.iter().any(|n| n.key() == e.key() || n.path == e.path))
+            .map(|e| (e.id.clone(), e.path.clone()))
+            .collect();
         for (id, path) in gone {
             self.remove(&id, &path);
         }
@@ -182,7 +196,8 @@ impl Catalog {
             }
             Some("folder") => {
                 let dir = v.get("path").and_then(Value::as_str).unwrap_or("");
-                let entries = v.get("entries").and_then(Value::as_array).map(|a| a.iter().filter_map(Entry::from_json).collect()).unwrap_or_default();
+                let entries =
+                    v.get("entries").and_then(Value::as_array).map(|a| a.iter().filter_map(Entry::from_json).collect()).unwrap_or_default();
                 self.replace_folder(dir, entries);
             }
             _ => {}
@@ -191,7 +206,11 @@ impl Catalog {
 }
 
 fn lines(path: &Path) -> impl Iterator<Item = Value> {
-    std::fs::File::open(path).ok().into_iter().flat_map(|f| io::BufReader::new(f).lines().map_while(Result::ok)).filter_map(|l| serde_json::from_str::<Value>(&l).ok())
+    std::fs::File::open(path)
+        .ok()
+        .into_iter()
+        .flat_map(|f| io::BufReader::new(f).lines().map_while(Result::ok))
+        .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
 }
 
 /// Read a catalog: base, then the delta in order.
@@ -277,24 +296,48 @@ mod tests {
     use super::*;
 
     fn e(id: &str, path: &str, dir: bool) -> Entry {
-        Entry { id: id.into(), parent: String::new(), path: path.into(), dir, size: 1, modified: 0, mime: String::new(), md5: String::new() }
+        Entry {
+            id: id.into(),
+            parent: String::new(),
+            path: path.into(),
+            dir,
+            size: 1,
+            modified: 0,
+            mime: String::new(),
+            md5: String::new(),
+        }
     }
 
     #[test]
     fn base_delta_and_folders() {
         let d = tempfile::tempdir().unwrap();
         let (base, delta) = (d.path().join("a.jsonl"), d.path().join("a.delta.jsonl"));
-        let mut c = Catalog::from_entries([e("w", "Work", true), e("r", "Work/report.pdf", false), e("o", "Work/old.txt", false), e("x", "Work/Sub", true), e("y", "Work/Sub/deep.txt", false)]);
+        let mut c = Catalog::from_entries([
+            e("w", "Work", true),
+            e("r", "Work/report.pdf", false),
+            e("o", "Work/old.txt", false),
+            e("x", "Work/Sub", true),
+            e("y", "Work/Sub/deep.txt", false),
+        ]);
         c.link_parents();
         assert_eq!(c.by_id("r").unwrap().parent, "w");
         write_base_to(&base, &delta, &c).unwrap();
         append_to(&base, &delta, &put_change(&e("n", "Work/new.pdf", false))).unwrap();
         append_to(&base, &delta, &del_change("x", "")).unwrap();
-        append_to(&base, &delta, &folder_change("Work", &[e("r", "Work/report.pdf", false), e("n", "Work/new.pdf", false), e("z", "Work/zeta.md", false)])).unwrap();
+        append_to(
+            &base,
+            &delta,
+            &folder_change("Work", &[e("r", "Work/report.pdf", false), e("n", "Work/new.pdf", false), e("z", "Work/zeta.md", false)]),
+        )
+        .unwrap();
         let c = load_from(&base, &delta);
         let mut paths: Vec<&str> = c.entries().map(|e| e.path.as_str()).collect();
         paths.sort();
-        assert_eq!(paths, ["Work", "Work/new.pdf", "Work/report.pdf", "Work/zeta.md"], "old.txt gone by folder listing, Sub and its child gone by del");
+        assert_eq!(
+            paths,
+            ["Work", "Work/new.pdf", "Work/report.pdf", "Work/zeta.md"],
+            "old.txt gone by folder listing, Sub and its child gone by del"
+        );
         assert_eq!(c.by_id("z").unwrap().parent, "w");
         assert_eq!(c.folder_paths().get("w").map(String::as_str), Some("Work"));
         // A full crawl empties the delta.

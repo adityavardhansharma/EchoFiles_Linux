@@ -54,7 +54,10 @@ pub fn token_from(s: &HashMap<String, String>) -> Option<Token> {
         return None;
     }
     let t: Value = serde_json::from_str(s.get("token")?).ok()?;
-    Some(Token { access: t.get("access_token")?.as_str()?.to_string(), expiry: t.get("expiry").and_then(Value::as_str).and_then(parse_rfc3339).unwrap_or(0) })
+    Some(Token {
+        access: t.get("access_token")?.as_str()?.to_string(),
+        expiry: t.get("expiry").and_then(Value::as_str).and_then(parse_rfc3339).unwrap_or(0),
+    })
 }
 
 fn now() -> i64 {
@@ -76,7 +79,11 @@ fn agent() -> ureq::Agent {
 }
 
 fn get(token: &Token, url: &str) -> Result<Value, Error> {
-    let mut r = agent().get(url).header("Authorization", &format!("Bearer {}", token.access)).call().map_err(|e| Error::new(Kind::Offline, e.to_string()))?;
+    let mut r = agent()
+        .get(url)
+        .header("Authorization", &format!("Bearer {}", token.access))
+        .call()
+        .map_err(|e| Error::new(Kind::Offline, e.to_string()))?;
     let status = r.status().as_u16();
     let text = r.body_mut().read_to_string().map_err(|e| Error::new(Kind::Io, e.to_string()))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| Error::new(Kind::Io, e.to_string()))?;
@@ -107,25 +114,32 @@ pub struct Change {
 }
 
 pub fn parse_changes(v: &Value) -> Vec<Change> {
-    v.get("changes").and_then(Value::as_array).map(|a| {
-        a.iter()
-            .filter_map(|c| {
-                let id = c.get("fileId").and_then(Value::as_str)?.to_string();
-                let f = c.get("file");
-                let s = |k: &str| f.and_then(|f| f.get(k)).and_then(Value::as_str).unwrap_or("").to_string();
-                let trashed = f.and_then(|f| f.get("trashed")).and_then(Value::as_bool).unwrap_or(false);
-                Some(Change {
-                    gone: c.get("removed").and_then(Value::as_bool).unwrap_or(false) || trashed || f.is_none(),
-                    name: s("name"),
-                    parents: f.and_then(|f| f.get("parents")).and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
-                    mime: s("mimeType"),
-                    size: f.and_then(|f| f.get("size")).and_then(|v| v.as_str().and_then(|t| t.parse().ok())).unwrap_or(-1),
-                    modified: f.and_then(|f| f.get("modifiedTime")).and_then(Value::as_str).and_then(parse_rfc3339).unwrap_or(0),
-                    id,
+    v.get("changes")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| {
+                    let id = c.get("fileId").and_then(Value::as_str)?.to_string();
+                    let f = c.get("file");
+                    let s = |k: &str| f.and_then(|f| f.get(k)).and_then(Value::as_str).unwrap_or("").to_string();
+                    let trashed = f.and_then(|f| f.get("trashed")).and_then(Value::as_bool).unwrap_or(false);
+                    Some(Change {
+                        gone: c.get("removed").and_then(Value::as_bool).unwrap_or(false) || trashed || f.is_none(),
+                        name: s("name"),
+                        parents: f
+                            .and_then(|f| f.get("parents"))
+                            .and_then(Value::as_array)
+                            .map(|p| p.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                            .unwrap_or_default(),
+                        mime: s("mimeType"),
+                        size: f.and_then(|f| f.get("size")).and_then(|v| v.as_str().and_then(|t| t.parse().ok())).unwrap_or(-1),
+                        modified: f.and_then(|f| f.get("modifiedTime")).and_then(Value::as_str).and_then(parse_rfc3339).unwrap_or(0),
+                        id,
+                    })
                 })
-            })
-            .collect()
-    }).unwrap_or_default()
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Everything since `page`, and the token to ask with next time.
@@ -133,7 +147,9 @@ pub fn since(token: &Token, page: &str) -> Result<(Vec<Change>, String), Error> 
     let mut out = Vec::new();
     let mut page = page.to_string();
     for _ in 0..50 {
-        let url = format!("{API}/changes?pageToken={page}&pageSize=1000&spaces=drive&fields=nextPageToken,newStartPageToken,changes(fileId,removed,file(name,parents,mimeType,size,modifiedTime,trashed))");
+        let url = format!(
+            "{API}/changes?pageToken={page}&pageSize=1000&spaces=drive&fields=nextPageToken,newStartPageToken,changes(fileId,removed,file(name,parents,mimeType,size,modifiedTime,trashed))"
+        );
         let v = get(token, &url)?;
         out.extend(parse_changes(&v));
         if let Some(next) = v.get("newStartPageToken").and_then(Value::as_str) {

@@ -74,12 +74,16 @@ impl Rcd {
         let _ = std::fs::remove_file(&sock);
         let mut cmd = rclone.command();
         cmd.arg("rcd")
-            .arg("--rc-addr").arg(format!("unix://{}", sock.display()))
+            .arg("--rc-addr")
+            .arg(format!("unix://{}", sock.display()))
             // Only this user can reach the socket (0700 folder), so rc needs no password.
             .arg("--rc-no-auth")
-            .arg("--cache-dir").arg(ef_config::cloud_cache_dir())
-            .arg("--log-file").arg(&log)
-            .arg("--log-level").arg("NOTICE")
+            .arg("--cache-dir")
+            .arg(ef_config::cloud_cache_dir())
+            .arg("--log-file")
+            .arg(&log)
+            .arg("--log-level")
+            .arg("NOTICE")
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let child = cmd.spawn().map_err(|e| Error::new(Kind::NotRunning, format!("couldn't start rclone: {e}")))?;
@@ -188,7 +192,10 @@ pub enum Started {
 
 impl Supervisor {
     pub fn new(rclone: Rclone) -> Supervisor {
-        Supervisor { rclone, inner: Mutex::new(Inner { rcd: None, backoff: Backoff::default(), next_try: None, gave_up: None, missed_pings: 0 }) }
+        Supervisor {
+            rclone,
+            inner: Mutex::new(Inner { rcd: None, backoff: Backoff::default(), next_try: None, gave_up: None, missed_pings: 0 }),
+        }
     }
 
     pub fn rclone(&self) -> &Rclone {

@@ -9,11 +9,11 @@ use std::time::{Duration, SystemTime};
 
 use ef_cloud::catalog;
 use ef_cloud::crawl::{self, Progress};
-use ef_cloud::{paths, Availability};
+use ef_cloud::{Availability, paths};
 use iced::widget::{container, row, text};
 use iced::{Alignment, Element, Length, Task};
 
-use crate::app::{background, App, Message};
+use crate::app::{App, Message, background};
 use crate::cloud::CloudMsg;
 use crate::style::{self, color};
 use crate::widgets::{self as w, Variant};
@@ -26,10 +26,12 @@ pub enum IndexRun {
     #[default]
     Idle,
     Crawling(Progress),
-    Done { items: usize, at: SystemTime },
+    Done {
+        items: usize,
+        at: SystemTime,
+    },
     Failed(String),
 }
-
 
 /// Per-account index state and the folder maps (folder ID → path).
 #[derive(Default)]
@@ -39,7 +41,11 @@ pub struct CloudIndex {
 }
 
 fn crawl_options(app: &App, dirs_only: bool, own_client: bool) -> crawl::Options {
-    crawl::Options { dirs_only, tps: if own_client { 20 } else { 8 }, exclude_names: if dirs_only { Vec::new() } else { app.settings.search.exclude_names.clone() } }
+    crawl::Options {
+        dirs_only,
+        tps: if own_client { 20 } else { 8 },
+        exclude_names: if dirs_only { Vec::new() } else { app.settings.search.exclude_names.clone() },
+    }
 }
 
 fn age(account: &str) -> Option<Duration> {
@@ -106,11 +112,18 @@ impl App {
                 }
                 Ok((c.len(), c.folder_paths()))
             },
-            move |r: Result<(usize, HashMap<String, String>), String>| Message::Cloud(CloudMsg::Crawled { account: id.clone(), dirs_only, result: r }),
+            move |r: Result<(usize, HashMap<String, String>), String>| {
+                Message::Cloud(CloudMsg::Crawled { account: id.clone(), dirs_only, result: r })
+            },
         )
     }
 
-    pub(crate) fn cloud_crawled(&mut self, account: String, dirs_only: bool, result: Result<(usize, HashMap<String, String>), String>) -> Task<Message> {
+    pub(crate) fn cloud_crawled(
+        &mut self,
+        account: String,
+        dirs_only: bool,
+        result: Result<(usize, HashMap<String, String>), String>,
+    ) -> Task<Message> {
         match result {
             Ok((n, folders)) => {
                 self.cloud.index.folders.insert(account.clone(), folders);
@@ -150,7 +163,11 @@ impl App {
         if !self.settings.cloud.index {
             return;
         }
-        let changes: Vec<(String, serde_json::Value)> = paths.iter().filter_map(|p| ef_cloud::DriveUri::from_mount_path(p)).map(|u| (u.account.clone(), catalog::del_change("", &u.path))).collect();
+        let changes: Vec<(String, serde_json::Value)> = paths
+            .iter()
+            .filter_map(|p| ef_cloud::DriveUri::from_mount_path(p))
+            .map(|u| (u.account.clone(), catalog::del_change("", &u.path)))
+            .collect();
         std::thread::spawn(move || {
             for (a, c) in changes {
                 let _ = catalog::append(&a, &c);
@@ -172,7 +189,15 @@ impl App {
                 lines.push(catalog::del_change(&c.id, ""));
                 continue;
             }
-            let found = ef_cloud::live::Found { id: c.id.clone(), name: c.name.clone(), parents: c.parents.clone(), mime: c.mime.clone(), size: c.size, modified: c.modified, web: String::new() };
+            let found = ef_cloud::live::Found {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                parents: c.parents.clone(),
+                mime: c.mime.clone(),
+                size: c.size,
+                modified: c.modified,
+                web: String::new(),
+            };
             let mut known = folders.clone();
             if let Some(r) = &root {
                 known.insert(r.clone(), String::new());
@@ -181,7 +206,16 @@ impl App {
             if found.is_dir() {
                 folders.insert(c.id.clone(), path.clone());
             }
-            lines.push(catalog::put_change(&catalog::Entry { id: c.id, parent: c.parents.first().cloned().unwrap_or_default(), path, dir: found.is_dir(), size: c.size, modified: c.modified, mime: c.mime, md5: String::new() }));
+            lines.push(catalog::put_change(&catalog::Entry {
+                id: c.id,
+                parent: c.parents.first().cloned().unwrap_or_default(),
+                path,
+                dir: found.is_dir(),
+                size: c.size,
+                modified: c.modified,
+                mime: c.mime,
+                md5: String::new(),
+            }));
         }
         let account = account.to_string();
         std::thread::spawn(move || {
@@ -196,7 +230,15 @@ impl App {
         if !self.settings.cloud.index {
             return Task::none();
         }
-        let stale: Vec<String> = self.settings.cloud.accounts.iter().filter(|a| a.in_index() && self.cloud.status.get(&a.id).is_some_and(|s| s.mounted)).filter(|a| age(&a.id).is_none_or(|t| t >= STALE)).map(|a| a.id.clone()).collect();
+        let stale: Vec<String> = self
+            .settings
+            .cloud
+            .accounts
+            .iter()
+            .filter(|a| a.in_index() && self.cloud.status.get(&a.id).is_some_and(|s| s.mounted))
+            .filter(|a| age(&a.id).is_none_or(|t| t >= STALE))
+            .map(|a| a.id.clone())
+            .collect();
         Task::batch(stale.iter().map(|id| self.cloud_crawl(id, false)).collect::<Vec<_>>())
     }
 
@@ -227,7 +269,10 @@ impl App {
         } else if let Some(e) = failed {
             (w::pill(p, "Problem", Some(p.warning)), e.to_string())
         } else if newest.is_some() {
-            (w::pill(p, "Ready", Some(p.success)), format!("Google Drive indexed · {} items · {}", crate::settings::fmt_count(items), crate::indexer::ago(newest)))
+            (
+                w::pill(p, "Ready", Some(p.success)),
+                format!("Google Drive indexed · {} items · {}", crate::settings::fmt_count(items), crate::indexer::ago(newest)),
+            )
         } else if self.settings.cloud.accounts.is_empty() {
             (w::pill(p, "Off", None), "Connect Google Drive first.".to_string())
         } else {
@@ -242,7 +287,14 @@ impl App {
             Variant::Secondary,
             (crawling.is_none() && !self.settings.cloud.accounts.is_empty()).then_some(Message::Cloud(CloudMsg::RefreshIndex)),
         );
-        container(row![pill, text(detail).size(style::META).font(style::FONT).color(color(p.ink_muted)).width(Length::Fill), refresh].spacing(style::SPACE_4).align_y(Alignment::Center)).padding([10, 16]).width(Length::Fill).into()
+        container(
+            row![pill, text(detail).size(style::META).font(style::FONT).color(color(p.ink_muted)).width(Length::Fill), refresh]
+                .spacing(style::SPACE_4)
+                .align_y(Alignment::Center),
+        )
+        .padding([10, 16])
+        .width(Length::Fill)
+        .into()
     }
 }
 

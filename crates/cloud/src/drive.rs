@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::error::{Error, Kind};
 use crate::paths;
@@ -75,7 +75,11 @@ pub fn set_client(rc: &Rc, account: &str, client: Option<&Client>) -> Result<(),
 }
 
 pub fn set_scope(rc: &Rc, account: &str, access: Access) -> Result<(), Error> {
-    rc.call("config/update", &json!({ "name": paths::remote(account), "parameters": { "scope": access.scope() }, "opt": { "nonInteractive": true } }), rc::METADATA)?;
+    rc.call(
+        "config/update",
+        &json!({ "name": paths::remote(account), "parameters": { "scope": access.scope() }, "opt": { "nonInteractive": true } }),
+        rc::METADATA,
+    )?;
     Ok(())
 }
 
@@ -92,9 +96,17 @@ pub fn shared_drives(rc: &Rc, account: &str) -> Result<Vec<(String, String)>, Er
 }
 
 pub fn parse_drives(v: &Value) -> Vec<(String, String)> {
-    v.get("result").unwrap_or(v).as_array().map(|a| {
-        a.iter().filter_map(|d| Some((d.get("id")?.as_str()?.to_string(), d.get("name").and_then(Value::as_str).unwrap_or("Shared drive").to_string()))).collect()
-    }).unwrap_or_default()
+    v.get("result")
+        .unwrap_or(v)
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|d| {
+                    Some((d.get("id")?.as_str()?.to_string(), d.get("name").and_then(Value::as_str).unwrap_or("Shared drive").to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// What a new remote under an account shows.
@@ -126,7 +138,11 @@ pub fn create_place(rc: &Rc, parent: &str, account: &str, place: &Place) -> Resu
             params.insert("team_drive".into(), json!(id));
         }
     }
-    rc.call("config/create", &json!({ "name": paths::remote(account), "type": "drive", "parameters": params, "opt": { "nonInteractive": true } }), rc::METADATA)?;
+    rc.call(
+        "config/create",
+        &json!({ "name": paths::remote(account), "type": "drive", "parameters": params, "opt": { "nonInteractive": true } }),
+        rc::METADATA,
+    )?;
     Ok(())
 }
 
@@ -250,7 +266,12 @@ pub fn uploads(rc: &Rc, account: &str) -> Result<Uploads, Error> {
 pub fn parse_uploads(v: &Value) -> Uploads {
     let c = &v["diskCache"];
     let n = |k: &str| c.get(k).and_then(Value::as_u64).unwrap_or(0);
-    Uploads { in_progress: n("uploadsInProgress"), queued: n("uploadsQueued"), errored: n("erroredFiles"), out_of_space: c.get("outOfSpace").and_then(Value::as_bool).unwrap_or(false) }
+    Uploads {
+        in_progress: n("uploadsInProgress"),
+        queued: n("uploadsQueued"),
+        errored: n("erroredFiles"),
+        out_of_space: c.get("outOfSpace").and_then(Value::as_bool).unwrap_or(false),
+    }
 }
 
 /// What the Drive API says about one entry.
@@ -269,14 +290,16 @@ pub struct Entry {
 
 /// `operations/list` of one folder (not recursive): IDs and mime types the mount can't give.
 pub fn list(rc: &Rc, account: &str, dir: &str) -> Result<Vec<Entry>, Error> {
-    let v = rc.call("operations/list", &json!({ "fs": paths::fs(account), "remote": dir, "opt": { "showOrigIDs": false } }), rc::METADATA)?;
+    let v =
+        rc.call("operations/list", &json!({ "fs": paths::fs(account), "remote": dir, "opt": { "showOrigIDs": false } }), rc::METADATA)?;
     Ok(v.get("list").and_then(Value::as_array).map(|a| a.iter().filter_map(entry_of).collect()).unwrap_or_default())
 }
 
 /// One `lsjson` / `operations/list` item.
 pub fn entry_of(v: &Value) -> Option<Entry> {
     let path = v.get("Path")?.as_str()?.to_string();
-    let name = v.get("Name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| path.rsplit('/').next().unwrap_or("").to_string());
+    let name =
+        v.get("Name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| path.rsplit('/').next().unwrap_or("").to_string());
     Some(Entry {
         id: v.get("ID").and_then(Value::as_str).unwrap_or("").to_string(),
         name,
@@ -301,7 +324,11 @@ pub fn delete_permanently(rc: &Rc, account: &str, path: &str, dir: bool) -> Resu
 
 /// Server-side copy inside one Drive (no download, no upload).
 pub fn copy_within(rc: &Rc, account: &str, from: &str, to: &str) -> Result<(), Error> {
-    rc.call("operations/copyfile", &json!({ "srcFs": paths::fs(account), "srcRemote": from, "dstFs": paths::fs(account), "dstRemote": to }), rc::SLOW)?;
+    rc.call(
+        "operations/copyfile",
+        &json!({ "srcFs": paths::fs(account), "srcRemote": from, "dstFs": paths::fs(account), "dstRemote": to }),
+        rc::SLOW,
+    )?;
     Ok(())
 }
 
@@ -310,7 +337,11 @@ pub fn export(rc: &Rc, account: &str, doc_path: &str, format: &str, to_dir: &Pat
     let src = format!("{},export_formats={format}:", paths::remote(account));
     // The doc as rclone shows it with this export format: the link.html name's stem + format.
     let stem = doc_path.strip_suffix(".link.html").unwrap_or(doc_path);
-    rc.call("operations/copyfile", &json!({ "srcFs": src, "srcRemote": format!("{stem}.{format}"), "dstFs": to_dir, "dstRemote": to_name }), rc::SLOW)?;
+    rc.call(
+        "operations/copyfile",
+        &json!({ "srcFs": src, "srcRemote": format!("{stem}.{format}"), "dstFs": to_dir, "dstRemote": to_name }),
+        rc::SLOW,
+    )?;
     Ok(())
 }
 
@@ -467,6 +498,9 @@ mod tests {
         assert!(valid_client_id("1234-abcd.apps.googleusercontent.com"));
         assert!(!valid_client_id(".apps.googleusercontent.com") && !valid_client_id("abc"));
         assert_eq!(vfs_options(MountOptions { cache_max_gb: 900, read_only: true })["CacheMaxSize"], "500G");
-        assert_eq!(parse_drives(&json!({"result": [{"id": "0AB", "name": "Team", "kind": "drive#drive"}, {"name": "no id"}]})), vec![("0AB".to_string(), "Team".to_string())]);
+        assert_eq!(
+            parse_drives(&json!({"result": [{"id": "0AB", "name": "Team", "kind": "drive#drive"}, {"name": "no id"}]})),
+            vec![("0AB".to_string(), "Team".to_string())]
+        );
     }
 }

@@ -58,9 +58,7 @@ fn display_gpu_driver_glob() -> Option<&'static str> {
     };
     // Only restrict the loader if that driver is actually installed.
     let installed = ["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d"].iter().any(|d| {
-        std::fs::read_dir(d)
-            .map(|es| es.flatten().any(|e| e.file_name().to_string_lossy().starts_with(manifest)))
-            .unwrap_or(false)
+        std::fs::read_dir(d).map(|es| es.flatten().any(|e| e.file_name().to_string_lossy().starts_with(manifest))).unwrap_or(false)
     });
     installed.then_some(glob)
 }

@@ -15,12 +15,12 @@ use std::time::{Duration, Instant};
 use ef_cloud::drive::{self, MountOptions, Uploads};
 use ef_cloud::signin::SignIn;
 use ef_cloud::supervisor::{Health, Supervisor};
-use ef_cloud::{paths, Availability, DriveUri};
+use ef_cloud::{Availability, DriveUri, paths};
 use ef_config::{self as config, CloudAccess, CloudAccount};
 use iced::widget::{column, container, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Point, Task};
 
-use crate::app::{background, App, Message};
+use crate::app::{App, Message, background};
 use crate::overlay::Tone;
 use crate::style::{self, color};
 use crate::widgets::{self as w, Variant};
@@ -54,19 +54,36 @@ pub struct Status {
 #[derive(Debug, Clone)]
 pub enum Step {
     /// Choose access, then sign in.
-    Start { access: CloudAccess },
+    Start {
+        access: CloudAccess,
+    },
     /// The browser is open; rclone waits for Google.
-    Waiting { account: String, url: Option<String>, again: bool, started: Instant },
+    Waiting {
+        account: String,
+        url: Option<String>,
+        again: bool,
+        started: Instant,
+    },
     /// rclone is missing or too old.
     Missing,
-    Rename { account: String, text: String },
-    SignOut { account: String },
+    Rename {
+        account: String,
+        text: String,
+    },
+    SignOut {
+        account: String,
+    },
     /// Files from the Drive are open in other apps.
-    Busy { account: String },
+    Busy {
+        account: String,
+    },
     /// Quitting while uploads are pending.
     Quit,
     /// Pick a shared drive to add (`None` while asking).
-    Drives { account: String, drives: Option<Vec<(String, String)>> },
+    Drives {
+        account: String,
+        drives: Option<Vec<(String, String)>>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -347,13 +364,16 @@ impl App {
             tasks.push(background(
                 move || {
                     let rc = s2.running();
-                    mounted.into_iter().map(|id| {
-                        let r = match &rc {
-                            Some(rc) => drive::uploads(rc, &id),
-                            None => Err(ef_cloud::Error::new(ef_cloud::Kind::NotRunning, "rclone isn't running")),
-                        };
-                        (id, r)
-                    }).collect()
+                    mounted
+                        .into_iter()
+                        .map(|id| {
+                            let r = match &rc {
+                                Some(rc) => drive::uploads(rc, &id),
+                                None => Err(ef_cloud::Error::new(ef_cloud::Kind::NotRunning, "rclone isn't running")),
+                            };
+                            (id, r)
+                        })
+                        .collect()
                 },
                 |v| cm(CloudMsg::Polled(v)),
             ));
@@ -373,21 +393,44 @@ impl App {
             ));
         }
         // Own client ID + index on: Google's change feed every minute (§12.4).
-        if self.settings.cloud.index && !self.cloud.changes_busy && self.cloud.changes_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+        if self.settings.cloud.index
+            && !self.cloud.changes_busy
+            && self.cloud.changes_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        {
             self.cloud.changes_at = Some(Instant::now());
-            let own: Vec<String> = self.cloud.form.clients.iter().filter(|(id, c)| c.is_some() && self.cloud.status.get(id).is_some_and(|s| s.mounted)).map(|(id, _)| id.clone()).collect();
+            let own: Vec<String> = self
+                .cloud
+                .form
+                .clients
+                .iter()
+                .filter(|(id, c)| c.is_some() && self.cloud.status.get(id).is_some_and(|s| s.mounted))
+                .map(|(id, _)| id.clone())
+                .collect();
             for id in own {
                 self.cloud.changes_busy = true;
                 let s2 = sup.clone();
                 let i2 = id.clone();
-                tasks.push(background(move || s2.running().ok_or_else(|| ef_cloud::Error::new(ef_cloud::Kind::NotRunning, "")).and_then(|rc| ef_cloud::changes::poll(&rc, &i2)), move |r| cm(CloudMsg::Changes(id.clone(), r))));
+                tasks.push(background(
+                    move || {
+                        s2.running()
+                            .ok_or_else(|| ef_cloud::Error::new(ef_cloud::Kind::NotRunning, ""))
+                            .and_then(|rc| ef_cloud::changes::poll(&rc, &i2))
+                    },
+                    move |r| cm(CloudMsg::Changes(id.clone(), r)),
+                ));
             }
         }
         if self.cloud.index_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(3600)) {
             self.cloud.index_at = Some(Instant::now());
             tasks.push(self.cloud_index_tick());
         }
-        let stale: Vec<String> = self.cloud.status.iter().filter(|(_, s)| s.mounted && s.quota_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(600))).map(|(id, _)| id.clone()).collect();
+        let stale: Vec<String> = self
+            .cloud
+            .status
+            .iter()
+            .filter(|(_, s)| s.mounted && s.quota_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(600)))
+            .map(|(id, _)| id.clone())
+            .collect();
         for id in stale {
             if let Some(s) = self.cloud.status.get_mut(&id) {
                 s.quota_at = Some(Instant::now());
@@ -452,7 +495,10 @@ impl App {
     /// Delete key inside Drive: rclone moves the files to Google Drive's own trash.
     pub(crate) fn cloud_trash(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
         let p2 = paths.clone();
-        background(move || ef_core::ops::delete(&p2, &ef_core::ops::Progress::default()), move |errs| cm(CloudMsg::Trashed(paths.clone(), errs)))
+        background(
+            move || ef_core::ops::delete(&p2, &ef_core::ops::Progress::default()),
+            move |errs| cm(CloudMsg::Trashed(paths.clone(), errs)),
+        )
     }
 
     /// "Delete permanently" inside Drive: skip Google's trash (rc, not FUSE).
@@ -490,7 +536,9 @@ impl App {
                         if from.parent().as_ref() == Some(&to) {
                             name = format!("Copy of {name}");
                         }
-                        drive::copy_within(&rc, &from.account, &from.path, &to.join(&name).path).err().map(|e| format!("{}: {}", from.name(), e.explain()))
+                        drive::copy_within(&rc, &from.account, &from.path, &to.join(&name).path)
+                            .err()
+                            .map(|e| format!("{}: {}", from.name(), e.explain()))
                     })
                     .collect()
             },
@@ -503,10 +551,18 @@ impl App {
         let Some(u) = DriveUri::parse(&p.to_string_lossy()) else { return Task::none() };
         let name = self.cloud_account(&u.account).map(|a| a.name.clone()).unwrap_or_else(|| "Google Drive".into());
         if self.cloud_account(&u.account).is_none() {
-            self.toast_error(format!("“{}” is on a Google Drive that isn't connected", u.name()), "Connect it again from the Cloud section.".into());
+            self.toast_error(
+                format!("“{}” is on a Google Drive that isn't connected", u.name()),
+                "Connect it again from the Cloud section.".into(),
+            );
             return Task::none();
         }
-        self.push_toast(Tone::Accent, format!("{name} isn't connected"), Some(format!("“{}” opens once it's connected.", display_stem(u.name()).unwrap_or(u.name()))), Some(("Connect".into(), cm(CloudMsg::Click(u.account.clone())))));
+        self.push_toast(
+            Tone::Accent,
+            format!("{name} isn't connected"),
+            Some(format!("“{}” opens once it's connected.", display_stem(u.name()).unwrap_or(u.name()))),
+            Some(("Connect".into(), cm(CloudMsg::Click(u.account.clone())))),
+        );
         Task::none()
     }
 
@@ -542,7 +598,23 @@ impl App {
 
     pub(crate) fn cloud_update(&mut self, msg: CloudMsg) -> Task<Message> {
         match msg {
-            CloudMsg::ClientDraft(_) | CloudMsg::SecretDraft(_) | CloudMsg::ToggleSecret | CloudMsg::ToggleAdvanced | CloudMsg::SaveClient | CloudMsg::UseRcloneApp | CloudMsg::ClientsRead(_) | CloudMsg::ClientChanged { .. } | CloudMsg::ChangeAccess(_) | CloudMsg::ScopeSet(..) | CloudMsg::CacheDraft(_) | CloudMsg::CacheSubmit | CloudMsg::CacheSize(_) | CloudMsg::ClearCache | CloudMsg::SetIndex(_) | CloudMsg::SetLive(_) | CloudMsg::OpenLog => self.cloud_settings_update(msg),
+            CloudMsg::ClientDraft(_)
+            | CloudMsg::SecretDraft(_)
+            | CloudMsg::ToggleSecret
+            | CloudMsg::ToggleAdvanced
+            | CloudMsg::SaveClient
+            | CloudMsg::UseRcloneApp
+            | CloudMsg::ClientsRead(_)
+            | CloudMsg::ClientChanged { .. }
+            | CloudMsg::ChangeAccess(_)
+            | CloudMsg::ScopeSet(..)
+            | CloudMsg::CacheDraft(_)
+            | CloudMsg::CacheSubmit
+            | CloudMsg::CacheSize(_)
+            | CloudMsg::ClearCache
+            | CloudMsg::SetIndex(_)
+            | CloudMsg::SetLive(_)
+            | CloudMsg::OpenLog => self.cloud_settings_update(msg),
             CloudMsg::Checked(avail, fuse) => {
                 self.cloud.checking = false;
                 self.cloud.fuse = fuse;
@@ -578,7 +650,8 @@ impl App {
                     Some(_) => Step::Missing,
                     None => {
                         self.cloud.checking = true;
-                        self.cloud.dialog = Some(CloudDialog { step: Step::Start { access: CloudAccess::Full }, error: None, opened: Instant::now() });
+                        self.cloud.dialog =
+                            Some(CloudDialog { step: Step::Start { access: CloudAccess::Full }, error: None, opened: Instant::now() });
                         return check_task();
                     }
                 };
@@ -606,7 +679,9 @@ impl App {
                 let Some(CloudDialog { step: Step::Start { access }, .. }) = self.cloud.dialog.clone() else { return Task::none() };
                 if !self.cloud.fuse {
                     if let Some(d) = &mut self.cloud.dialog {
-                        d.error = Some("Google Drive can't show as a folder: FUSE isn't installed. Install the fuse3 package, then try again.".into());
+                        d.error = Some(
+                            "Google Drive can't show as a folder: FUSE isn't installed. Install the fuse3 package, then try again.".into(),
+                        );
                     }
                     return Task::none();
                 }
@@ -631,7 +706,10 @@ impl App {
                     let a2 = account.clone();
                     Task::batch([
                         background(move || s2.wait_url(SIGNIN_LIMIT), move |u| cm(CloudMsg::SignInUrl(a2.clone(), u))),
-                        background(move || s.wait().map_err(|e| e.message), move |r| cm(CloudMsg::SignInDone { account: account.clone(), again, result: r })),
+                        background(
+                            move || s.wait().map_err(|e| e.message),
+                            move |r| cm(CloudMsg::SignInDone { account: account.clone(), again, result: r }),
+                        ),
                     ])
                 }
                 Err(e) => {
@@ -658,7 +736,8 @@ impl App {
                 if self.cloud.signin.as_ref().is_some_and(|(a, _)| a == &account) {
                     self.cloud.signin = None;
                 }
-                let waiting = matches!(&self.cloud.dialog, Some(CloudDialog { step: Step::Waiting { account: a, .. }, .. }) if a == &account);
+                let waiting =
+                    matches!(&self.cloud.dialog, Some(CloudDialog { step: Step::Waiting { account: a, .. }, .. }) if a == &account);
                 if !waiting {
                     return Task::none();
                 }
@@ -683,7 +762,9 @@ impl App {
                         )
                     }
                     Err(e) => {
-                        let restore = if again { self.cloud_restore_again() } else {
+                        let restore = if again {
+                            self.cloud_restore_again()
+                        } else {
                             self.cloud_drop_remote(&account);
                             Task::none()
                         };
@@ -728,7 +809,8 @@ impl App {
                         return self.cloud_restore_again();
                     }
                     self.cloud_drop_remote(&account);
-                    self.cloud.dialog = Some(CloudDialog { step: Step::Start { access: CloudAccess::Full }, error: Some(e), opened: Instant::now() });
+                    self.cloud.dialog =
+                        Some(CloudDialog { step: Step::Start { access: CloudAccess::Full }, error: Some(e), opened: Instant::now() });
                     Task::none()
                 }
             },
@@ -749,7 +831,10 @@ impl App {
                             tasks.push(self.go(paths::mount_point(&id), true));
                         } else if let Some((p, _)) = self.cloud.reopen.take() {
                             let pane = self.pane();
-                            if DriveUri::from_mount_path(&p).is_some_and(|u| u.account == id) && pane.location == config::home() && pane.back.is_empty() {
+                            if DriveUri::from_mount_path(&p).is_some_and(|u| u.account == id)
+                                && pane.location == config::home()
+                                && pane.back.is_empty()
+                            {
                                 tasks.push(self.go(p, true));
                             } else {
                                 self.cloud.reopen = Some((p, Instant::now() - Duration::from_secs(1)));
@@ -800,18 +885,37 @@ impl App {
                 Task::none()
             }
             CloudMsg::OpenUrl(u) => {
-                let _ = std::process::Command::new("xdg-open").arg(&u).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+                let _ = std::process::Command::new("xdg-open")
+                    .arg(&u)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
                 Task::none()
             }
             CloudMsg::Refresh(id) => {
                 let root = paths::mount_point(&id);
                 self.cloud.kinds_asked.retain(|p, _| !p.starts_with(&root));
-                let dirs: Vec<PathBuf> = self.tabs.iter().flat_map(|t| t.panes.iter()).filter(|p| !p.special() && p.location.starts_with(&root)).map(|p| p.location.clone()).collect();
+                let dirs: Vec<PathBuf> = self
+                    .tabs
+                    .iter()
+                    .flat_map(|t| t.panes.iter())
+                    .filter(|p| !p.special() && p.location.starts_with(&root))
+                    .map(|p| p.location.clone())
+                    .collect();
                 let mut tasks: Vec<Task<Message>> = dirs.iter().map(|d| self.refresh(d)).collect();
                 if let Some(sup) = self.cloud.sup.clone() {
                     let fs = paths::fs(&id);
                     // Forget rclone's cached folder listings so the refresh asks Google.
-                    tasks.push(background(move || { if let Some(rc) = sup.running() { let _ = rc.call("vfs/refresh", &serde_json::json!({ "fs": fs, "recursive": false }), Duration::from_secs(30)); } }, |_| Message::Tick));
+                    tasks.push(background(
+                        move || {
+                            if let Some(rc) = sup.running() {
+                                let _ =
+                                    rc.call("vfs/refresh", &serde_json::json!({ "fs": fs, "recursive": false }), Duration::from_secs(30));
+                            }
+                        },
+                        |_| Message::Tick,
+                    ));
                 }
                 tasks.push(self.cloud_quota_task(&id));
                 Task::batch(tasks)
@@ -820,7 +924,13 @@ impl App {
                 let Some(sup) = self.cloud.sup.clone() else { return Task::none() };
                 let leave = self.cloud_leave(&id);
                 let i2 = id.clone();
-                let un = background(move || match sup.running() { Some(rc) => drive::unmount(&rc, &i2), None => Ok(()) }, move |r| cm(CloudMsg::Disconnected(id.clone(), r)));
+                let un = background(
+                    move || match sup.running() {
+                        Some(rc) => drive::unmount(&rc, &i2),
+                        None => Ok(()),
+                    },
+                    move |r| cm(CloudMsg::Disconnected(id.clone(), r)),
+                );
                 Task::batch([leave, un])
             }
             CloudMsg::Disconnected(id, r) => {
@@ -857,7 +967,9 @@ impl App {
                 let place = self.cloud_account(&id).is_some_and(|a| a.under.is_some());
                 let name = self.cloud_account(&id).map(|a| a.name.clone()).unwrap_or_default();
                 // An account takes its shared places with it.
-                let ids: Vec<String> = std::iter::once(id.clone()).chain(self.settings.cloud.accounts.iter().filter(|a| a.under.as_deref() == Some(&id)).map(|a| a.id.clone())).collect();
+                let ids: Vec<String> = std::iter::once(id.clone())
+                    .chain(self.settings.cloud.accounts.iter().filter(|a| a.under.as_deref() == Some(&id)).map(|a| a.id.clone()))
+                    .collect();
                 let mut tasks = Vec::new();
                 for i in &ids {
                     tasks.push(self.cloud_leave(i));
@@ -903,9 +1015,17 @@ impl App {
             CloudMsg::ListDrives(id) => {
                 self.menu = None;
                 let Some(sup) = self.cloud.sup.clone() else { return Task::none() };
-                self.cloud.dialog = Some(CloudDialog { step: Step::Drives { account: id.clone(), drives: None }, error: None, opened: Instant::now() });
+                self.cloud.dialog =
+                    Some(CloudDialog { step: Step::Drives { account: id.clone(), drives: None }, error: None, opened: Instant::now() });
                 let i2 = id.clone();
-                background(move || sup.running().ok_or_else(|| "Google Drive isn't running.".to_string()).and_then(|rc| drive::shared_drives(&rc, &i2).map_err(|e| e.explain())), move |r| cm(CloudMsg::DrivesListed(id.clone(), r)))
+                background(
+                    move || {
+                        sup.running()
+                            .ok_or_else(|| "Google Drive isn't running.".to_string())
+                            .and_then(|rc| drive::shared_drives(&rc, &i2).map_err(|e| e.explain()))
+                    },
+                    move |r| cm(CloudMsg::DrivesListed(id.clone(), r)),
+                )
             }
             CloudMsg::DrivesListed(id, r) => {
                 if let Some(CloudDialog { step: Step::Drives { account, drives }, error, .. }) = &mut self.cloud.dialog
@@ -925,14 +1045,18 @@ impl App {
                 let Some(p) = self.cloud_account(&parent).cloned() else { return Task::none() };
                 let (cfg_place, name, dplace) = match &place {
                     PlaceChoice::Shared => (config::CloudPlace::Shared, format!("Shared with me · {}", p.name), drive::Place::SharedWithMe),
-                    PlaceChoice::Team(id, n) => (config::CloudPlace::Team { drive: id.clone() }, n.clone(), drive::Place::SharedDrive(id.clone())),
+                    PlaceChoice::Team(id, n) => {
+                        (config::CloudPlace::Team { drive: id.clone() }, n.clone(), drive::Place::SharedDrive(id.clone()))
+                    }
                 };
-                if self.settings.cloud.accounts.iter().any(|a| a.under.as_deref() == Some(&parent) && a.place.as_ref() == Some(&cfg_place)) {
+                if self.settings.cloud.accounts.iter().any(|a| a.under.as_deref() == Some(&parent) && a.place.as_ref() == Some(&cfg_place))
+                {
                     return Task::none();
                 }
                 let id = paths::new_account_id();
                 let access = if matches!(cfg_place, config::CloudPlace::Shared) { CloudAccess::Read } else { p.access };
-                let account = CloudAccount { under: Some(parent.clone()), place: Some(cfg_place), ..CloudAccount::new(id.clone(), name, access) };
+                let account =
+                    CloudAccount { under: Some(parent.clone()), place: Some(cfg_place), ..CloudAccount::new(id.clone(), name, access) };
                 let i2 = id.clone();
                 background(
                     move || {
@@ -946,7 +1070,13 @@ impl App {
                 Ok(()) => {
                     let id = account.id.clone();
                     // Keep shared places right under their account in the sidebar.
-                    let at = self.settings.cloud.accounts.iter().rposition(|a| a.id == account.under.clone().unwrap_or_default() || a.under == account.under).map_or(self.settings.cloud.accounts.len(), |i| i + 1);
+                    let at = self
+                        .settings
+                        .cloud
+                        .accounts
+                        .iter()
+                        .rposition(|a| a.id == account.under.clone().unwrap_or_default() || a.under == account.under)
+                        .map_or(self.settings.cloud.accounts.len(), |i| i + 1);
                     self.settings.cloud.accounts.insert(at, account);
                     self.cloud.open_after.insert(id.clone());
                     let m = self.cloud_mount_task(&id);
@@ -975,7 +1105,12 @@ impl App {
                 self.persist_settings()
             }
             CloudMsg::SignedOut => {
-                self.push_toast(Tone::Accent, "Signed out of Google Drive".into(), Some("rclone still has access until you remove it in your Google account.".into()), Some(("Open Google's account permissions".into(), cm(CloudMsg::OpenUrl(PERMISSIONS_URL.into())))));
+                self.push_toast(
+                    Tone::Accent,
+                    "Signed out of Google Drive".into(),
+                    Some("rclone still has access until you remove it in your Google account.".into()),
+                    Some(("Open Google's account permissions".into(), cm(CloudMsg::OpenUrl(PERMISSIONS_URL.into())))),
+                );
                 Task::none()
             }
             CloudMsg::AskRename(id) => {
@@ -1051,7 +1186,12 @@ impl App {
                 match &h {
                     Health::GaveUp(why) if !self.cloud.gave_up_shown => {
                         self.cloud.gave_up_shown = true;
-                        self.push_toast(Tone::Danger, "Google Drive stopped responding".into(), Some(why.clone()), Some(("Try again".into(), cm(CloudMsg::TryAgain))));
+                        self.push_toast(
+                            Tone::Danger,
+                            "Google Drive stopped responding".into(),
+                            Some(why.clone()),
+                            Some(("Try again".into(), cm(CloudMsg::TryAgain))),
+                        );
                     }
                     Health::Running => self.cloud.gave_up_shown = false,
                     _ => {}
@@ -1119,10 +1259,20 @@ impl App {
             CloudMsg::Untrashed(paths, r) => {
                 match r {
                     Ok((n, errs)) => {
-                        let body = (n as usize > paths.len()).then(|| "Google Drive puts back everything trashed in that folder, so earlier deletions came back too.".to_string());
-                        self.push_toast(Tone::Accent, format!("Restored {n} {} from Google Drive's trash", if n == 1 { "item" } else { "items" }), body, None);
+                        let body = (n as usize > paths.len()).then(|| {
+                            "Google Drive puts back everything trashed in that folder, so earlier deletions came back too.".to_string()
+                        });
+                        self.push_toast(
+                            Tone::Accent,
+                            format!("Restored {n} {} from Google Drive's trash", if n == 1 { "item" } else { "items" }),
+                            body,
+                            None,
+                        );
                         if errs > 0 {
-                            self.toast_error("Some items couldn't be restored".into(), format!("{errs} stayed in Google Drive's trash. Restore them from drive.google.com."));
+                            self.toast_error(
+                                "Some items couldn't be restored".into(),
+                                format!("{errs} stayed in Google Drive's trash. Restore them from drive.google.com."),
+                            );
                         }
                     }
                     Err(e) => self.toast_error("Couldn't restore from Google Drive's trash".into(), e),
@@ -1140,7 +1290,12 @@ impl App {
                 if errs.is_empty() {
                     let n = paths.len();
                     // Undo puts back from Drive's trash (everything trashed in that folder).
-                    self.push_toast(Tone::Accent, if n == 1 { "Moved to Google Drive's trash".into() } else { format!("Moved {n} items to Google Drive's trash") }, Some("It's in Google Drive's trash on drive.google.com.".into()), Some(("Undo".into(), cm(CloudMsg::Untrash(paths.clone())))));
+                    self.push_toast(
+                        Tone::Accent,
+                        if n == 1 { "Moved to Google Drive's trash".into() } else { format!("Moved {n} items to Google Drive's trash") },
+                        Some("It's in Google Drive's trash on drive.google.com.".into()),
+                        Some(("Undo".into(), cm(CloudMsg::Untrash(paths.clone())))),
+                    );
                     let _ = TRASH_URL;
                 } else {
                     self.toast_error("Couldn't move to Google Drive's trash".into(), errs.join("\n"));
@@ -1160,7 +1315,13 @@ impl App {
                 if !errs.is_empty() {
                     self.toast_error("Couldn't copy on Google Drive".into(), errs.join("\n"));
                 }
-                let dirs: Vec<PathBuf> = self.tabs.iter().flat_map(|t| t.panes.iter()).filter(|p| !p.special() && ef_config::is_cloud_path(&p.location)).map(|p| p.location.clone()).collect();
+                let dirs: Vec<PathBuf> = self
+                    .tabs
+                    .iter()
+                    .flat_map(|t| t.panes.iter())
+                    .filter(|p| !p.special() && ef_config::is_cloud_path(&p.location))
+                    .map(|p| p.location.clone())
+                    .collect();
                 let _ = paths;
                 Task::batch(dirs.iter().map(|d| self.refresh(d)).collect::<Vec<_>>())
             }
@@ -1201,7 +1362,12 @@ impl App {
                 match r {
                     Ok(p) => {
                         let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
-                        self.push_toast(Tone::Accent, format!("Downloaded “{name}”"), Some("Saved in Downloads.".into()), Some(("Show in folder".into(), Message::Navigate(dir))));
+                        self.push_toast(
+                            Tone::Accent,
+                            format!("Downloaded “{name}”"),
+                            Some("Saved in Downloads.".into()),
+                            Some(("Show in folder".into(), Message::Navigate(dir))),
+                        );
                     }
                     Err(e) => self.toast_error(format!("Couldn't download “{name}”"), e),
                 }
@@ -1243,9 +1409,20 @@ impl App {
     }
 
     /// Create the remote (unless signing in again) and start rclone's browser sign-in.
-    pub(crate) fn start_signin(&mut self, sup: Arc<Supervisor>, rclone: ef_cloud::Rclone, account: String, access: CloudAccess, again: bool) -> Task<Message> {
+    pub(crate) fn start_signin(
+        &mut self,
+        sup: Arc<Supervisor>,
+        rclone: ef_cloud::Rclone,
+        account: String,
+        access: CloudAccess,
+        again: bool,
+    ) -> Task<Message> {
         self.cloud.pending_access = Some(access);
-        self.cloud.dialog = Some(CloudDialog { step: Step::Waiting { account: account.clone(), url: None, again, started: Instant::now() }, error: None, opened: Instant::now() });
+        self.cloud.dialog = Some(CloudDialog {
+            step: Step::Waiting { account: account.clone(), url: None, again, started: Instant::now() },
+            error: None,
+            opened: Instant::now(),
+        });
         let a2 = account.clone();
         background(
             move || {
@@ -1265,7 +1442,8 @@ impl App {
         if let Some(parent) = self.cloud_account(id).and_then(|a| a.under.clone()) {
             return self.cloud_signin_again(&parent);
         }
-        let (Some(sup), Some(rclone), Some(a)) = (self.cloud.sup.clone(), self.cloud_rclone().cloned(), self.cloud_account(id).cloned()) else {
+        let (Some(sup), Some(rclone), Some(a)) = (self.cloud.sup.clone(), self.cloud_rclone().cloned(), self.cloud_account(id).cloned())
+        else {
             self.cloud.dialog = Some(CloudDialog { step: Step::Missing, error: None, opened: Instant::now() });
             return Task::none();
         };
@@ -1304,8 +1482,18 @@ impl App {
         let st = self.cloud.status.get(&a.id).cloned().unwrap_or_default();
         let active = self.cloud_active(&a.id);
         let on = st.mounted && !st.offline && !st.signed_out;
-        let ink = if active { color(p.ink_strong) } else if on { color(p.ink) } else { color(p.ink_muted) };
-        let head = text(a.name.clone()).size(style::BODY).font(if active { style::FONT_BOLD } else { style::FONT }).color(ink).wrapping(text::Wrapping::None);
+        let ink = if active {
+            color(p.ink_strong)
+        } else if on {
+            color(p.ink)
+        } else {
+            color(p.ink_muted)
+        };
+        let head = text(a.name.clone())
+            .size(style::BODY)
+            .font(if active { style::FONT_BOLD } else { style::FONT })
+            .color(ink)
+            .wrapping(text::Wrapping::None);
         let mut lines = column![head].spacing(3).width(Length::Fill).clip(true);
         if on && let Some((used, total)) = st.quota.filter(|q| q.1 > 0) {
             lines = lines.push(w::usage_bar(p, used as f32 / total as f32, p.world_cloud));
@@ -1338,14 +1526,27 @@ impl App {
             }
         };
         lines = lines.push(meta);
-        let tint = if active { color(p.accent_ink) } else if on { color(p.world_cloud) } else { color(p.ink_muted) };
+        let tint = if active {
+            color(p.accent_ink)
+        } else if on {
+            color(p.world_cloud)
+        } else {
+            color(p.ink_muted)
+        };
         let glyph = match a.place {
             Some(config::CloudPlace::Shared) => "share",
             Some(config::CloudPlace::Team { .. }) => "folder",
             None => "cloud",
         };
-        let r = row![container(w::glyph(&self.icons, glyph, 16.0, tint)).padding([2, 0]), lines].spacing(style::SPACE_4).align_y(Alignment::Start);
-        let body = w::row_button(p, container(r).padding(iced::Padding { top: 6.0, bottom: 6.0, left: 0.0, right: 0.0 }).into(), active, Some(cm(CloudMsg::Click(a.id.clone()))));
+        let r = row![container(w::glyph(&self.icons, glyph, 16.0, tint)).padding([2, 0]), lines]
+            .spacing(style::SPACE_4)
+            .align_y(Alignment::Start);
+        let body = w::row_button(
+            p,
+            container(r).padding(iced::Padding { top: 6.0, bottom: 6.0, left: 0.0, right: 0.0 }).into(),
+            active,
+            Some(cm(CloudMsg::Click(a.id.clone()))),
+        );
         let access = if a.access == CloudAccess::Read { "Read-only" } else { "Full access" };
         let tip = match (&st.quota, &st.error) {
             (_, Some(e)) if !st.mounted => format!("{} · {access} · {e}", a.name),
@@ -1359,7 +1560,7 @@ impl App {
 
     /// Right-click menu for a Drive account.
     pub(crate) fn cloud_menu(&self, id: &str) -> Vec<crate::overlay::Entry> {
-        use crate::overlay::{item, Entry};
+        use crate::overlay::{Entry, item};
         let Some(a) = self.cloud_account(id) else { return Vec::new() };
         let mounted = self.cloud.status.get(id).is_some_and(|s| s.mounted);
         let mut e = vec![
@@ -1378,7 +1579,12 @@ impl App {
         if a.under.is_some() {
             e.push(item("close", "Remove from sidebar", None, cm(CloudMsg::SignOut(a.id.clone()))));
         } else {
-            let has_shared = self.settings.cloud.accounts.iter().any(|c| c.under.as_deref() == Some(&a.id) && matches!(c.place, Some(config::CloudPlace::Shared)));
+            let has_shared = self
+                .settings
+                .cloud
+                .accounts
+                .iter()
+                .any(|c| c.under.as_deref() == Some(&a.id) && matches!(c.place, Some(config::CloudPlace::Shared)));
             e.push(Entry::Sep);
             if !has_shared {
                 e.push(item("share", "Show Shared with me", None, cm(CloudMsg::AddPlace(a.id.clone(), PlaceChoice::Shared))));
@@ -1388,7 +1594,12 @@ impl App {
             e.push(item("close", "Sign out…", None, cm(CloudMsg::AskSignOut(a.id.clone()))));
         }
         e.push(Entry::Sep);
-        e.push(item("settings", "Google Drive settings", None, Message::Settings(crate::settings::SettingsMsg::OpenPage(crate::settings::Page::Cloud))));
+        e.push(item(
+            "settings",
+            "Google Drive settings",
+            None,
+            Message::Settings(crate::settings::SettingsMsg::OpenPage(crate::settings::Page::Cloud)),
+        ));
         e
     }
 
@@ -1398,23 +1609,46 @@ impl App {
     pub(crate) fn cloud_layer(&self) -> Option<Element<'_, Message>> {
         let d = self.cloud.dialog.as_ref()?;
         let p = &self.palette;
-        let note = |s: &str| -> Element<'_, Message> { text(s.to_string()).size(style::BODY).font(style::FONT).color(color(p.ink_muted)).into() };
+        let note =
+            |s: &str| -> Element<'_, Message> { text(s.to_string()).size(style::BODY).font(style::FONT).color(color(p.ink_muted)).into() };
         let error_box = |e: &str| -> Element<'_, Message> {
             let pal = p.clone();
-            container(row![w::glyph(&self.icons, "error", 14.0, color(p.danger.ink)), text(e.to_string()).size(style::META).font(style::FONT).color(color(p.ink))].spacing(6).align_y(Alignment::Center))
-                .padding([8, 10])
-                .width(Length::Fill)
-                .style(move |_| container::Style { background: Some(Background::Color(color(pal.danger.soft))), border: Border { color: color(pal.danger.base), width: 1.0, radius: 2.0.into() }, ..Default::default() })
-                .into()
+            container(
+                row![
+                    w::glyph(&self.icons, "error", 14.0, color(p.danger.ink)),
+                    text(e.to_string()).size(style::META).font(style::FONT).color(color(p.ink))
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([8, 10])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(color(pal.danger.soft))),
+                border: Border { color: color(pal.danger.base), width: 1.0, radius: 2.0.into() },
+                ..Default::default()
+            })
+            .into()
         };
         let cancel = |label: &str| w::text_button(p, &self.icons, label, None, Some("Esc"), Variant::Ghost, Some(cm(CloudMsg::Close)));
-        let (icon, title, body, foot, danger): (&'static str, String, Element<'_, Message>, Vec<Element<'_, Message>>, bool) = match &d.step {
+        let (icon, title, body, foot, danger): (&'static str, String, Element<'_, Message>, Vec<Element<'_, Message>>, bool) = match &d.step
+        {
             Step::Start { access } => {
-                let opts = [("Full", cm(CloudMsg::SetAccess(CloudAccess::Full))), ("Read-only", cm(CloudMsg::SetAccess(CloudAccess::Read)))];
-                let what = if *access == CloudAccess::Full { "Open, change, add and delete files" } else { "Open and copy files; nothing changes on Drive" };
+                let opts =
+                    [("Full", cm(CloudMsg::SetAccess(CloudAccess::Full))), ("Read-only", cm(CloudMsg::SetAccess(CloudAccess::Read)))];
+                let what = if *access == CloudAccess::Full {
+                    "Open, change, add and delete files"
+                } else {
+                    "Open and copy files; nothing changes on Drive"
+                };
                 let mut b = column![
                     note("You sign in on Google's page in your browser, through rclone. EchoFiles never sees your Google password."),
-                    row![w::segmented(p, &opts, usize::from(*access == CloudAccess::Read)), text(what).size(style::META).font(style::FONT).color(color(p.ink_muted))].spacing(style::SPACE_4).align_y(Alignment::Center),
+                    row![
+                        w::segmented(p, &opts, usize::from(*access == CloudAccess::Read)),
+                        text(what).size(style::META).font(style::FONT).color(color(p.ink_muted))
+                    ]
+                    .spacing(style::SPACE_4)
+                    .align_y(Alignment::Center),
                 ]
                 .spacing(style::SPACE_4);
                 if self.cloud.checking {
@@ -1424,62 +1658,209 @@ impl App {
                     b = b.push(error_box(e));
                 }
                 let can = !self.cloud.checking;
-                ("cloud", "Connect Google Drive".into(), b.into(), vec![cancel("Cancel"), w::text_button(p, &self.icons, "Sign in with browser", Some("external"), Some("Enter"), Variant::Primary, can.then_some(cm(CloudMsg::StartSignIn)))], false)
+                (
+                    "cloud",
+                    "Connect Google Drive".into(),
+                    b.into(),
+                    vec![
+                        cancel("Cancel"),
+                        w::text_button(
+                            p,
+                            &self.icons,
+                            "Sign in with browser",
+                            Some("external"),
+                            Some("Enter"),
+                            Variant::Primary,
+                            can.then_some(cm(CloudMsg::StartSignIn)),
+                        ),
+                    ],
+                    false,
+                )
             }
             Step::Waiting { url, again, .. } => {
                 let mut b = column![note("Google's sign-in page opened in your browser. Sign in there and allow rclone to use Google Drive. If no browser opened, copy the link and open it yourself.")].spacing(style::SPACE_4);
                 if let Some(e) = &d.error {
                     b = b.push(error_box(e));
                 }
-                let copy = w::text_button(p, &self.icons, "Copy sign-in link", Some("copy"), None, Variant::Secondary, url.is_some().then_some(cm(CloudMsg::CopyLink)));
-                ("cloud", if *again { "Sign in again for your app".into() } else { "Finish signing in in your browser".into() }, b.into(), vec![copy, cancel("Cancel")], false)
+                let copy = w::text_button(
+                    p,
+                    &self.icons,
+                    "Copy sign-in link",
+                    Some("copy"),
+                    None,
+                    Variant::Secondary,
+                    url.is_some().then_some(cm(CloudMsg::CopyLink)),
+                );
+                (
+                    "cloud",
+                    if *again { "Sign in again for your app".into() } else { "Finish signing in in your browser".into() },
+                    b.into(),
+                    vec![copy, cancel("Cancel")],
+                    false,
+                )
             }
             Step::Missing => {
                 let (msg, cmd) = match &self.cloud.avail {
-                    Some(Availability::TooOld { found, .. }) => (format!("EchoFiles needs rclone {} or newer. This computer has {found}.", ef_cloud::rclone::MIN_VERSION), ef_cloud::rclone::install_command()),
-                    _ => ("EchoFiles reaches Google Drive through rclone, which isn't installed. Install it, then check again.".to_string(), ef_cloud::rclone::install_command()),
+                    Some(Availability::TooOld { found, .. }) => (
+                        format!("EchoFiles needs rclone {} or newer. This computer has {found}.", ef_cloud::rclone::MIN_VERSION),
+                        ef_cloud::rclone::install_command(),
+                    ),
+                    _ => (
+                        "EchoFiles reaches Google Drive through rclone, which isn't installed. Install it, then check again.".to_string(),
+                        ef_cloud::rclone::install_command(),
+                    ),
                 };
                 let pal = p.clone();
-                let well = container(row![text(cmd.clone()).size(style::BODY).font(style::FONT).color(color(p.ink)).width(Length::Fill), self.tip(w::icon_button(p, &self.icons, "copy", Some(cm(CloudMsg::CopyText(cmd.clone()))), false), "Copy command", None)].align_y(Alignment::Center))
-                    .padding([8, 12])
-                    .width(Length::Fill)
-                    .style(move |_| container::Style { background: Some(Background::Color(color(pal.bg_deep))), border: Border { radius: 2.0.into(), ..Default::default() }, ..Default::default() });
+                let well = container(
+                    row![
+                        text(cmd.clone()).size(style::BODY).font(style::FONT).color(color(p.ink)).width(Length::Fill),
+                        self.tip(
+                            w::icon_button(p, &self.icons, "copy", Some(cm(CloudMsg::CopyText(cmd.clone()))), false),
+                            "Copy command",
+                            None
+                        )
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .padding([8, 12])
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(color(pal.bg_deep))),
+                    border: Border { radius: 2.0.into(), ..Default::default() },
+                    ..Default::default()
+                });
                 let b = column![note(&msg), well].spacing(style::SPACE_4);
-                ("cloud", "Google Drive needs rclone".into(), b.into(), vec![cancel("Close"), w::text_button(p, &self.icons, if self.cloud.checking { "Checking…" } else { "Check again" }, Some("refresh"), None, Variant::Primary, (!self.cloud.checking).then_some(cm(CloudMsg::Recheck)))], false)
+                (
+                    "cloud",
+                    "Google Drive needs rclone".into(),
+                    b.into(),
+                    vec![
+                        cancel("Close"),
+                        w::text_button(
+                            p,
+                            &self.icons,
+                            if self.cloud.checking { "Checking…" } else { "Check again" },
+                            Some("refresh"),
+                            None,
+                            Variant::Primary,
+                            (!self.cloud.checking).then_some(cm(CloudMsg::Recheck)),
+                        ),
+                    ],
+                    false,
+                )
             }
             Step::Rename { text: t, .. } => {
-                let input = text_input("Google Drive", t).id(RENAME_ID).on_input(|v| cm(CloudMsg::RenameDraft(v))).on_submit(cm(CloudMsg::RenameSubmit)).size(style::BODY).font(style::FONT).padding([6, 10]).style(w::field_style(p, d.error.is_some()));
+                let input = text_input("Google Drive", t)
+                    .id(RENAME_ID)
+                    .on_input(|v| cm(CloudMsg::RenameDraft(v)))
+                    .on_submit(cm(CloudMsg::RenameSubmit))
+                    .size(style::BODY)
+                    .font(style::FONT)
+                    .padding([6, 10])
+                    .style(w::field_style(p, d.error.is_some()));
                 let mut b = column![note("The name shown in the sidebar, tabs and search results."), input].spacing(style::SPACE_4);
                 if let Some(e) = &d.error {
                     b = b.push(error_box(e));
                 }
-                ("cloud", "Rename Google Drive".into(), b.into(), vec![cancel("Cancel"), w::text_button(p, &self.icons, "Rename", Some("rename"), Some("Enter"), Variant::Primary, Some(cm(CloudMsg::RenameSubmit)))], false)
+                (
+                    "cloud",
+                    "Rename Google Drive".into(),
+                    b.into(),
+                    vec![
+                        cancel("Cancel"),
+                        w::text_button(
+                            p,
+                            &self.icons,
+                            "Rename",
+                            Some("rename"),
+                            Some("Enter"),
+                            Variant::Primary,
+                            Some(cm(CloudMsg::RenameSubmit)),
+                        ),
+                    ],
+                    false,
+                )
             }
             Step::SignOut { account } => {
                 let up = self.cloud.status.get(account).map_or(0, |s| s.uploads.pending());
                 let mut b = column![note("EchoFiles will stop using this account and delete its saved index and cached files from this computer. Files on Google Drive aren't touched.")].spacing(style::SPACE_4);
                 if up > 0 {
-                    b = b.push(error_box(&format!("{up} {} still uploading. Signing out now loses those changes.", if up == 1 { "file is" } else { "files are" })));
+                    b = b.push(error_box(&format!(
+                        "{up} {} still uploading. Signing out now loses those changes.",
+                        if up == 1 { "file is" } else { "files are" }
+                    )));
                 }
                 let name = self.cloud_account(account).map(|a| a.name.clone()).unwrap_or_else(|| "Google Drive".into());
-                ("cloud", format!("Sign out of {name}?"), b.into(), vec![cancel("Cancel"), w::text_button(p, &self.icons, if up > 0 { "Sign out anyway" } else { "Sign out" }, None, None, Variant::Danger, Some(cm(CloudMsg::SignOut(account.clone()))))], true)
+                (
+                    "cloud",
+                    format!("Sign out of {name}?"),
+                    b.into(),
+                    vec![
+                        cancel("Cancel"),
+                        w::text_button(
+                            p,
+                            &self.icons,
+                            if up > 0 { "Sign out anyway" } else { "Sign out" },
+                            None,
+                            None,
+                            Variant::Danger,
+                            Some(cm(CloudMsg::SignOut(account.clone()))),
+                        ),
+                    ],
+                    true,
+                )
             }
             Step::Busy { account } => {
                 let name = self.cloud_account(account).map(|a| a.name.clone()).unwrap_or_else(|| "Google Drive".into());
-                let b = column![note(&format!("Files from {name} are open in other apps. Close them, or disconnect anyway."))].spacing(style::SPACE_4);
-                ("cloud", format!("Couldn't disconnect {name}"), b.into(), vec![cancel("Cancel"), w::text_button(p, &self.icons, "Disconnect anyway", None, None, Variant::Danger, Some(cm(CloudMsg::DisconnectAnyway(account.clone()))))], false)
+                let b = column![note(&format!("Files from {name} are open in other apps. Close them, or disconnect anyway."))]
+                    .spacing(style::SPACE_4);
+                (
+                    "cloud",
+                    format!("Couldn't disconnect {name}"),
+                    b.into(),
+                    vec![
+                        cancel("Cancel"),
+                        w::text_button(
+                            p,
+                            &self.icons,
+                            "Disconnect anyway",
+                            None,
+                            None,
+                            Variant::Danger,
+                            Some(cm(CloudMsg::DisconnectAnyway(account.clone()))),
+                        ),
+                    ],
+                    false,
+                )
             }
             Step::Drives { account, drives } => {
-                let mut b = column![note("A shared drive shows under its account in the sidebar, with the same sign-in.")].spacing(style::SPACE_4);
+                let mut b =
+                    column![note("A shared drive shows under its account in the sidebar, with the same sign-in.")].spacing(style::SPACE_4);
                 match drives {
                     None if d.error.is_none() => b = b.push(note("Asking Google Drive…")),
                     Some(v) if v.is_empty() => b = b.push(note("This account has no shared drives.")),
                     Some(v) => {
                         let mut list = column![].spacing(2);
                         for (id, name) in v {
-                            let added = self.settings.cloud.accounts.iter().any(|a| a.under.as_deref() == Some(account) && a.place == Some(config::CloudPlace::Team { drive: id.clone() }));
-                            let r = row![w::glyph(&self.icons, "folder", 16.0, color(p.world_cloud)), text(name.clone()).size(style::BODY).font(style::FONT).color(color(p.ink)).width(Length::Fill), text(if added { "In the sidebar" } else { "" }).size(style::LABEL).font(style::FONT).color(color(p.ink_muted))].spacing(style::SPACE_4).align_y(Alignment::Center);
-                            list = list.push(w::row_button(p, container(r).padding([6, 4]).into(), false, (!added).then(|| cm(CloudMsg::AddPlace(account.clone(), PlaceChoice::Team(id.clone(), name.clone()))))));
+                            let added = self.settings.cloud.accounts.iter().any(|a| {
+                                a.under.as_deref() == Some(account) && a.place == Some(config::CloudPlace::Team { drive: id.clone() })
+                            });
+                            let r = row![
+                                w::glyph(&self.icons, "folder", 16.0, color(p.world_cloud)),
+                                text(name.clone()).size(style::BODY).font(style::FONT).color(color(p.ink)).width(Length::Fill),
+                                text(if added { "In the sidebar" } else { "" })
+                                    .size(style::LABEL)
+                                    .font(style::FONT)
+                                    .color(color(p.ink_muted))
+                            ]
+                            .spacing(style::SPACE_4)
+                            .align_y(Alignment::Center);
+                            list = list.push(w::row_button(
+                                p,
+                                container(r).padding([6, 4]).into(),
+                                false,
+                                (!added).then(|| cm(CloudMsg::AddPlace(account.clone(), PlaceChoice::Team(id.clone(), name.clone())))),
+                            ));
                         }
                         b = b.push(list);
                     }
@@ -1492,7 +1873,8 @@ impl App {
             }
             Step::Quit => {
                 let n = self.cloud_uploads();
-                let mut b = column![note("Quitting now is safe: rclone keeps them and uploads them the next time EchoFiles starts.")].spacing(style::SPACE_4);
+                let mut b = column![note("Quitting now is safe: rclone keeps them and uploads them the next time EchoFiles starts.")]
+                    .spacing(style::SPACE_4);
                 if let Some(e) = &d.error {
                     b = b.push(note(e));
                 }
@@ -1500,7 +1882,18 @@ impl App {
                     "cloud",
                     format!("{n} {} still uploading to Google Drive. Quit anyway?", if n == 1 { "file is" } else { "files are" }),
                     b.into(),
-                    vec![w::text_button(p, &self.icons, "Quit and upload later", None, None, Variant::Ghost, Some(cm(CloudMsg::QuitAnyway))), w::text_button(p, &self.icons, "Wait for uploads", None, Some("Enter"), Variant::Primary, Some(cm(CloudMsg::QuitWait)))],
+                    vec![
+                        w::text_button(p, &self.icons, "Quit and upload later", None, None, Variant::Ghost, Some(cm(CloudMsg::QuitAnyway))),
+                        w::text_button(
+                            p,
+                            &self.icons,
+                            "Wait for uploads",
+                            None,
+                            Some("Enter"),
+                            Variant::Primary,
+                            Some(cm(CloudMsg::QuitWait)),
+                        ),
+                    ],
                     false,
                 )
             }

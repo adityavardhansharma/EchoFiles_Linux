@@ -12,13 +12,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ef_core::Listing;
 use ef_core::fmt;
 use ef_core::sort::{self, NameKeys, SortSpec};
-use ef_core::Listing;
-use iced::widget::{column, container, pin, row, text, Space};
+use iced::widget::{Space, column, container, pin, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Shadow, Task, Vector};
 
-use crate::app::{background, App, Message};
+use crate::app::{App, Message, background};
 use crate::file_list::{self, Action, FileList};
 use crate::pane::{Layout, Pane};
 use crate::style::{self, color};
@@ -173,11 +173,20 @@ impl App {
         let hidden = self.show_hidden;
         let mut wants: Vec<PathBuf> = Vec::new();
         let mut thumbs: Vec<(PathBuf, i64)> = Vec::new();
-        let ids: Vec<u64> = self.tabs[self.tab].panes.iter().filter(|p| p.layout == Layout::Columns && !p.special() && !p.everywhere()).map(|p| p.id).collect();
+        let ids: Vec<u64> = self.tabs[self.tab]
+            .panes
+            .iter()
+            .filter(|p| p.layout == Layout::Columns && !p.special() && !p.everywhere())
+            .map(|p| p.id)
+            .collect();
         for id in ids {
             let Some(pane) = self.pane_by_id(id) else { continue };
             let ancestors = self.ancestors(pane);
-            let cursor = pane.cursor.and_then(|c| pane.entry_at(c)).zip(pane.loaded.clone()).map(|(i, l)| (i, l.listing.path(i), file_list::is_folder(&l.listing, i)));
+            let cursor = pane
+                .cursor
+                .and_then(|c| pane.entry_at(c))
+                .zip(pane.loaded.clone())
+                .map(|(i, l)| (i, l.listing.path(i), file_list::is_folder(&l.listing, i)));
             wants.extend(ancestors.iter().cloned());
             if let Some((_, path, true)) = &cursor {
                 wants.push(path.clone());
@@ -195,7 +204,8 @@ impl App {
                 .into_iter()
                 .map(|dir| {
                     let data = self.cols.ready(&dir).cloned();
-                    let child = pane.location.strip_prefix(&dir).ok().and_then(|r| r.components().next()).map(|c| c.as_os_str().to_os_string());
+                    let child =
+                        pane.location.strip_prefix(&dir).ok().and_then(|r| r.components().next()).map(|c| c.as_os_str().to_os_string());
                     let (mark, pos) = data.as_deref().map(|d| mark(d, child.as_deref())).unwrap_or_default();
                     Col { dir, data, mark, pos }
                 })
@@ -269,10 +279,13 @@ impl App {
             return;
         }
         self.cols.asked.remove(&dir);
-        self.cols.map.insert(dir, match r {
-            Ok(d) => Slot::Ready(d),
-            Err(e) => Slot::Failed(e),
-        });
+        self.cols.map.insert(
+            dir,
+            match r {
+                Ok(d) => Slot::Ready(d),
+                Err(e) => Slot::Failed(e),
+            },
+        );
         self.cols.rev += 1;
     }
 
@@ -409,7 +422,13 @@ impl App {
         fmt::size(l.size[i], &mut size);
         let mut date = String::new();
         self.dates.format(l.mtime[i], &mut date);
-        let fact = |label: &str, value: String| row![text(label.to_string()).size(style::META).font(style::FONT).color(color(p.ink_muted)).width(72), text(value).size(style::META).font(style::FONT).color(color(p.ink))].spacing(style::SPACE_3);
+        let fact = |label: &str, value: String| {
+            row![
+                text(label.to_string()).size(style::META).font(style::FONT).color(color(p.ink_muted)).width(72),
+                text(value).size(style::META).font(style::FONT).color(color(p.ink))
+            ]
+            .spacing(style::SPACE_3)
+        };
         column![
             container(picture).width(Length::Fill).align_x(Alignment::Center).padding([16, 0]),
             text(String::from_utf8_lossy(name).into_owned()).size(style::BODY).font(style::FONT_BOLD).color(color(p.ink_strong)),
@@ -457,8 +476,15 @@ impl App {
         let name = pk.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| pk.dir.display().to_string());
         let head = |count: String| {
             row![
-                iced::widget::svg(self.folders.decor(&pk.dir).map_or_else(|| self.icons.color("folder"), |(i, t)| self.icons.folder(i, t))).width(18).height(18),
-                text(name.clone()).size(style::BODY).font(style::FONT_BOLD).color(color(p.ink_strong)).width(Length::Fill).wrapping(text::Wrapping::None),
+                iced::widget::svg(self.folders.decor(&pk.dir).map_or_else(|| self.icons.color("folder"), |(i, t)| self.icons.folder(i, t)))
+                    .width(18)
+                    .height(18),
+                text(name.clone())
+                    .size(style::BODY)
+                    .font(style::FONT_BOLD)
+                    .color(color(p.ink_strong))
+                    .width(Length::Fill)
+                    .wrapping(text::Wrapping::None),
                 text(count).size(style::META).font(style::FONT).color(color(p.ink_muted)),
             ]
             .spacing(style::SPACE_3)
@@ -479,7 +505,11 @@ impl App {
                 for &i in d.order.iter().take(PEEK_ROWS) {
                     let i = i as usize;
                     let l = &d.listing;
-                    let icon = if l.is_dir(i) { self.folders.decor(&l.path(i)).map_or_else(|| self.icons.color("folder"), |(ic, t)| self.icons.folder(ic, t)) } else { self.icons.color(crate::kinds::icon(l.name_bytes(i), l.kind[i])) };
+                    let icon = if l.is_dir(i) {
+                        self.folders.decor(&l.path(i)).map_or_else(|| self.icons.color("folder"), |(ic, t)| self.icons.folder(ic, t))
+                    } else {
+                        self.icons.color(crate::kinds::icon(l.name_bytes(i), l.kind[i]))
+                    };
                     buf.clear();
                     if !l.is_dir(i) {
                         fmt::size(l.size[i], &mut buf);
@@ -487,7 +517,12 @@ impl App {
                     col = col.push(
                         row![
                             iced::widget::svg(icon).width(16).height(16),
-                            text(String::from_utf8_lossy(l.name_bytes(i)).into_owned()).size(style::META).font(style::FONT).color(color(p.ink)).width(Length::Fill).wrapping(text::Wrapping::None),
+                            text(String::from_utf8_lossy(l.name_bytes(i)).into_owned())
+                                .size(style::META)
+                                .font(style::FONT)
+                                .color(color(p.ink))
+                                .width(Length::Fill)
+                                .wrapping(text::Wrapping::None),
                             text(buf.clone()).size(style::LABEL).font(style::FONT).color(color(p.ink_muted)),
                         ]
                         .spacing(style::SPACE_3)
@@ -497,7 +532,8 @@ impl App {
                     rows += 1.0;
                 }
                 if n > PEEK_ROWS {
-                    col = col.push(text(format!("and {} more", n - PEEK_ROWS)).size(style::META).font(style::FONT).color(color(p.ink_muted)));
+                    col =
+                        col.push(text(format!("and {} more", n - PEEK_ROWS)).size(style::META).font(style::FONT).color(color(p.ink_muted)));
                     rows += 1.0;
                 }
             }

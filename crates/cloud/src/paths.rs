@@ -74,7 +74,8 @@ pub fn new_account_id() -> String {
     let n = unsafe { libc::getrandom(buf.as_mut_ptr().cast(), buf.len(), 0) };
     if n != buf.len() as isize {
         // Fallback: time and pid mixed; IDs only need to be unique among this user's accounts.
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0) ^ (std::process::id() as u128) << 32;
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+            ^ (std::process::id() as u128) << 32;
         for (i, b) in buf.iter_mut().enumerate() {
             *b = (t >> (i * 8)) as u8;
         }

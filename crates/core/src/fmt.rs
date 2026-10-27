@@ -69,10 +69,7 @@ pub struct DateFormatter {
 
 impl DateFormatter {
     pub fn new() -> Self {
-        let now_secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
+        let now_secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         Self { now: local(now_secs), now_secs }
     }
 

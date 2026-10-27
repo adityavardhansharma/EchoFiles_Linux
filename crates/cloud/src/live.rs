@@ -4,9 +4,9 @@
 
 use std::collections::HashMap;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::drive::{parse_rfc3339, rfc3339, LINK_SUFFIX};
+use crate::drive::{LINK_SUFFIX, parse_rfc3339, rfc3339};
 use crate::error::Error;
 use crate::paths;
 use crate::rc::{self, Rc};
@@ -51,7 +51,13 @@ pub fn translate(ask: &Ask) -> Result<String, Skip> {
     }
     let mut parts: Vec<String> = words
         .iter()
-        .map(|w| if ask.fulltext { format!("(name contains '{0}' or fullText contains '{0}')", escape(w)) } else { format!("name contains '{}'", escape(w)) })
+        .map(|w| {
+            if ask.fulltext {
+                format!("(name contains '{0}' or fullText contains '{0}')", escape(w))
+            } else {
+                format!("name contains '{}'", escape(w))
+            }
+        })
         .collect();
     if ask.dirs_only {
         parts.push(format!("mimeType = '{FOLDER_MIME}'"));
@@ -103,7 +109,10 @@ impl Found {
 
     /// Its path inside Drive, if a parent folder's path is known.
     pub fn path_in(&self, folders: &HashMap<String, String>) -> Option<String> {
-        self.parents.iter().find_map(|p| folders.get(p)).map(|dir| if dir.is_empty() { self.mount_name() } else { format!("{dir}/{}", self.mount_name()) })
+        self.parents
+            .iter()
+            .find_map(|p| folders.get(p))
+            .map(|dir| if dir.is_empty() { self.mount_name() } else { format!("{dir}/{}", self.mount_name()) })
     }
 }
 
@@ -120,7 +129,11 @@ pub fn parse(v: &Value) -> Vec<Found> {
                         return None;
                     }
                     Some(Found {
-                        parents: x.get("parents").and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
+                        parents: x
+                            .get("parents")
+                            .and_then(Value::as_array)
+                            .map(|p| p.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                            .unwrap_or_default(),
                         mime: s("mimeType"),
                         size: x.get("size").and_then(|v| v.as_str().and_then(|t| t.parse().ok()).or_else(|| v.as_i64())).unwrap_or(-1),
                         modified: x.get("modifiedTime").and_then(Value::as_str).and_then(parse_rfc3339).unwrap_or(0),
@@ -156,7 +169,10 @@ mod tests {
         let a = Ask { words: vec!["annual".into(), "report".into()], ..Default::default() };
         assert_eq!(translate(&a).unwrap(), "name contains 'annual' and name contains 'report' and trashed = false");
         let a = Ask { words: vec!["O'Brien\\x".into()], dirs_only: true, modified_after: Some(1_789_410_153), ..Default::default() };
-        assert_eq!(translate(&a).unwrap(), "name contains 'O\\'Brien\\\\x' and mimeType = 'application/vnd.google-apps.folder' and modifiedTime > '2026-09-14T18:22:33Z' and trashed = false");
+        assert_eq!(
+            translate(&a).unwrap(),
+            "name contains 'O\\'Brien\\\\x' and mimeType = 'application/vnd.google-apps.folder' and modifiedTime > '2026-09-14T18:22:33Z' and trashed = false"
+        );
         assert_eq!(translate(&Ask { words: vec!["a".into()], ..Default::default() }), Err(Skip::TooShort));
         let f = Ask { words: vec!["über".into(), "日本".into()], files_only: true, ..Default::default() };
         assert!(translate(&f).unwrap().contains("name contains '日本'") && translate(&f).unwrap().contains("mimeType != "));

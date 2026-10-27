@@ -6,16 +6,16 @@ use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::time::SystemTime;
 
-use crate::config::{self, Settings};
 #[allow(unused_imports)]
 use super::find::Indexes as _Indexes;
+use crate::config::{self, Settings};
 use crate::filter::{FType, Hit};
 use crate::find::{Search, Source};
 use crate::pattern::Syntax;
 use crate::units;
 
-use super::args::{FindArgs, Flavor};
 use super::Ctx;
+use super::args::{FindArgs, Flavor};
 use super::find::{Indexes, Ran, build_search, run};
 use super::output::{self, json_str};
 
@@ -77,7 +77,17 @@ pub fn add_live_drive_hits(a: &FindArgs, ran: &mut Ran) -> Option<String> {
                 root: u16::MAX,
                 depth: 0,
                 ftype,
-                meta: Some(Box::new(crate::filter::Meta { ftype, size: f.size.max(0) as u64, mtime: units::from_unix(f.modified), mode: 0o644, uid: 0, gid: 0, nlink: 1, dev: 0, ino: 0 })),
+                meta: Some(Box::new(crate::filter::Meta {
+                    ftype,
+                    size: f.size.max(0) as u64,
+                    mtime: units::from_unix(f.modified),
+                    mode: 0o644,
+                    uid: 0,
+                    gid: 0,
+                    nlink: 1,
+                    dev: 0,
+                    ino: 0,
+                })),
             });
         }
     }
@@ -102,7 +112,14 @@ pub struct LiveFilter {
 impl LiveFilter {
     /// Rank of a Drive name (Google Docs by their real name), or `None` if our rules say no.
     pub fn rank(&self, name: &str, dir: bool) -> Option<u64> {
-        let q = crate::Query { text: &self.text, within: crate::ROOT, kind: self.kind, ext: self.ext.as_deref(), hidden: self.hidden, limit: None };
+        let q = crate::Query {
+            text: &self.text,
+            within: crate::ROOT,
+            kind: self.kind,
+            ext: self.ext.as_deref(),
+            hidden: self.hidden,
+            limit: None,
+        };
         let m = crate::matcher::Matcher::new(&q)?;
         let shown = name.strip_suffix(ef_cloud::drive::LINK_SUFFIX).unwrap_or(name);
         if !self.hidden && shown.starts_with('.') {
@@ -116,20 +133,49 @@ impl LiveFilter {
 /// What to ask Drive for this search, and how to judge its answers.
 pub fn live_filter(a: &FindArgs) -> Result<(ef_cloud::live::Ask, LiveFilter), ef_cloud::live::Skip> {
     use ef_cloud::live::{Ask, Skip};
-    if !matches!(a.syntax, None | Some(Syntax::Words)) || !a.sizes.is_empty() || a.newer.is_some() || a.older.is_some() || a.owner.is_some() || a.full_path {
+    if !matches!(a.syntax, None | Some(Syntax::Words))
+        || !a.sizes.is_empty()
+        || a.newer.is_some()
+        || a.older.is_some()
+        || a.owner.is_some()
+        || a.full_path
+    {
         return Err(Skip::Pattern);
     }
     let text = a.pattern.clone().ok_or(Skip::TooShort)?;
-    let kind = if a.types.dir && !a.types.file { crate::KindFilter::Dirs } else if a.types.file || a.types.not_dir { crate::KindFilter::Files } else { crate::KindFilter::Any };
-    let ask = Ask { words: text.split_whitespace().map(str::to_string).collect(), dirs_only: kind == crate::KindFilter::Dirs, files_only: kind == crate::KindFilter::Files, modified_after: None, fulltext: false };
+    let kind = if a.types.dir && !a.types.file {
+        crate::KindFilter::Dirs
+    } else if a.types.file || a.types.not_dir {
+        crate::KindFilter::Files
+    } else {
+        crate::KindFilter::Any
+    };
+    let ask = Ask {
+        words: text.split_whitespace().map(str::to_string).collect(),
+        dirs_only: kind == crate::KindFilter::Dirs,
+        files_only: kind == crate::KindFilter::Files,
+        modified_after: None,
+        fulltext: false,
+    };
     ef_cloud::live::translate(&ask)?;
     Ok((ask, LiveFilter { text, kind, ext: a.exts.first().cloned(), hidden: a.hidden }))
 }
 
 fn add_cached_hits(a: &FindArgs, ran: &mut Ran, entries: fn(&crate::Query<'_>) -> Vec<crate::phone::Entry>) {
-    let plain = matches!(a.syntax, None | Some(Syntax::Words)) && a.sizes.is_empty() && a.newer.is_none() && a.older.is_none() && a.owner.is_none() && !a.full_path;
+    let plain = matches!(a.syntax, None | Some(Syntax::Words))
+        && a.sizes.is_empty()
+        && a.newer.is_none()
+        && a.older.is_none()
+        && a.owner.is_none()
+        && !a.full_path;
     let Some(text) = a.pattern.as_deref().filter(|_| plain) else { return };
-    let kind = if a.types.dir && !a.types.file { crate::KindFilter::Dirs } else if a.types.file || a.types.not_dir { crate::KindFilter::Files } else { crate::KindFilter::Any };
+    let kind = if a.types.dir && !a.types.file {
+        crate::KindFilter::Dirs
+    } else if a.types.file || a.types.not_dir {
+        crate::KindFilter::Files
+    } else {
+        crate::KindFilter::Any
+    };
     let ext = a.exts.first().map(String::as_str);
     let q = crate::Query { text, within: crate::ROOT, kind, ext, hidden: a.hidden, limit: None };
     let ranker = crate::Ranker::new(text);
@@ -201,8 +247,13 @@ pub fn notes(a: &FindArgs, ctx: &Ctx, s: &Search, ran: &Ran, shown: usize) {
         lines.extend(why_nothing(a, ctx, s));
         if ran.everywhere && !settings.cloud.accounts.is_empty() {
             match (settings.agents.gdrive, settings.cloud.index) {
-                (false, _) => lines.push("Google Drive wasn't searched: it's off for ef (Settings → AI agents → Let ef search Google Drive)".into()),
-                (true, false) => lines.push("Google Drive wasn't searched: it isn't indexed (Settings → Google Drive → Include Google Drive in search index)".into()),
+                (false, _) => {
+                    lines.push("Google Drive wasn't searched: it's off for ef (Settings → AI agents → Let ef search Google Drive)".into())
+                }
+                (true, false) => lines.push(
+                    "Google Drive wasn't searched: it isn't indexed (Settings → Google Drive → Include Google Drive in search index)"
+                        .into(),
+                ),
                 _ => {}
             }
         }
@@ -236,10 +287,13 @@ pub fn why_nothing(a: &FindArgs, ctx: &Ctx, _s: &Search) -> Vec<String> {
         tries.push(("include files hidden by .gitignore/.ignore (-I)".into(), Box::new(|b: &mut FindArgs| b.no_ignore = true)));
     }
     if !a.hidden || !a.no_ignore {
-        tries.push(("include both (-u)".into(), Box::new(|b: &mut FindArgs| {
-            b.hidden = true;
-            b.no_ignore = true;
-        })));
+        tries.push((
+            "include both (-u)".into(),
+            Box::new(|b: &mut FindArgs| {
+                b.hidden = true;
+                b.no_ignore = true;
+            }),
+        ));
     }
     if !a.exts.is_empty() {
         tries.push(("drop the extension filter".into(), Box::new(|b: &mut FindArgs| b.exts.clear())));
@@ -248,18 +302,24 @@ pub fn why_nothing(a: &FindArgs, ctx: &Ctx, _s: &Search) -> Vec<String> {
         tries.push(("drop the type filter".into(), Box::new(|b: &mut FindArgs| b.types = Default::default())));
     }
     if !a.sizes.is_empty() || a.newer.is_some() || a.older.is_some() || a.owner.is_some() {
-        tries.push(("drop the size/date/owner filters".into(), Box::new(|b: &mut FindArgs| {
-            b.sizes.clear();
-            b.newer = None;
-            b.older = None;
-            b.owner = None;
-        })));
+        tries.push((
+            "drop the size/date/owner filters".into(),
+            Box::new(|b: &mut FindArgs| {
+                b.sizes.clear();
+                b.newer = None;
+                b.older = None;
+                b.owner = None;
+            }),
+        ));
     }
     if a.max_depth.is_some() || a.min_depth.is_some() {
-        tries.push(("drop the depth limits".into(), Box::new(|b: &mut FindArgs| {
-            b.max_depth = None;
-            b.min_depth = None;
-        })));
+        tries.push((
+            "drop the depth limits".into(),
+            Box::new(|b: &mut FindArgs| {
+                b.max_depth = None;
+                b.min_depth = None;
+            }),
+        ));
     }
     if matches!(a.syntax, Some(Syntax::Regex | Syntax::Glob | Syntax::Fixed)) {
         tries.push(("search the words instead (no --regex/--glob/-F)".into(), Box::new(|b: &mut FindArgs| b.syntax = Some(Syntax::Words))));
@@ -269,11 +329,14 @@ pub fn why_nothing(a: &FindArgs, ctx: &Ctx, _s: &Search) -> Vec<String> {
         tries.push(("read the pattern as a regex (--regex)".into(), Box::new(|b: &mut FindArgs| b.syntax = Some(Syntax::Regex))));
     }
     if !a.paths.is_empty() || a.here || a.project {
-        tries.push(("search everywhere that's indexed (no path)".into(), Box::new(|b: &mut FindArgs| {
-            b.paths.clear();
-            b.here = false;
-            b.project = false;
-        })));
+        tries.push((
+            "search everywhere that's indexed (no path)".into(),
+            Box::new(|b: &mut FindArgs| {
+                b.paths.clear();
+                b.here = false;
+                b.project = false;
+            }),
+        ));
     }
     for (what, f) in &tries {
         if let Some(n) = count(f.as_ref())
@@ -290,7 +353,13 @@ pub fn why_nothing(a: &FindArgs, ctx: &Ctx, _s: &Search) -> Vec<String> {
         let mut names: Vec<(String, usize)> = Vec::new();
         let mut covered = false;
         for (root, m) in &idx {
-            let within = if a.paths.is_empty() && !a.here && !a.project { Some(0) } else { a.paths.iter().find_map(|t| std::fs::canonicalize(ctx.abs(t)).ok().filter(|c| c.starts_with(root)).and_then(|c| m.lookup(&c))) };
+            let within = if a.paths.is_empty() && !a.here && !a.project {
+                Some(0)
+            } else {
+                a.paths
+                    .iter()
+                    .find_map(|t| std::fs::canonicalize(ctx.abs(t)).ok().filter(|c| c.starts_with(root)).and_then(|c| m.lookup(&c)))
+            };
             if let Some(w) = within {
                 covered = true;
                 names.extend(crate::suggest::similar(m, w, p, 5));
@@ -388,7 +457,13 @@ pub fn write_json(a: &FindArgs, ran: &Ran, ctx: &Ctx, out: &mut Vec<u8>) {
     let _ = write!(out, "],\"shown\":{shown}");
     if shown < ran.total {
         let (dirs, exts) = ran.breakdown.clone().unwrap_or_else(|| output::summary(hits, &ran.views));
-        let j = |v: &[(String, usize)]| v.iter().take(10).map(|(k, n)| format!("{{\"{}\":{n}}}", k.replace('\\', "\\\\").replace('"', "\\\""))).collect::<Vec<_>>().join(",");
+        let j = |v: &[(String, usize)]| {
+            v.iter()
+                .take(10)
+                .map(|(k, n)| format!("{{\"{}\":{n}}}", k.replace('\\', "\\\\").replace('"', "\\\"")))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
         let _ = write!(out, ",\"by_folder\":[{}],\"by_type\":[{}]", j(&dirs), j(&exts));
     }
     if !ran.outcome.errors.is_empty() {

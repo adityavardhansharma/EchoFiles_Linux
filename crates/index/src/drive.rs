@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use crate::phone::Entry;
-use crate::{fold, matcher::Matcher, Kind, Query};
+use crate::{Kind, Query, fold, matcher::Matcher};
 
 struct Cached {
     /// Path inside Drive.
@@ -41,7 +41,9 @@ fn accounts_in(dir: &Path) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut v: Vec<String> = rd
         .flatten()
-        .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".jsonl")).filter(|n| !n.ends_with(".delta")).map(str::to_string))
+        .filter_map(|e| {
+            e.file_name().to_str().and_then(|n| n.strip_suffix(".jsonl")).filter(|n| !n.ends_with(".delta")).map(str::to_string)
+        })
         .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
         .collect();
     v.sort();
@@ -84,11 +86,7 @@ fn parsed(dir: &Path, account: &str) -> Parsed {
 /// Where a result opens: the mount when it's there, else the Drive URI.
 pub fn location(account: &str, path: &str) -> PathBuf {
     let mp = ef_cloud::paths::mount_point(account);
-    if ef_cloud::drive::is_mount_point(&mp) {
-        mp.join(path)
-    } else {
-        PathBuf::from(format!("{}{account}/{path}", ef_cloud::uri::SCHEME))
-    }
+    if ef_cloud::drive::is_mount_point(&mp) { mp.join(path) } else { PathBuf::from(format!("{}{account}/{path}", ef_cloud::uri::SCHEME)) }
 }
 
 pub fn entries(q: &Query<'_>) -> Vec<Entry> {
@@ -105,7 +103,11 @@ pub fn search_counted(dir: &Path, q: &Query<'_>) -> (usize, Vec<Entry>) {
             if (!q.hidden && c.hidden) || !matcher.accepts(&c.folded, if c.directory { Kind::Dir } else { Kind::File }) {
                 continue;
             }
-            let uri = if mounted { ef_cloud::paths::mount_point(&account).join(&c.path) } else { PathBuf::from(format!("{}{account}/{}", ef_cloud::uri::SCHEME, c.path)) };
+            let uri = if mounted {
+                ef_cloud::paths::mount_point(&account).join(&c.path)
+            } else {
+                PathBuf::from(format!("{}{account}/{}", ef_cloud::uri::SCHEME, c.path))
+            };
             hits.push((matcher.rank(&c.folded), Entry { uri, directory: c.directory, size: c.size, modified: c.modified }));
         }
     }
@@ -128,12 +130,16 @@ mod tests {
     fn searches_catalogs_with_deltas() {
         let d = tempfile::tempdir().unwrap();
         let (base, delta) = (d.path().join("k3f9q2.jsonl"), d.path().join("k3f9q2.delta.jsonl"));
-        std::fs::write(&base, concat!(
-            "{\"i\":\"w\",\"path\":\"Work\",\"d\":true}\n",
-            "{\"i\":\"r\",\"p\":\"w\",\"path\":\"Work/Annual Report.pdf\",\"s\":42,\"m\":123}\n",
-            "{\"i\":\"b\",\"p\":\"w\",\"path\":\"Work/Budget 2026.link.html\",\"s\":-1}\n",
-            "{\"i\":\"h\",\"path\":\".secret/report.txt\"}\n",
-        )).unwrap();
+        std::fs::write(
+            &base,
+            concat!(
+                "{\"i\":\"w\",\"path\":\"Work\",\"d\":true}\n",
+                "{\"i\":\"r\",\"p\":\"w\",\"path\":\"Work/Annual Report.pdf\",\"s\":42,\"m\":123}\n",
+                "{\"i\":\"b\",\"p\":\"w\",\"path\":\"Work/Budget 2026.link.html\",\"s\":-1}\n",
+                "{\"i\":\"h\",\"path\":\".secret/report.txt\"}\n",
+            ),
+        )
+        .unwrap();
         let q = Query { ext: Some("pdf"), ..Query::new("report annual") };
         let (n, hits) = search_counted(d.path(), &q);
         assert_eq!(n, 1);

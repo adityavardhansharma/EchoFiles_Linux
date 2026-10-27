@@ -104,7 +104,14 @@ pub fn live_plan(text: &str, hidden: bool) -> Result<(ef_cloud::live::Ask, agent
 }
 
 /// A Drive hit for the results list.
-pub fn drive_hit(settings: &Settings, path: PathBuf, is_dir: bool, size: i64, mtime: i64, google: Option<ef_cloud::drive::GoogleKind>) -> Hit {
+pub fn drive_hit(
+    settings: &Settings,
+    path: PathBuf,
+    is_dir: bool,
+    size: i64,
+    mtime: i64,
+    google: Option<ef_cloud::drive::GoogleKind>,
+) -> Hit {
     let mut h = hit(path, is_dir);
     h.size = size.max(0) as u64;
     h.mtime = mtime;
@@ -263,7 +270,8 @@ mod review_tests {
         std::fs::write(docs.join(".report.pdf"), b"x").unwrap();
         let (settings, idx) = indexed(&[&docs], root.path());
         let names = |text: &str, hidden: bool| -> Vec<String> {
-            let mut v: Vec<String> = run_with(&settings, idx.clone(), text, hidden, &Arc::default()).unwrap().hits.into_iter().map(|h| h.name).collect();
+            let mut v: Vec<String> =
+                run_with(&settings, idx.clone(), text, hidden, &Arc::default()).unwrap().hits.into_iter().map(|h| h.name).collect();
             v.sort();
             v
         };

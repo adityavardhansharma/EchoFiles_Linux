@@ -12,7 +12,7 @@ use ef_cloud::live::{self, Found, Skip};
 use ef_cloud::paths;
 use iced::Task;
 
-use crate::app::{background, App, Message};
+use crate::app::{App, Message, background};
 use crate::cloud::CloudMsg;
 use crate::search;
 
@@ -24,7 +24,10 @@ const VERIFY: usize = 20;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiveStatus {
     Searching,
-    Done { fresh: usize, at: Instant },
+    Done {
+        fresh: usize,
+        at: Instant,
+    },
     Timeout,
     Offline,
     /// Regex, glob or size/date filters: Drive can't be asked.
@@ -37,7 +40,11 @@ impl LiveStatus {
         Some(match self {
             LiveStatus::Searching => "Searching Google Drive…".into(),
             LiveStatus::Done { fresh, at } if at.elapsed() < Duration::from_secs(3) => {
-                if *fresh > 0 { format!("Google Drive checked · {fresh} new") } else { "Google Drive checked".into() }
+                if *fresh > 0 {
+                    format!("Google Drive checked · {fresh} new")
+                } else {
+                    "Google Drive checked".into()
+                }
             }
             LiveStatus::Done { .. } => return None,
             LiveStatus::Timeout => "Google Drive didn't answer — showing saved results".into(),
@@ -86,7 +93,13 @@ impl LiveState {
 
 impl App {
     fn mounted_accounts(&self) -> Vec<String> {
-        self.settings.cloud.accounts.iter().filter(|a| self.cloud.status.get(&a.id).is_some_and(|s| s.mounted && !s.signed_out)).map(|a| a.id.clone()).collect()
+        self.settings
+            .cloud
+            .accounts
+            .iter()
+            .filter(|a| self.cloud.status.get(&a.id).is_some_and(|s| s.mounted && !s.signed_out))
+            .map(|a| a.id.clone())
+            .collect()
     }
 
     /// Saved results painted: ask Drive once typing has paused.
@@ -99,7 +112,9 @@ impl App {
 
     pub(crate) fn cloud_live_due(&mut self, pane_id: u64, generation: u64) -> Task<Message> {
         let hidden = self.show_hidden;
-        let Some(pane) = self.pane_by_id(pane_id).filter(|p| p.search_generation == generation && p.everywhere()) else { return Task::none() };
+        let Some(pane) = self.pane_by_id(pane_id).filter(|p| p.search_generation == generation && p.everywhere()) else {
+            return Task::none();
+        };
         let text = pane.query.trim().to_string();
         let plan = search::live_plan(&text, hidden);
         let Some(pane) = self.pane_by_id_mut(pane_id) else { return Task::none() };
@@ -127,13 +142,17 @@ impl App {
         }
         self.cloud.live.inflight = true;
         // A shared drive's top folder is the drive itself.
-        let accounts: Vec<(String, Option<String>)> = self.mounted_accounts().into_iter().map(|a| {
-            let r = self.cloud.live.roots.get(&a).cloned().or_else(|| match self.cloud_account(&a).and_then(|x| x.place.clone()) {
-                Some(ef_config::CloudPlace::Team { drive }) => Some(drive),
-                _ => None,
-            });
-            (a, r)
-        }).collect();
+        let accounts: Vec<(String, Option<String>)> = self
+            .mounted_accounts()
+            .into_iter()
+            .map(|a| {
+                let r = self.cloud.live.roots.get(&a).cloned().or_else(|| match self.cloud_account(&a).and_then(|x| x.place.clone()) {
+                    Some(ef_config::CloudPlace::Team { drive }) => Some(drive),
+                    _ => None,
+                });
+                (a, r)
+            })
+            .collect();
         background(
             move || {
                 let rc = sup.running().ok_or_else(|| ef_cloud::Error::new(ef_cloud::Kind::NotRunning, "rclone isn't running"))?;
@@ -158,9 +177,20 @@ impl App {
         )
     }
 
-    pub(crate) fn cloud_live_results(&mut self, pane_id: u64, generation: u64, result: Result<Vec<Answer>, ef_cloud::Error>) -> Task<Message> {
+    pub(crate) fn cloud_live_results(
+        &mut self,
+        pane_id: u64,
+        generation: u64,
+        result: Result<Vec<Answer>, ef_cloud::Error>,
+    ) -> Task<Message> {
         self.cloud.live.inflight = false;
-        let next = self.cloud.live.pending.take().map(|(p, g)| Task::done(Message::Cloud(CloudMsg::LiveDue { pane: p, generation: g }))).unwrap_or_else(Task::none);
+        let next = self
+            .cloud
+            .live
+            .pending
+            .take()
+            .map(|(p, g)| Task::done(Message::Cloud(CloudMsg::LiveDue { pane: p, generation: g })))
+            .unwrap_or_else(Task::none);
         let hidden = self.show_hidden;
         let current = self.pane_by_id(pane_id).is_some_and(|p| p.search_generation == generation);
         if !current {
@@ -206,14 +236,39 @@ impl App {
                 }
                 match placed {
                     Some(path) => {
-                        let put = catalog::Entry { id: f.id.clone(), parent: f.parents.first().cloned().unwrap_or_default(), path: path.clone(), dir: f.is_dir(), size: f.size, modified: f.modified, mime: f.mime.clone(), md5: String::new() };
+                        let put = catalog::Entry {
+                            id: f.id.clone(),
+                            parent: f.parents.first().cloned().unwrap_or_default(),
+                            path: path.clone(),
+                            dir: f.is_dir(),
+                            size: f.size,
+                            modified: f.modified,
+                            mime: f.mime.clone(),
+                            md5: String::new(),
+                        };
                         let shown = name.strip_suffix(ef_cloud::drive::LINK_SUFFIX).unwrap_or(&name);
-                        candidates.push(Candidate { path: paths::mount_point(&ans.account).join(&path), dir: f.is_dir(), size: f.size, modified: f.modified, google, rank: ranker.rank(shown.as_bytes()).min(rank), put: Some((ans.account.clone(), put)) });
+                        candidates.push(Candidate {
+                            path: paths::mount_point(&ans.account).join(&path),
+                            dir: f.is_dir(),
+                            size: f.size,
+                            modified: f.modified,
+                            google,
+                            rank: ranker.rank(shown.as_bytes()).min(rank),
+                            put: Some((ans.account.clone(), put)),
+                        });
                     }
                     // A folder made since the folder map was built: open it in the browser for now.
                     None if !f.web.is_empty() => {
                         unresolved.insert(ans.account.clone());
-                        candidates.push(Candidate { path: PathBuf::from(&f.web), dir: f.is_dir(), size: f.size, modified: f.modified, google, rank, put: None });
+                        candidates.push(Candidate {
+                            path: PathBuf::from(&f.web),
+                            dir: f.is_dir(),
+                            size: f.size,
+                            modified: f.modified,
+                            google,
+                            rank,
+                            put: None,
+                        });
                     }
                     None => {}
                 }
@@ -224,7 +279,8 @@ impl App {
         let mut tasks = vec![next];
         // The index learns what live search found (§9.4 source 3).
         if settings.cloud.index {
-            let puts: Vec<(String, serde_json::Value)> = candidates.iter().filter_map(|c| c.put.as_ref()).map(|(a, e)| (a.clone(), catalog::put_change(e))).collect();
+            let puts: Vec<(String, serde_json::Value)> =
+                candidates.iter().filter_map(|c| c.put.as_ref()).map(|(a, e)| (a.clone(), catalog::put_change(e))).collect();
             std::thread::spawn(move || {
                 for (a, c) in puts {
                     let _ = catalog::append(&a, &c);
@@ -279,12 +335,21 @@ impl App {
         }
         pane.live = Some(LiveStatus::Done { fresh: n, at: Instant::now() });
         // Saved Drive results Drive didn't confirm: check they still exist (§10.6).
-        let check: Vec<PathBuf> = res.hits.iter().filter(|h| ef_config::is_cloud_path(&h.path) && !confirmed.contains(&h.path) && !h.gone).take(VERIFY).map(|h| h.path.clone()).collect();
+        let check: Vec<PathBuf> = res
+            .hits
+            .iter()
+            .filter(|h| ef_config::is_cloud_path(&h.path) && !confirmed.contains(&h.path) && !h.gone)
+            .take(VERIFY)
+            .map(|h| h.path.clone())
+            .collect();
         if !check.is_empty() {
             tasks.push(background(
                 move || {
                     use rayon::prelude::*;
-                    check.into_par_iter().filter(|p| matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)).collect::<Vec<_>>()
+                    check
+                        .into_par_iter()
+                        .filter(|p| matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+                        .collect::<Vec<_>>()
                 },
                 move |gone| Message::Cloud(CloudMsg::LiveChecked { pane: pane_id, generation, gone }),
             ));

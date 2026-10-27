@@ -33,7 +33,13 @@ impl SignIn {
         cmd.arg("config").arg("reconnect").arg(paths::fs(account)).arg("--auto-confirm").stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| Error::new(Kind::NotRunning, format!("couldn't start rclone: {e}")))?;
         let state: Arc<(Mutex<State>, Condvar)> = Arc::default();
-        let streams: Vec<Box<dyn std::io::Read + Send>> = [child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>)].into_iter().flatten().collect();
+        let streams: Vec<Box<dyn std::io::Read + Send>> = [
+            child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+            child.stderr.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         let readers: Vec<_> = streams
             .into_iter()
             .map(|s| {
@@ -139,7 +145,12 @@ mod tests {
 
     #[test]
     fn finds_the_link_and_explains() {
-        assert_eq!(auth_url("2026/10/25 NOTICE: If your browser doesn't open automatically go to the following link: http://127.0.0.1:53682/auth?state=Abc_12"), Some("http://127.0.0.1:53682/auth?state=Abc_12".into()));
+        assert_eq!(
+            auth_url(
+                "2026/10/25 NOTICE: If your browser doesn't open automatically go to the following link: http://127.0.0.1:53682/auth?state=Abc_12"
+            ),
+            Some("http://127.0.0.1:53682/auth?state=Abc_12".into())
+        );
         assert_eq!(auth_url("Waiting for code..."), None);
         assert!(explain_failure("listen tcp 127.0.0.1:53682: bind: address already in use").message.contains("port 53682"));
         assert!(explain_failure("error=access_denied").message.contains("Allow"));

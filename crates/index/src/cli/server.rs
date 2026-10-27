@@ -56,7 +56,12 @@ pub fn client(argv: &[String], cwd: &std::path::Path, out_tty: bool) -> Option<u
     let cfg = Settings::path();
     let mut fields: Vec<&[u8]> = vec![VERSION.as_bytes(), cfg.as_os_str().as_bytes(), cwd.as_os_str().as_bytes()];
     let ls_set = std::env::var_os("LS_COLORS").is_some();
-    let flags = format!("{}{}{}", if out_tty { "t" } else { "" }, if std::env::var_os("NO_COLOR").is_some() { "n" } else { "" }, if ls_set { "l" } else { "" });
+    let flags = format!(
+        "{}{}{}",
+        if out_tty { "t" } else { "" },
+        if std::env::var_os("NO_COLOR").is_some() { "n" } else { "" },
+        if ls_set { "l" } else { "" }
+    );
     fields.push(flags.as_bytes());
     let ls = std::env::var_os("LS_COLORS").unwrap_or_default();
     fields.push(ls.as_bytes());
@@ -123,8 +128,14 @@ pub fn spawn() -> bool {
         let Ok(listener) = UnixListener::bind(&path) else { return false };
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|i| format!("ef-query-{i}")).build() else { return false };
-        let warm = Arc::new(Warm { settings: Mutex::new((None, Arc::new(Settings::load().unwrap_or_default()))), indexes: super::shared_indexes(), pool });
+        let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|i| format!("ef-query-{i}")).build() else {
+            return false;
+        };
+        let warm = Arc::new(Warm {
+            settings: Mutex::new((None, Arc::new(Settings::load().unwrap_or_default()))),
+            indexes: super::shared_indexes(),
+            pool,
+        });
         // Load now, not on the first query: index maps, users, groups, time zone.
         let w = warm.clone();
         std::thread::spawn(move || {
