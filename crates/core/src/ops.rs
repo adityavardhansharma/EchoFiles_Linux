@@ -918,6 +918,9 @@ fn copy_xattrs(src: &Path, dst: &Path, strict: bool) -> io::Result<()> {
     // SAFETY: all pointers reference live C strings or correctly sized byte buffers.
     unsafe {
         let n = libc::llistxattr(src.as_ptr(), std::ptr::null_mut(), 0);
+        if n == 0 {
+            return Ok(());
+        }
         if n < 0 {
             let e = io::Error::last_os_error();
             return if e.raw_os_error() == Some(libc::ENOTSUP) { Ok(()) } else { Err(e) };
@@ -949,9 +952,82 @@ fn copy_xattrs(src: &Path, dst: &Path, strict: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Fast fd-based xattr copy for regular files: zero path walks, zero `CString` allocs,
+/// and immediate return when the file has no xattrs (99%+ of files).
+fn copy_xattrs_fd(from: &fs::File, to: &fs::File, strict: bool) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let sfd = from.as_raw_fd();
+    let dfd = to.as_raw_fd();
+    // SAFETY: valid open file descriptors and stack/heap buffers.
+    unsafe {
+        let mut stack_names = [0u8; 1024];
+        let n = libc::flistxattr(sfd, stack_names.as_mut_ptr().cast(), stack_names.len());
+        let owned_names;
+        let names_slice: &[u8] = if n == 0 {
+            return Ok(());
+        } else if n > 0 {
+            &stack_names[..n as usize]
+        } else {
+            let e = io::Error::last_os_error();
+            match e.raw_os_error() {
+                Some(libc::ENOTSUP) => return Ok(()),
+                Some(libc::ERANGE) => {
+                    let need = libc::flistxattr(sfd, std::ptr::null_mut(), 0);
+                    if need <= 0 {
+                        return Ok(());
+                    }
+                    let mut v = vec![0u8; need as usize];
+                    let got = libc::flistxattr(sfd, v.as_mut_ptr().cast(), v.len());
+                    if got <= 0 {
+                        return Ok(());
+                    }
+                    v.truncate(got as usize);
+                    owned_names = v;
+                    &owned_names[..]
+                }
+                _ => return Err(e),
+            }
+        };
+        let mut val_buf = [0u8; 1024];
+        for name in names_slice.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+            let cname = std::ffi::CString::new(name)?;
+            let mut got = libc::fgetxattr(sfd, cname.as_ptr(), val_buf.as_mut_ptr().cast(), val_buf.len());
+            let owned_val;
+            let val_slice: &[u8] = if got >= 0 {
+                &val_buf[..got as usize]
+            } else {
+                let e = io::Error::last_os_error();
+                if e.raw_os_error() != Some(libc::ERANGE) {
+                    return Err(e);
+                }
+                let need = libc::fgetxattr(sfd, cname.as_ptr(), std::ptr::null_mut(), 0);
+                if need < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                let mut v = vec![0u8; need as usize];
+                got = libc::fgetxattr(sfd, cname.as_ptr(), v.as_mut_ptr().cast(), v.len());
+                if got < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                v.truncate(got as usize);
+                owned_val = v;
+                &owned_val[..]
+            };
+            if libc::fsetxattr(dfd, cname.as_ptr(), val_slice.as_ptr().cast(), val_slice.len(), 0) < 0 {
+                let e = io::Error::last_os_error();
+                if strict || !unsupported_metadata(&e) {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn copy_file(src: &Path, dst: &Path, m: &fs::Metadata, progress: &Progress, opts: CopyOpts) -> io::Result<()> {
     let mut from = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(src)?;
-    if from.metadata()?.ino() != m.ino() || from.metadata()?.dev() != m.dev() {
+    let fm = from.metadata()?;
+    if fm.ino() != m.ino() || fm.dev() != m.dev() {
         return Err(io::Error::other("source changed while copying"));
     }
     let mut to = OpenOptions::new().write(true).create_new(true).mode(0o600).open(dst)?;
@@ -1005,7 +1081,7 @@ fn copy_file(src: &Path, dst: &Path, m: &fs::Metadata, progress: &Progress, opts
         last_modification: rustix::fs::Timespec { tv_sec: m.mtime(), tv_nsec: m.mtime_nsec() as _ },
     };
     best_effort(rustix::fs::futimens(&to, &ts).map_err(Into::into), opts.strict)?;
-    copy_xattrs(src, dst, opts.strict)?;
+    copy_xattrs_fd(&from, &to, opts.strict)?;
     if opts.fsync {
         to.sync_all()?;
     }
