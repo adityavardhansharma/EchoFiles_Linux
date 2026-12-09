@@ -9,7 +9,7 @@
 //! (`"path"` and `"entries"`: that folder's direct children are exactly these). Metadata
 //! only — never contents.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -90,19 +90,58 @@ impl Entry {
     }
 }
 
-/// Entries by key with path lookups — what a catalog is once read.
+/// Entries by key with O(1) path and parent-children indexes.
 #[derive(Debug, Default, Clone)]
 pub struct Catalog {
     by_key: HashMap<String, Entry>,
+    by_path: HashMap<String, String>,
+    children: HashMap<String, HashSet<String>>,
 }
 
 impl Catalog {
     pub fn from_entries(entries: impl IntoIterator<Item = Entry>) -> Catalog {
         let mut c = Catalog::default();
         for e in entries {
-            c.by_key.insert(e.key().to_string(), e);
+            c.insert_indexed(e);
         }
         c
+    }
+
+    fn insert_indexed(&mut self, e: Entry) {
+        let key = e.key().to_string();
+        let path = e.path.clone();
+        let dir = e.dirname().to_string();
+        if let Some(old) = self.by_key.insert(key.clone(), e) {
+            if old.path != path && self.by_path.get(&old.path).is_some_and(|k| k == &key) {
+                self.by_path.remove(&old.path);
+            }
+            let old_dir = old.dirname();
+            if old_dir != dir
+                && let Some(set) = self.children.get_mut(old_dir)
+            {
+                set.remove(&key);
+                if set.is_empty() {
+                    self.children.remove(old_dir);
+                }
+            }
+        }
+        self.by_path.insert(path, key.clone());
+        self.children.entry(dir).or_default().insert(key);
+    }
+
+    fn remove_key_only(&mut self, key: &str) -> Option<Entry> {
+        let old = self.by_key.remove(key)?;
+        if self.by_path.get(&old.path).is_some_and(|k| k == key) {
+            self.by_path.remove(&old.path);
+        }
+        let dir = old.dirname();
+        if let Some(set) = self.children.get_mut(dir) {
+            set.remove(key);
+            if set.is_empty() {
+                self.children.remove(dir);
+            }
+        }
+        Some(old)
     }
 
     pub fn len(&self) -> usize {
@@ -127,7 +166,10 @@ impl Catalog {
     }
 
     fn id_of(&self, path: &str) -> String {
-        self.by_key.values().find(|e| e.path == path).map(|e| e.id.clone()).unwrap_or_default()
+        if path.is_empty() {
+            return String::new();
+        }
+        self.by_path.get(path).and_then(|k| self.by_key.get(k)).map(|e| e.id.clone()).unwrap_or_default()
     }
 
     pub fn put(&mut self, mut e: Entry) {
@@ -135,24 +177,60 @@ impl Catalog {
             e.parent = self.id_of(e.dirname());
         }
         // A rename keeps the ID; drop the old path's entry if it was keyed by path.
-        self.by_key.retain(|_, x| !(x.id.is_empty() && x.path == e.path));
-        self.by_key.insert(e.key().to_string(), e);
+        if let Some(old_key) = self.by_path.get(&e.path).cloned()
+            && old_key != e.key()
+            && self.by_key.get(&old_key).is_some_and(|x| x.id.is_empty())
+        {
+            self.remove_key_only(&old_key);
+        }
+        self.insert_indexed(e);
     }
 
-    /// Remove by ID or path; a folder takes everything under it.
+    /// Remove by ID or path; a folder takes everything under it in O(subtree) time.
     pub fn remove(&mut self, id: &str, path: &str) {
-        let path = if path.is_empty() { self.by_key.get(id).map(|e| e.path.clone()).unwrap_or_default() } else { path.to_string() };
-        let under = format!("{path}/");
-        self.by_key.retain(|k, e| k != id && (path.is_empty() || (e.path != path && !e.path.starts_with(&under))));
+        let target_path = if !path.is_empty() {
+            path.to_string()
+        } else {
+            self.by_key.get(id).map(|e| e.path.clone()).unwrap_or_default()
+        };
+        if !id.is_empty() {
+            self.remove_key_only(id);
+        }
+        if target_path.is_empty() {
+            return;
+        }
+        if let Some(k) = self.by_path.get(&target_path).cloned() {
+            self.remove_key_only(&k);
+        }
+        // BFS over child directories using `self.children` (O(removed subtree), never O(N)).
+        let mut stack = vec![target_path];
+        while let Some(dir) = stack.pop() {
+            let Some(kids) = self.children.remove(&dir) else { continue };
+            for key in kids {
+                if let Some(removed) = self.by_key.remove(&key) {
+                    if self.by_path.get(&removed.path).is_some_and(|k| k == &key) {
+                        self.by_path.remove(&removed.path);
+                    }
+                    if removed.dir {
+                        stack.push(removed.path);
+                    }
+                }
+            }
+        }
     }
 
     /// `dir`'s direct children are exactly `entries` (a fresh listing of one folder).
     pub fn replace_folder(&mut self, dir: &str, entries: Vec<Entry>) {
         let dir = dir.trim_matches('/');
+        let keep_keys: HashSet<&str> = entries.iter().map(|n| n.key()).collect();
+        let keep_paths: HashSet<&str> = entries.iter().map(|n| n.path.as_str()).collect();
         let gone: Vec<(String, String)> = self
-            .by_key
-            .values()
-            .filter(|e| e.dirname() == dir && !entries.iter().any(|n| n.key() == e.key() || n.path == e.path))
+            .children
+            .get(dir)
+            .into_iter()
+            .flat_map(|s| s.iter())
+            .filter_map(|k| self.by_key.get(k))
+            .filter(|e| !keep_keys.contains(e.key()) && !keep_paths.contains(e.path.as_str()))
             .map(|e| (e.id.clone(), e.path.clone()))
             .collect();
         for (id, path) in gone {
