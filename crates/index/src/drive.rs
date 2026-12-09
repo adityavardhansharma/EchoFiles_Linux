@@ -98,13 +98,14 @@ pub fn search_counted(dir: &Path, q: &Query<'_>) -> (usize, Vec<Entry>) {
     let mut hits: Vec<(u64, Entry)> = Vec::new();
     for account in accounts_in(dir) {
         let files = parsed(dir, &account);
-        let mounted = ef_cloud::drive::is_mount_point(&ef_cloud::paths::mount_point(&account));
+        let mp = ef_cloud::paths::mount_point(&account);
+        let mounted = ef_cloud::drive::is_mount_point(&mp);
         for c in files.iter() {
             if (!q.hidden && c.hidden) || !matcher.accepts(&c.folded, if c.directory { Kind::Dir } else { Kind::File }) {
                 continue;
             }
             let uri = if mounted {
-                ef_cloud::paths::mount_point(&account).join(&c.path)
+                mp.join(&c.path)
             } else {
                 PathBuf::from(format!("{}{account}/{}", ef_cloud::uri::SCHEME, c.path))
             };
@@ -114,8 +115,10 @@ pub fn search_counted(dir: &Path, q: &Query<'_>) -> (usize, Vec<Entry>) {
     let total = hits.len();
     let order = |a: &(u64, Entry), b: &(u64, Entry)| a.0.cmp(&b.0).then(a.1.uri.cmp(&b.1.uri));
     let limit = q.limit.unwrap_or(usize::MAX);
-    if limit < hits.len() {
-        hits.select_nth_unstable_by(limit, order);
+    if limit == 0 {
+        hits.clear();
+    } else if limit < hits.len() {
+        hits.select_nth_unstable_by(limit - 1, order);
         hits.truncate(limit);
     }
     hits.sort_by(order);
