@@ -23,6 +23,8 @@ enum Waiter {
 static WAITERS: Mutex<Option<HashMap<String, Waiter>>> = Mutex::new(None);
 /// Transfers accepted for `ef`: transfer → (request, where the result goes).
 static TRANSFERS: Mutex<Option<HashMap<u64, (String, SyncSender<Result<PathBuf, String>>)>>> = Mutex::new(None);
+/// Most recent non-sensitive clipboard text received from a paired phone (for `ef phone clip`).
+static LAST_CLIP: Mutex<Option<String>> = Mutex::new(None);
 
 fn with_waiters<R>(f: impl FnOnce(&mut HashMap<String, Waiter>) -> R) -> R {
     f(WAITERS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new))
@@ -45,6 +47,10 @@ fn request_of(body: &Value) -> Option<&str> {
 
 /// Take `e` if it answers an `ef` request; the window never sees it then.
 pub fn claim(e: &Event) -> bool {
+    if let Event::Clipboard { text, sensitive: false, .. } = e {
+        *LAST_CLIP.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.clone());
+        return false;
+    }
     match e {
         Event::Other { id, body, .. } => {
             let Some(request) = request_of(body) else { return false };
@@ -116,11 +122,17 @@ impl Link for Bridge {
         let mut out: Vec<LinkPhone> = connected
             .iter()
             .filter(|d| d.paired)
-            .map(|d| LinkPhone { id: d.id.clone(), name: d.name.clone(), online: d.lan, echoconnect: d.echoconnect() })
+            .map(|d| LinkPhone {
+                id: d.id.clone(),
+                name: d.name.clone(),
+                online: d.lan,
+                usb: d.is_usb(),
+                echoconnect: d.echoconnect(),
+            })
             .collect();
         for t in ef_phone::trusted() {
             if !out.iter().any(|p| p.id == t.id) {
-                out.push(LinkPhone { id: t.id, name: t.name, online: false, echoconnect: false });
+                out.push(LinkPhone { id: t.id, name: t.name, online: false, usb: false, echoconnect: false });
             }
         }
         out
@@ -166,5 +178,25 @@ impl Link for Bridge {
             }
         }
         r.unwrap_or_else(|_| Err("The phone didn't send the file in time".into()))
+    }
+
+    fn send_packet(&self, phone: &str, kind: &str, body: Value) -> Result<(), String> {
+        let s = crate::phone::service().ok_or("The phone connection isn't running in EchoFiles")?;
+        if !s.send_packet(phone, kind, body) {
+            return Err("The phone isn't connected".into());
+        }
+        Ok(())
+    }
+
+    fn send_clipboard(&self, phone: &str, text: &str) -> Result<(), String> {
+        let s = crate::phone::service().ok_or("The phone connection isn't running in EchoFiles")?;
+        if !s.send_clipboard(phone, text, false, false) {
+            return Err("The phone isn't connected".into());
+        }
+        Ok(())
+    }
+
+    fn last_clipboard(&self) -> Option<String> {
+        LAST_CLIP.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
