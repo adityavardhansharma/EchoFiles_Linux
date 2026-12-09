@@ -198,6 +198,28 @@ pub struct MappedIndex {
 }
 
 impl MappedIndex {
+    /// Read only the 64-byte header and file length in O(1) without mapping or faulting
+    /// pages (used by `ef status` and quick staleness checks). Returns `(entries, bytes)`.
+    pub fn peek_header(path: &Path) -> io::Result<(usize, usize)> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len() as usize;
+        let bad = || io::Error::new(io::ErrorKind::InvalidData, "not an EchoFiles index");
+        if len < HEADER {
+            return Err(bad());
+        }
+        let mut hdr = [0u8; HEADER];
+        file.read_exact(&mut hdr)?;
+        if &hdr[..8] != MAGIC {
+            return Err(bad());
+        }
+        let n = u64::from_le_bytes(hdr[8..16].try_into().unwrap()) as usize;
+        if n == 0 {
+            return Err(bad());
+        }
+        Ok((n, len))
+    }
+
     pub fn open(path: &Path) -> io::Result<MappedIndex> {
         let file = std::fs::File::open(path)?;
         // The indexer only ever replaces index files by rename, never truncates or writes

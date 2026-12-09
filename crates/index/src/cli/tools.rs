@@ -925,15 +925,15 @@ pub fn status(ctx: &Ctx) -> u8 {
     );
     for root in settings.search.roots() {
         let file = config::index_file_for(&root);
-        match crate::MappedIndex::open(&file) {
-            Ok(idx) => {
+        match crate::MappedIndex::peek_header(&file) {
+            Ok((entries, bytes)) => {
                 let age = std::fs::metadata(&file).and_then(|m| m.modified()).map(|t| units::ago(t, SystemTime::now())).unwrap_or_default();
                 outln!(
                     ctx,
                     "  {}: {} entries, {:.1} MB, saved {age}",
                     config::tilde(&root),
-                    idx.len() - 1,
-                    idx.mapped_bytes() as f64 / 1e6
+                    entries.saturating_sub(1),
+                    bytes as f64 / 1e6
                 );
             }
             Err(_) => outln!(ctx, "  {}: not indexed yet", config::tilde(&root)),
