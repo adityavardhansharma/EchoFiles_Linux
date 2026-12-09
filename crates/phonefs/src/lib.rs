@@ -66,6 +66,8 @@ pub struct PhoneFs {
     root: PathBuf,
     session: Mutex<Option<BackgroundSession>>,
     sftp: Arc<RawSftpSession>,
+    nodes: Arc<Mutex<Nodes>>,
+    cache: Arc<Mutex<HashMap<String, Cached>>>,
     _ssh: russh::client::Handle<Pinned>,
     rt: Option<tokio::runtime::Runtime>,
 }
@@ -80,6 +82,20 @@ impl PhoneFs {
     /// The folder the phone's files appear in.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Evict cached attributes, negative lookups, and parent directory listings for `rel`
+    /// (called when the phone pushes an `FsInvalidate` / `FileObserver` notification).
+    pub fn invalidate_path(&self, rel: &str) {
+        let rel = rel.trim_matches('/');
+        {
+            let mut n = self.nodes.lock().unwrap();
+            n.attrs.remove(rel);
+            n.neg.remove(rel);
+        }
+        let mut c = self.cache.lock().unwrap();
+        c.remove(rel);
+        c.remove(parent_of(rel));
     }
 
     /// Take the folder away. Safe to call more than once; blocks until FUSE lets go.
@@ -125,15 +141,17 @@ pub fn mount(remote: &Remote, at: &Path) -> Result<PhoneFs, String> {
         Err(e) => return Err(format!("The phone's shared folder can't be opened ({e}).")),
     }
     prepare(at)?;
+    let nodes = Arc::new(Mutex::new(Nodes::new()));
+    let cache = Arc::new(Mutex::new(HashMap::new()));
     let fs = Fs {
         sftp: sftp.clone(),
         rt: rt.handle().clone(),
         base,
-        nodes: Arc::new(Mutex::new(Nodes::new())),
+        nodes: nodes.clone(),
         open: Arc::new(Mutex::new(HashMap::new())),
         dirs: Arc::new(Mutex::new(HashMap::new())),
         next_fh: AtomicU64::new(1),
-        cache: Arc::new(Mutex::new(HashMap::new())),
+        cache: cache.clone(),
         uid: unsafe { libc::getuid() },
         gid: unsafe { libc::getgid() },
     };
@@ -146,7 +164,7 @@ pub fn mount(remote: &Remote, at: &Path) -> Result<PhoneFs, String> {
         MountOption::NoAtime,
     ];
     let session = fuser::spawn_mount(fs, at, &config).map_err(|e| format!("Couldn't show the phone's files as a folder: {e}"))?;
-    Ok(PhoneFs { root: at.to_path_buf(), session: Mutex::new(Some(session)), sftp, _ssh: ssh, rt: Some(rt) })
+    Ok(PhoneFs { root: at.to_path_buf(), session: Mutex::new(Some(session)), sftp, nodes, cache, _ssh: ssh, rt: Some(rt) })
 }
 
 /// Make `at` an empty place to mount on, clearing a mount a crashed run left behind.
