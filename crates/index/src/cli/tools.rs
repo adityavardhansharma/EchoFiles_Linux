@@ -524,8 +524,41 @@ pub fn wait(args: &[String], ctx: &Ctx) -> u8 {
         Ok(s) => s,
         Err(e) => return fail(ctx, e),
     };
+    let watch_roots: Vec<PathBuf> = if a.paths.is_empty() {
+        vec![ctx.cwd.clone()]
+    } else {
+        a.paths.iter().map(|p| ctx.abs(p)).collect()
+    };
+    let inotify_fd = rustix::fs::inotify::init(
+        rustix::fs::inotify::CreateFlags::CLOEXEC | rustix::fs::inotify::CreateFlags::NONBLOCK,
+    )
+    .ok();
+    if let Some(ref fd) = inotify_fd {
+        let mask = rustix::fs::inotify::WatchFlags::CREATE
+            | rustix::fs::inotify::WatchFlags::MOVED_TO
+            | rustix::fs::inotify::WatchFlags::CLOSE_WRITE
+            | rustix::fs::inotify::WatchFlags::ONLYDIR;
+        let mut watched = 0usize;
+        for r in &watch_roots {
+            if rustix::fs::inotify::add_watch(fd, r, mask).is_ok() {
+                watched += 1;
+            }
+            if let Ok(rd) = std::fs::read_dir(r) {
+                for entry in rd.flatten() {
+                    if watched >= 256 {
+                        break;
+                    }
+                    let p = entry.path();
+                    if p.is_dir() && rustix::fs::inotify::add_watch(fd, &p, mask).is_ok() {
+                        watched += 1;
+                    }
+                }
+            }
+        }
+    }
     let start = Instant::now();
     let mut pause = Duration::from_millis(100);
+    let mut drain = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
     loop {
         let ran = match efind::run(&a, ctx, &s) {
             Ok(r) => r,
@@ -537,12 +570,31 @@ pub fn wait(args: &[String], ctx: &Ctx) -> u8 {
             }
             return 0;
         }
-        if start.elapsed() >= timeout {
+        let rem = timeout.saturating_sub(start.elapsed());
+        if rem.is_zero() {
             errln!(ctx, "ef: nothing matching appeared within {}", humanize(timeout));
             return 1;
         }
-        std::thread::sleep(pause.min(timeout.saturating_sub(start.elapsed())));
-        pause = (pause * 3 / 2).min(Duration::from_secs(1));
+        if let Some(ref fd) = inotify_fd {
+            // Drain pending events before waiting so we wake immediately on the next FS write.
+            let wait_for = rem.min(Duration::from_millis(500));
+            let ts = rustix::event::Timespec {
+                tv_sec: wait_for.as_secs() as _,
+                tv_nsec: wait_for.subsec_nanos() as _,
+            };
+            let mut pfds = [rustix::event::PollFd::new(fd, rustix::event::PollFlags::IN)];
+            if rustix::event::poll(&mut pfds, Some(&ts)).unwrap_or(0) > 0 {
+                let mut reader = rustix::fs::inotify::Reader::new(fd, &mut drain);
+                while reader.next().is_ok() {
+                    if reader.is_buffer_empty() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            std::thread::sleep(pause.min(rem));
+            pause = (pause * 3 / 2).min(Duration::from_secs(1));
+        }
     }
 }
 
@@ -745,10 +797,22 @@ fn shell_words(line: &str) -> Vec<String> {
     out
 }
 
+struct SharedBuf(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Write for SharedBuf {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// `ef batch` — several searches in one call: one `ef` command per line on stdin (or
-/// `-c 'find x' -c 'recent'`), run in parallel, answered in order under `### <line>`.
+/// `-c 'find x' -c 'recent'`), run in parallel in-process sharing mapped indexes and
+/// thread pools, answered in order under `### <line>`.
 pub fn batch(args: &[String], ctx: &Ctx) -> u8 {
-    let _settings = &*ctx.settings;
     let mut lines: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -766,18 +830,38 @@ pub fn batch(args: &[String], ctx: &Ctx) -> u8 {
         let _ = std::io::stdin().lock().read_to_string(&mut s);
         lines = s.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect();
     }
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ef"));
-    let results: Vec<(String, std::io::Result<std::process::Output>)> = std::thread::scope(|s| {
+    let results: Vec<(String, u8, Vec<u8>, Vec<u8>)> = std::thread::scope(|s| {
         let handles: Vec<_> = lines
             .iter()
             .map(|l| {
-                let exe = &exe;
                 s.spawn(move || {
                     let mut words = shell_words(l);
                     if words.first().is_some_and(|w| w == "ef") {
                         words.remove(0);
                     }
-                    (l.clone(), std::process::Command::new(exe).args(&words).stdin(std::process::Stdio::null()).output())
+                    let out_buf = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+                    let err_buf = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+                    let sub_ctx = Ctx {
+                        cwd: ctx.cwd.clone(),
+                        out: super::stream(SharedBuf(out_buf.clone())),
+                        err: super::stream(SharedBuf(err_buf.clone())),
+                        out_tty: false,
+                        ls_colors: ctx.ls_colors.clone(),
+                        no_color: true,
+                        settings: ctx.settings.clone(),
+                        indexes: ctx.indexes.clone(),
+                        served: ctx.served,
+                        app_running: ctx.app_running,
+                    };
+                    let code = if words.first().is_some_and(|w| w == "batch") {
+                        let _ = sub_ctx.write_err(b"ef: nested batch is not supported\n");
+                        1
+                    } else {
+                        super::run(&words, &sub_ctx)
+                    };
+                    let o = std::mem::take(&mut *out_buf.lock().unwrap_or_else(|e| e.into_inner()));
+                    let e = std::mem::take(&mut *err_buf.lock().unwrap_or_else(|e| e.into_inner()));
+                    (l.clone(), code, o, e)
                 })
             })
             .collect();
@@ -785,19 +869,11 @@ pub fn batch(args: &[String], ctx: &Ctx) -> u8 {
     });
     let mut out: Vec<u8> = Vec::new();
     let mut failed = false;
-    for (line, r) in results {
+    for (line, code, o, e) in results {
         let _ = writeln!(out, "### {line}");
-        match r {
-            Ok(o) => {
-                let _ = out.write_all(&o.stdout);
-                let _ = out.write_all(&o.stderr);
-                failed |= !o.status.success();
-            }
-            Err(e) => {
-                let _ = writeln!(out, "ef: {e}");
-                failed = true;
-            }
-        }
+        let _ = out.write_all(&o);
+        let _ = out.write_all(&e);
+        failed |= code != 0;
     }
     let _ = ctx.write_out(&out);
     if failed { 1 } else { 0 }
