@@ -21,13 +21,36 @@ impl FsInfo {
 /// One `statfs` call; cheap enough for every navigation.
 pub fn fs_info(path: &Path) -> Option<FsInfo> {
     let st = rustix::fs::statfs(path).ok()?;
-    let block = st.f_bsize as u64;
+    let block = if st.f_frsize > 0 { st.f_frsize as u64 } else { st.f_bsize as u64 };
+    let mut fs_type = fs_name(st.f_type as i64);
+    if fs_type == "fuse" && is_fuseblk_mount(path) {
+        fs_type = "fuseblk";
+    }
     Some(FsInfo {
-        fs_type: fs_name(st.f_type as i64),
-        free: st.f_bavail as u64 * block,
-        total: st.f_blocks as u64 * block,
+        fs_type,
+        free: (st.f_bavail as u64).saturating_mul(block),
+        total: (st.f_blocks as u64).saturating_mul(block),
         read_only: (st.f_flags as u64) & 1 != 0, // ST_RDONLY
     })
+}
+
+fn is_fuseblk_mount(path: &Path) -> bool {
+    let p = path.to_string_lossy();
+    let Ok(info) = std::fs::read_to_string("/proc/self/mountinfo") else { return false };
+    let mut best_len = 0usize;
+    let mut best_fuseblk = false;
+    for line in info.lines() {
+        let Some((left, right)) = line.split_once(" - ") else { continue };
+        let Some(mp) = left.split_whitespace().nth(4) else { continue };
+        let Some(fstype) = right.split_whitespace().next() else { continue };
+        if (p == mp || (mp == "/" && p.starts_with('/')) || (p.starts_with(mp) && p.as_bytes().get(mp.len()) == Some(&b'/')))
+            && mp.len() >= best_len
+        {
+            best_len = mp.len();
+            best_fuseblk = fstype == "fuseblk";
+        }
+    }
+    best_fuseblk
 }
 
 fn fs_name(magic: i64) -> &'static str {
@@ -46,6 +69,8 @@ fn fs_name(magic: i64) -> &'static str {
         0xFF53_4D42 | 0xFE53_4D42 => "cifs",
         0x794C_7630 => "overlay",
         0x9FA0 => "proc",
+        0x2FC1_2FC1 => "zfs",
+        0xF2F5_2010 => "f2fs",
         _ => "unknown",
     }
 }
