@@ -108,3 +108,35 @@ mod tests {
         assert_eq!(plan_transfer(&l1, &l1), TransferStrategy::SameBackendFastPath);
     }
 }
+
+#[cfg(test)]
+mod edge_tests {
+    use super::*;
+
+    #[test]
+    fn different_accounts_and_devices_stream() {
+        let a = FsBackend::Cloud { account: "a".into() };
+        let b = FsBackend::Cloud { account: "b".into() };
+        let p = FsBackend::EchoFs { device: "s24".into() };
+        let q = FsBackend::EchoFs { device: "pixel".into() };
+        assert_eq!(plan_transfer(&a, &b), TransferStrategy::StreamCopy);
+        assert_eq!(plan_transfer(&p, &q), TransferStrategy::StreamCopy);
+        assert_eq!(plan_transfer(&a, &p), TransferStrategy::StreamCopy);
+        assert_eq!(plan_transfer(&FsBackend::Local, &p), TransferStrategy::StreamCopy);
+    }
+
+    #[test]
+    fn prefix_match_is_by_component_not_string() {
+        let clouds = vec![("acct".into(), PathBuf::from("/mnt/drive"))];
+        // `/mnt/drive2` shares a string prefix with `/mnt/drive` but isn't under it.
+        assert_eq!(classify_path(Path::new("/mnt/drive2/x"), &clouds, &[]), FsBackend::Local);
+        assert_eq!(classify_path(Path::new("/mnt/drive"), &clouds, &[]), FsBackend::Cloud { account: "acct".into() });
+    }
+
+    #[test]
+    fn location_backend_matches_variant() {
+        assert_eq!(Location::Local("/x".into()).backend(), FsBackend::Local);
+        assert_eq!(Location::Phone { device: "d".into(), path: "/".into() }.backend(), FsBackend::EchoFs { device: "d".into() });
+        assert!(Location::Cloud { account: "a".into(), path: "/".into() }.local_path().is_none());
+    }
+}
