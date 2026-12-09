@@ -80,6 +80,11 @@ pub enum SettingsMsg {
     /// `ef` may search Google Drive (separate from Drive's index switch).
     AgentsDrive(bool),
     AgentsPhone(bool),
+    AgentsPhoneSend(bool),
+    AgentsPhoneFiles(bool),
+    AgentsPhoneClipboard(bool),
+    AgentsPhoneNotify(bool),
+    AgentsPhoneCapture(bool),
     Reveal(PathBuf),
     Saved(Result<(), String>),
 }
@@ -360,6 +365,26 @@ impl App {
             }
             SettingsMsg::AgentsPhone(on) => {
                 self.settings.agents.phone = on;
+                self.save_settings()
+            }
+            SettingsMsg::AgentsPhoneSend(on) => {
+                self.settings.agents.phone_send = on;
+                self.save_settings()
+            }
+            SettingsMsg::AgentsPhoneFiles(on) => {
+                self.settings.agents.phone_files = on;
+                self.save_settings()
+            }
+            SettingsMsg::AgentsPhoneClipboard(on) => {
+                self.settings.agents.phone_clipboard = on;
+                self.save_settings()
+            }
+            SettingsMsg::AgentsPhoneNotify(on) => {
+                self.settings.agents.phone_notify = on;
+                self.save_settings()
+            }
+            SettingsMsg::AgentsPhoneCapture(on) => {
+                self.settings.agents.phone_capture = on;
                 self.save_settings()
             }
             SettingsMsg::Density(d) => {
@@ -1022,6 +1047,36 @@ impl App {
                     "ef phone photos copies recent photos and videos from your paired phone (today, the last 5…) into EchoFiles' cache and prints where they are, so agents can look at them. Off: ef can't see your phone's photos at all.",
                     !a.cli,
                     w::switch(p, a.phone, a.cli.then(|| Box::new(|b| Message::Settings(SettingsMsg::AgentsPhone(b))) as Box<dyn Fn(bool) -> Message>)),
+                ),
+                self.setting_with(
+                    "Let ef send files to phone",
+                    "ef phone send pushes local files to your paired phone's Downloads folder.",
+                    !a.cli,
+                    w::switch(p, a.phone_send, a.cli.then(|| Box::new(|b| Message::Settings(SettingsMsg::AgentsPhoneSend(b))) as Box<dyn Fn(bool) -> Message>)),
+                ),
+                self.setting_with(
+                    "Let ef browse phone files",
+                    "ef phone ls, find, and get let agents list, search, and fetch arbitrary files from your paired phone.",
+                    !a.cli,
+                    w::switch(p, a.phone_files, a.cli.then(|| Box::new(|b| Message::Settings(SettingsMsg::AgentsPhoneFiles(b))) as Box<dyn Fn(bool) -> Message>)),
+                ),
+                self.setting_with(
+                    "Let ef use phone clipboard",
+                    "ef phone clip reads the latest non-sensitive phone clipboard text or pushes text to your phone's clipboard.",
+                    !a.cli,
+                    w::switch(p, a.phone_clipboard, a.cli.then(|| Box::new(|b| Message::Settings(SettingsMsg::AgentsPhoneClipboard(b))) as Box<dyn Fn(bool) -> Message>)),
+                ),
+                self.setting_with(
+                    "Let ef notify phone",
+                    "ef phone notify sends a notification alert to your phone when a long-running agent task finishes.",
+                    !a.cli,
+                    w::switch(p, a.phone_notify, a.cli.then(|| Box::new(|b| Message::Settings(SettingsMsg::AgentsPhoneNotify(b))) as Box<dyn Fn(bool) -> Message>)),
+                ),
+                self.setting_with(
+                    "Let ef trigger phone capture",
+                    "ef phone capture asks your phone to take a photo or scan a PDF document and returns the saved file path.",
+                    !a.cli,
+                    w::switch(p, a.phone_capture, a.cli.then(|| Box::new(|b| Message::Settings(SettingsMsg::AgentsPhoneCapture(b))) as Box<dyn Fn(bool) -> Message>)),
                 ),
             ],
         ));
