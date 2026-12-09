@@ -68,56 +68,66 @@ pub fn search_with(
     Ok(hits.into_iter().map(|(_, p)| PathBuf::from(OsString::from_vec(p))).collect())
 }
 
+thread_local! {
+    static LIVE_BUF: std::cell::RefCell<Vec<MaybeUninit<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn walk<'s>(path: Vec<u8>, root: bool, w: &'s Walk<'s>, scope: &rayon::Scope<'s>) {
     if w.cancel.load(Ordering::Relaxed) {
         return;
     }
     let p = Path::new(std::ffi::OsStr::from_bytes(&path));
-    if w.opts.excludes_path(p) {
+    if !w.opts.exclude_paths.is_empty() && w.opts.excludes_path(p) {
         return;
     }
     if !root && w.opts.skip_cache_tagged && std::fs::symlink_metadata(p.join("CACHEDIR.TAG")).is_ok() {
         return;
     }
     let Ok(fd) = open_dir(&path, root) else { return };
-    let mut buf: Vec<MaybeUninit<u8>> = vec![MaybeUninit::uninit(); 64 * 1024];
-    let mut raw = RawDir::new(&fd, &mut buf);
     let mut folded = Vec::new();
     let mut keys: Vec<u64> = Vec::new();
     let mut found: Vec<PathBuf> = Vec::new();
     let mut children = Vec::new();
-    while let Some(entry) = raw.next() {
-        let Ok(e) = entry else { break };
-        let name = e.file_name().to_bytes();
-        if name == b"." || name == b".." || (!w.hidden && name[0] == b'.') {
-            continue;
+    let check_paths = !w.opts.exclude_paths.is_empty();
+    LIVE_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        if buf.len() < 64 * 1024 {
+            buf.resize(64 * 1024, MaybeUninit::uninit());
         }
-        let mut t = e.file_type();
-        if t == FileType::Unknown {
-            t = rustix::fs::statat(&fd, e.file_name(), AtFlags::SYMLINK_NOFOLLOW)
-                .map(|st| FileType::from_raw_mode(st.st_mode))
-                .unwrap_or(FileType::Unknown);
+        let mut raw = RawDir::new(&fd, &mut buf[..64 * 1024]);
+        while let Some(entry) = raw.next() {
+            let Ok(e) = entry else { break };
+            let name = e.file_name().to_bytes();
+            if name == b"." || name == b".." || (!w.hidden && name[0] == b'.') {
+                continue;
+            }
+            let mut t = e.file_type();
+            if t == FileType::Unknown {
+                t = rustix::fs::statat(&fd, e.file_name(), AtFlags::SYMLINK_NOFOLLOW)
+                    .map(|st| FileType::from_raw_mode(st.st_mode))
+                    .unwrap_or(FileType::Unknown);
+            }
+            let kind = Kind::from_file_type(t);
+            let full = || {
+                let mut p = path.clone();
+                p.push(b'/');
+                p.extend_from_slice(name);
+                p
+            };
+            if check_paths && w.opts.excludes_path(Path::new(std::ffi::OsStr::from_bytes(&full()))) {
+                continue;
+            }
+            folded.clear();
+            fold::fold_into(name, &mut folded);
+            if w.m.accepts(&folded, kind) {
+                keys.push(w.m.rank(&folded));
+                found.push(PathBuf::from(OsString::from_vec(full())));
+            }
+            if kind == Kind::Dir && !w.opts.excludes(name) {
+                children.push(full());
+            }
         }
-        let kind = Kind::from_file_type(t);
-        let full = || {
-            let mut p = path.clone();
-            p.push(b'/');
-            p.extend_from_slice(name);
-            p
-        };
-        if w.opts.excludes_path(Path::new(std::ffi::OsStr::from_bytes(&full()))) {
-            continue;
-        }
-        folded.clear();
-        fold::fold_into(name, &mut folded);
-        if w.m.accepts(&folded, kind) {
-            keys.push(w.m.rank(&folded));
-            found.push(PathBuf::from(OsString::from_vec(full())));
-        }
-        if kind == Kind::Dir && !w.opts.excludes(name) {
-            children.push(full());
-        }
-    }
+    });
     drop(fd);
     if !found.is_empty() {
         (w.on_hits)(&found);

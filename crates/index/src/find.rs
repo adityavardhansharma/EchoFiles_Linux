@@ -227,6 +227,10 @@ fn verify(s: &Search, hits: &mut Vec<Hit>) -> usize {
     before - hits.len()
 }
 
+thread_local! {
+    static LIST_NAMES_BUF: std::cell::RefCell<Vec<std::mem::MaybeUninit<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// A folder's entry names, sorted (empty if it can't be read).
 fn list_names(dir: &[u8]) -> Vec<Vec<u8>> {
     let Ok(fd) = rustix::fs::open(
@@ -236,12 +240,17 @@ fn list_names(dir: &[u8]) -> Vec<Vec<u8>> {
     ) else {
         return Vec::new();
     };
-    let mut buf: Vec<std::mem::MaybeUninit<u8>> = vec![std::mem::MaybeUninit::uninit(); 32 * 1024];
-    let mut raw = rustix::fs::RawDir::new(&fd, &mut buf);
     let mut names = Vec::new();
-    while let Some(Ok(e)) = raw.next() {
-        names.push(e.file_name().to_bytes().to_vec());
-    }
+    LIST_NAMES_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        if buf.len() < 32 * 1024 {
+            buf.resize(32 * 1024, std::mem::MaybeUninit::uninit());
+        }
+        let mut raw = rustix::fs::RawDir::new(&fd, &mut buf[..32 * 1024]);
+        while let Some(Ok(e)) = raw.next() {
+            names.push(e.file_name().to_bytes().to_vec());
+        }
+    });
     names.sort_unstable();
     names
 }
