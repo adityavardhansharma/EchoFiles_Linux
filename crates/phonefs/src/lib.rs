@@ -308,10 +308,22 @@ impl Nodes {
     }
 
     /// `from` (and everything under it) now lives at `to`.
+    /// Surgically re-keys only the moved subtree in `attrs`/`neg` instead of clearing all 50k entries.
     fn moved(&mut self, from: &str, to: &str) {
         self.removed(to);
-        self.attrs.clear();
+        self.neg.remove(to);
         let prefix = format!("{from}/");
+        let moved_attrs: Vec<(String, (FileAttributes, Instant))> = self
+            .attrs
+            .iter()
+            .filter(|(p, _)| *p == from || p.starts_with(&prefix))
+            .map(|(p, v)| (p.clone(), v.clone()))
+            .collect();
+        for (old, val) in moved_attrs {
+            self.attrs.remove(&old);
+            let new = format!("{to}{}", &old[from.len()..]);
+            self.attrs.insert(new, val);
+        }
         let moved: Vec<(String, u64)> =
             self.by_path.iter().filter(|(p, _)| *p == from || p.starts_with(&prefix)).map(|(p, &i)| (p.clone(), i)).collect();
         for (old, i) in moved {
@@ -1036,7 +1048,16 @@ impl Filesystem for Fs {
             dir.finish(error);
             if error.is_none() {
                 let entries = Arc::new(dir.state.lock().unwrap().entries.clone());
-                ctx.cache.lock().unwrap().insert(path, Cached { mtime, entries, at: Instant::now() });
+                let mut cache = ctx.cache.lock().unwrap();
+                if cache.len() >= 512 {
+                    cache.retain(|_, c| c.at.elapsed() < CACHE_FOR);
+                    if cache.len() >= 512 {
+                        if let Some(oldest) = cache.iter().min_by_key(|(_, c)| c.at).map(|(k, _)| k.clone()) {
+                            cache.remove(&oldest);
+                        }
+                    }
+                }
+                cache.insert(path, Cached { mtime, entries, at: Instant::now() });
             }
         });
     }
