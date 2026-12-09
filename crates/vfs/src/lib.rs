@@ -13,6 +13,8 @@ pub enum VolumeId {
     Uuid(String),
     /// A Google Drive account, by EchoFiles' account ID (never its mount path or email).
     Cloud(String),
+    /// A paired phone, by EchoConnect device ID.
+    Phone(String),
 }
 
 /// Static-dispatch filesystem backend classification (zero `dyn Trait` vtable overhead).
@@ -65,12 +67,23 @@ pub fn classify_path(path: &Path, cloud_mounts: &[(String, PathBuf)], phone_moun
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Location {
     Local(PathBuf),
+    Cloud { account: String, path: String },
+    Phone { device: String, path: String },
 }
 
 impl Location {
     pub fn local_path(&self) -> Option<&std::path::Path> {
         match self {
             Location::Local(p) => Some(p),
+            Location::Cloud { .. } | Location::Phone { .. } => None,
+        }
+    }
+
+    pub fn backend(&self) -> FsBackend {
+        match self {
+            Location::Local(_) => FsBackend::Local,
+            Location::Cloud { account, .. } => FsBackend::Cloud { account: account.clone() },
+            Location::Phone { device, .. } => FsBackend::EchoFs { device: device.clone() },
         }
     }
 }
