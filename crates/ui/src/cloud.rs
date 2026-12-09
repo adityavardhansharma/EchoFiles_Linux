@@ -540,8 +540,15 @@ impl App {
                         if from.parent().as_ref() == Some(&to) {
                             name = format!("Copy of {name}");
                         }
-                        drive::copy_within(&rc, &from.account, &from.path, &to.join(&name).path)
-                            .err()
+                        let dst = to.join(&name);
+                        // Folders go through sync/copy; both stay on Google's side. The
+                        // is_dir stat runs here on the worker, never on the UI thread.
+                        let r = if p.is_dir() {
+                            drive::copy_dir_within(&rc, &from.account, &from.path, &dst.path)
+                        } else {
+                            drive::copy_within(&rc, &from.account, &from.path, &dst.path)
+                        };
+                        r.err()
                             .map(|e| format!("{}: {}", from.name(), e.explain()))
                     })
                     .collect()
@@ -570,10 +577,12 @@ impl App {
         Task::none()
     }
 
-    /// Both ends are on the same Drive account (a copy can stay on Google's side).
+    /// Both ends are on the same Drive account (a copy can stay on Google's side). Pure
+    /// path classification: no stat through the FUSE mount on the UI thread, and folders
+    /// qualify too (they copy with `sync/copy`).
     pub(crate) fn same_cloud(sources: &[PathBuf], dest: &Path) -> bool {
         let Some(d) = DriveUri::from_mount_path(dest) else { return false };
-        !sources.is_empty() && sources.iter().all(|s| DriveUri::from_mount_path(s).is_some_and(|u| u.account == d.account && !s.is_dir()))
+        !sources.is_empty() && sources.iter().all(|s| DriveUri::from_mount_path(s).is_some_and(|u| u.account == d.account))
     }
 
     /// Before quitting: pending uploads ask first; then mounts and rclone stop.
