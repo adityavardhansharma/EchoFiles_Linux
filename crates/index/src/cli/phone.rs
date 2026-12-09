@@ -1466,4 +1466,42 @@ mod tests {
         assert_eq!(list.len(), 455);
         assert_eq!(load_saved("p1").1, true);
     }
+
+    #[test]
+    fn common_flags_and_permission_gates() {
+        let c = parse_common(&[
+            "--phone".into(),
+            "S24".into(),
+            "--to".into(),
+            "/tmp/out".into(),
+            "--scan".into(),
+            "-n".into(),
+            "15".into(),
+            "--json".into(),
+            "DCIM/Camera/a.jpg".into(),
+        ])
+        .unwrap();
+        assert_eq!(c.phone.as_deref(), Some("S24"));
+        assert_eq!(c.to.as_deref(), Some("/tmp/out"));
+        assert!(c.scan && c.json);
+        assert_eq!(c.limit, Some(15));
+        assert_eq!(c.positional, vec!["DCIM/Camera/a.jpg"]);
+
+        let ctx = Ctx {
+            cwd: PathBuf::from("/tmp"),
+            out: crate::cli::stream(Vec::<u8>::new()),
+            err: crate::cli::stream(Vec::<u8>::new()),
+            out_tty: false,
+            ls_colors: None,
+            no_color: true,
+            settings: std::sync::Arc::new(ef_config::Settings::default()),
+            indexes: std::sync::Arc::default(),
+            served: false,
+            app_running: false,
+        };
+        // All two-way phone agent verbs default to off and must exit 3.
+        for sub in ["send", "get", "ls", "find", "clip", "notify", "capture"] {
+            assert_eq!(main(&[sub.into(), "arg".into()], &ctx), 3, "verb {sub} must require opt-in");
+        }
+    }
 }
