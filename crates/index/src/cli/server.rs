@@ -165,10 +165,10 @@ pub fn spawn() -> bool {
 
 fn serve(stream: UnixStream, warm: &Warm) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut len = [0u8; 4];
+    let mut stack_buf = [0u8; 4096];
     let mut space = [MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(4))];
     let mut anc = RecvAncillaryBuffer::new(&mut space);
-    let Ok(got) = rustix::net::recvmsg(&stream, &mut [IoSliceMut::new(&mut len)], &mut anc, RecvFlags::CMSG_CLOEXEC) else { return };
+    let Ok(got) = rustix::net::recvmsg(&stream, &mut [IoSliceMut::new(&mut stack_buf)], &mut anc, RecvFlags::CMSG_CLOEXEC) else { return };
     let mut fds: Vec<OwnedFd> = Vec::new();
     for m in anc.drain() {
         if let RecvAncillaryMessage::ScmRights(r) = m {
@@ -179,17 +179,26 @@ fn serve(stream: UnixStream, warm: &Warm) {
         let mut s = &stream;
         let _ = s.write_all(&[code]);
     };
-    if got.bytes != 4 || fds.len() != 2 {
+    if got.bytes < 4 || fds.len() != 2 {
         return reply(DECLINE);
     }
-    let n = u32::from_le_bytes(len) as usize;
+    let n = u32::from_le_bytes(stack_buf[..4].try_into().unwrap()) as usize;
     if n > MAX_REQUEST {
         return reply(DECLINE);
     }
-    let mut payload = vec![0u8; n];
-    if (&stream).read_exact(&mut payload).is_err() {
-        return;
-    }
+    let already = (got.bytes - 4).min(n);
+    let owned_payload;
+    let payload: &[u8] = if already == n {
+        &stack_buf[4..4 + n]
+    } else {
+        let mut v = vec![0u8; n];
+        v[..already].copy_from_slice(&stack_buf[4..4 + already]);
+        if (&stream).read_exact(&mut v[already..]).is_err() {
+            return;
+        }
+        owned_payload = v;
+        &owned_payload
+    };
     let mut fields = payload.split(|&b| b == 0);
     if fields.next() != Some(VERSION.as_bytes()) || fields.next() != Some(Settings::path().as_os_str().as_bytes()) {
         return reply(DECLINE);
@@ -209,8 +218,8 @@ fn serve(stream: UnixStream, warm: &Warm) {
     let (out, err) = (it.next().unwrap(), it.next().unwrap());
     let ctx = Ctx {
         cwd,
-        out: super::stream(std::fs::File::from(out)),
-        err: super::stream(std::fs::File::from(err)),
+        out: super::stream(std::io::BufWriter::with_capacity(64 * 1024, std::fs::File::from(out))),
+        err: super::stream(std::io::BufWriter::with_capacity(16 * 1024, std::fs::File::from(err))),
         out_tty: flags.contains(&b't'),
         ls_colors: flags.contains(&b'l').then(|| String::from_utf8_lossy(ls).into_owned()),
         no_color: flags.contains(&b'n'),
@@ -227,6 +236,7 @@ fn serve(stream: UnixStream, warm: &Warm) {
             1
         });
     let _ = ctx.out.lock().map(|mut o| o.flush());
+    let _ = ctx.err.lock().map(|mut e| e.flush());
     // Close our copies of the caller's output before telling it we're done, so a pipe
     // reader sees end-of-file when the caller exits.
     drop(ctx);

@@ -68,14 +68,12 @@ impl Ctx {
 
     pub fn write_out(&self, b: &[u8]) -> std::io::Result<()> {
         let mut o = self.out.lock().unwrap_or_else(|e| e.into_inner());
-        o.write_all(b)?;
-        o.flush()
+        o.write_all(b)
     }
 
     pub fn write_err(&self, b: &[u8]) {
         let mut e = self.err.lock().unwrap_or_else(|e| e.into_inner());
         let _ = e.write_all(b);
-        let _ = e.flush();
     }
 }
 
@@ -89,22 +87,41 @@ pub fn help(ctx: &Ctx, flavor: Flavor) {
 }
 
 /// Commands that must run in the caller's own process: they run programs (which need the
-/// caller's environment), read stdin, or wait.
+/// caller's environment), read stdin, or wait. Uses a zero-alloc pre-scan instead of
+/// running the full argument parser multiple times.
 pub fn runs_locally(argv: &[String]) -> bool {
     let cmd = argv.first().map(String::as_str).unwrap_or("");
-    if matches!(cmd, "batch" | "wait" | "index") {
+    if matches!(cmd, "wait" | "index") {
         return true;
     }
-    // Searches that run a command (-x, -X, and -l, which runs `ls`).
-    let (flavor, rest) = match cmd {
-        "fd" => (Flavor::Fd, &argv[1..]),
-        "find" | "f" => (Flavor::Ef, &argv[1..]),
+    if cmd == "batch" {
+        // `ef batch` with stdin runs locally; with explicit args it can be served or local.
+        return argv.len() <= 1;
+    }
+    let rest = match cmd {
+        "fd" | "find" | "f" => &argv[1..],
         "why" | "map" | "tree" | "recent" | "related" | "mark" | "changed" | "dupes" | "status" | "help" | "version" | "phone" => {
             return false;
         }
-        _ => (Flavor::Ef, argv),
+        _ => argv,
     };
-    args::parse(flavor, rest).is_ok_and(|a| a.exec.is_some() || a.list_details)
+    let mut after_dd = false;
+    for arg in rest {
+        if after_dd {
+            break;
+        }
+        if arg == "--" {
+            after_dd = true;
+            continue;
+        }
+        if matches!(arg.as_str(), "-x" | "--exec" | "-X" | "--exec-batch" | "-l" | "--list-details") {
+            return true;
+        }
+        if arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 2 && arg[1..].bytes().any(|b| matches!(b, b'x' | b'X' | b'l')) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Run one `ef` command line. Returns the exit code.

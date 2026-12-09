@@ -524,8 +524,41 @@ pub fn wait(args: &[String], ctx: &Ctx) -> u8 {
         Ok(s) => s,
         Err(e) => return fail(ctx, e),
     };
+    let watch_roots: Vec<PathBuf> = if a.paths.is_empty() {
+        vec![ctx.cwd.clone()]
+    } else {
+        a.paths.iter().map(|p| ctx.abs(p)).collect()
+    };
+    let inotify_fd = rustix::fs::inotify::init(
+        rustix::fs::inotify::CreateFlags::CLOEXEC | rustix::fs::inotify::CreateFlags::NONBLOCK,
+    )
+    .ok();
+    if let Some(ref fd) = inotify_fd {
+        let mask = rustix::fs::inotify::WatchFlags::CREATE
+            | rustix::fs::inotify::WatchFlags::MOVED_TO
+            | rustix::fs::inotify::WatchFlags::CLOSE_WRITE
+            | rustix::fs::inotify::WatchFlags::ONLYDIR;
+        let mut watched = 0usize;
+        for r in &watch_roots {
+            if rustix::fs::inotify::add_watch(fd, r, mask).is_ok() {
+                watched += 1;
+            }
+            if let Ok(rd) = std::fs::read_dir(r) {
+                for entry in rd.flatten() {
+                    if watched >= 256 {
+                        break;
+                    }
+                    let p = entry.path();
+                    if p.is_dir() && rustix::fs::inotify::add_watch(fd, &p, mask).is_ok() {
+                        watched += 1;
+                    }
+                }
+            }
+        }
+    }
     let start = Instant::now();
     let mut pause = Duration::from_millis(100);
+    let mut drain = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
     loop {
         let ran = match efind::run(&a, ctx, &s) {
             Ok(r) => r,
@@ -537,12 +570,31 @@ pub fn wait(args: &[String], ctx: &Ctx) -> u8 {
             }
             return 0;
         }
-        if start.elapsed() >= timeout {
+        let rem = timeout.saturating_sub(start.elapsed());
+        if rem.is_zero() {
             errln!(ctx, "ef: nothing matching appeared within {}", humanize(timeout));
             return 1;
         }
-        std::thread::sleep(pause.min(timeout.saturating_sub(start.elapsed())));
-        pause = (pause * 3 / 2).min(Duration::from_secs(1));
+        if let Some(ref fd) = inotify_fd {
+            // Drain pending events before waiting so we wake immediately on the next FS write.
+            let wait_for = rem.min(Duration::from_millis(500));
+            let ts = rustix::event::Timespec {
+                tv_sec: wait_for.as_secs() as _,
+                tv_nsec: wait_for.subsec_nanos() as _,
+            };
+            let mut pfds = [rustix::event::PollFd::new(fd, rustix::event::PollFlags::IN)];
+            if rustix::event::poll(&mut pfds, Some(&ts)).unwrap_or(0) > 0 {
+                let mut reader = rustix::fs::inotify::Reader::new(fd, &mut drain);
+                while reader.next().is_ok() {
+                    if reader.is_buffer_empty() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            std::thread::sleep(pause.min(rem));
+            pause = (pause * 3 / 2).min(Duration::from_secs(1));
+        }
     }
 }
 
@@ -745,10 +797,22 @@ fn shell_words(line: &str) -> Vec<String> {
     out
 }
 
+struct SharedBuf(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Write for SharedBuf {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// `ef batch` — several searches in one call: one `ef` command per line on stdin (or
-/// `-c 'find x' -c 'recent'`), run in parallel, answered in order under `### <line>`.
+/// `-c 'find x' -c 'recent'`), run in parallel in-process sharing mapped indexes and
+/// thread pools, answered in order under `### <line>`.
 pub fn batch(args: &[String], ctx: &Ctx) -> u8 {
-    let _settings = &*ctx.settings;
     let mut lines: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -766,18 +830,38 @@ pub fn batch(args: &[String], ctx: &Ctx) -> u8 {
         let _ = std::io::stdin().lock().read_to_string(&mut s);
         lines = s.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect();
     }
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ef"));
-    let results: Vec<(String, std::io::Result<std::process::Output>)> = std::thread::scope(|s| {
+    let results: Vec<(String, u8, Vec<u8>, Vec<u8>)> = std::thread::scope(|s| {
         let handles: Vec<_> = lines
             .iter()
             .map(|l| {
-                let exe = &exe;
                 s.spawn(move || {
                     let mut words = shell_words(l);
                     if words.first().is_some_and(|w| w == "ef") {
                         words.remove(0);
                     }
-                    (l.clone(), std::process::Command::new(exe).args(&words).stdin(std::process::Stdio::null()).output())
+                    let out_buf = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+                    let err_buf = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+                    let sub_ctx = Ctx {
+                        cwd: ctx.cwd.clone(),
+                        out: super::stream(SharedBuf(out_buf.clone())),
+                        err: super::stream(SharedBuf(err_buf.clone())),
+                        out_tty: false,
+                        ls_colors: ctx.ls_colors.clone(),
+                        no_color: true,
+                        settings: ctx.settings.clone(),
+                        indexes: ctx.indexes.clone(),
+                        served: ctx.served,
+                        app_running: ctx.app_running,
+                    };
+                    let code = if words.first().is_some_and(|w| w == "batch") {
+                        let _ = sub_ctx.write_err(b"ef: nested batch is not supported\n");
+                        1
+                    } else {
+                        super::run(&words, &sub_ctx)
+                    };
+                    let o = std::mem::take(&mut *out_buf.lock().unwrap_or_else(|e| e.into_inner()));
+                    let e = std::mem::take(&mut *err_buf.lock().unwrap_or_else(|e| e.into_inner()));
+                    (l.clone(), code, o, e)
                 })
             })
             .collect();
@@ -785,19 +869,11 @@ pub fn batch(args: &[String], ctx: &Ctx) -> u8 {
     });
     let mut out: Vec<u8> = Vec::new();
     let mut failed = false;
-    for (line, r) in results {
+    for (line, code, o, e) in results {
         let _ = writeln!(out, "### {line}");
-        match r {
-            Ok(o) => {
-                let _ = out.write_all(&o.stdout);
-                let _ = out.write_all(&o.stderr);
-                failed |= !o.status.success();
-            }
-            Err(e) => {
-                let _ = writeln!(out, "ef: {e}");
-                failed = true;
-            }
-        }
+        let _ = out.write_all(&o);
+        let _ = out.write_all(&e);
+        failed |= code != 0;
     }
     let _ = ctx.write_out(&out);
     if failed { 1 } else { 0 }
@@ -807,31 +883,32 @@ pub fn batch(args: &[String], ctx: &Ctx) -> u8 {
 // dupes
 // ---------------------------------------------------------------------------------------
 
-/// Two independent 64-bit FNV-style hashes of a file's bytes (or its first `limit`).
-fn hash_file(path: &[u8], limit: Option<u64>) -> Option<(u64, u64)> {
-    let mut f = std::fs::File::open(OsStr::from_bytes(path)).ok()?;
-    let mut buf = vec![0u8; 1 << 16];
-    let (mut a, mut b) = (0xcbf2_9ce4_8422_2325u64, 0x8422_2325_cbf2_9ce4u64);
-    let mut read = 0u64;
-    loop {
-        let want = limit.map_or(buf.len(), |l| (l - read).min(buf.len() as u64) as usize);
-        if want == 0 {
-            break;
-        }
-        let n = f.read(&mut buf[..want]).ok()?;
-        if n == 0 {
-            break;
-        }
-        for chunk in buf[..n].chunks(8) {
-            let mut w = [0u8; 8];
-            w[..chunk.len()].copy_from_slice(chunk);
-            let v = u64::from_le_bytes(w);
-            a = (a ^ v).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(29);
-            b = (b ^ v.rotate_left(17)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(31);
-        }
-        read += n as u64;
+/// Hardware-accelerated BLAKE3 digest of a file's bytes (or its first `limit`), reusing a
+/// thread-local 64 KiB scratch buffer to avoid per-file heap allocations.
+fn hash_file(path: &[u8], limit: Option<u64>) -> Option<[u8; 32]> {
+    use std::cell::RefCell;
+    thread_local! {
+        static BUF: RefCell<Vec<u8>> = RefCell::new(vec![0u8; 64 * 1024]);
     }
-    Some((a ^ read, b))
+    let mut f = std::fs::File::open(OsStr::from_bytes(path)).ok()?;
+    let mut hasher = blake3::Hasher::new();
+    let mut read = 0u64;
+    BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        loop {
+            let want = limit.map_or(buf.len(), |l| (l - read).min(buf.len() as u64) as usize);
+            if want == 0 {
+                break;
+            }
+            let n = f.read(&mut buf[..want]).ok()?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            read += n as u64;
+        }
+        Some(*hasher.finalize().as_bytes())
+    })
 }
 
 /// `ef dupes [PATH] [--min-size 1k]`: files with identical contents, biggest waste first.
@@ -869,11 +946,11 @@ pub fn dupes(args: &[String], ctx: &Ctx) -> u8 {
         }
     }
     let candidates: Vec<(u64, Vec<&Hit>)> = by_size.into_iter().filter(|(_, v)| v.len() > 1).collect();
-    // First 64 KiB, then (for files still colliding) the whole file.
+    // First 64 KiB, then (for files > 64 KiB still colliding) the whole file with SIMD BLAKE3.
     let mut groups: Vec<(u64, Vec<Vec<u8>>)> = candidates
         .par_iter()
         .flat_map_iter(|(size, hs)| {
-            let mut by_head: HashMap<(u64, u64), Vec<&Hit>> = HashMap::new();
+            let mut by_head: HashMap<[u8; 32], Vec<&Hit>> = HashMap::new();
             for h in hs {
                 if let Some(k) = hash_file(&h.path, Some(64 * 1024)) {
                     by_head.entry(k).or_default().push(h);
@@ -881,10 +958,13 @@ pub fn dupes(args: &[String], ctx: &Ctx) -> u8 {
             }
             let mut out = Vec::new();
             for (_, hs) in by_head.into_iter().filter(|(_, v)| v.len() > 1) {
-                let mut by_full: HashMap<(u64, u64), Vec<Vec<u8>>> = HashMap::new();
+                if *size <= 64 * 1024 {
+                    out.push((*size, hs.into_iter().map(|h| h.path.clone()).collect()));
+                    continue;
+                }
+                let mut by_full: HashMap<[u8; 32], Vec<Vec<u8>>> = HashMap::new();
                 for h in hs {
-                    let k = if *size <= 64 * 1024 { Some((0, 0)) } else { hash_file(&h.path, None) };
-                    if let Some(k) = k {
+                    if let Some(k) = hash_file(&h.path, None) {
                         by_full.entry(k).or_default().push(h.path.clone());
                     }
                 }
@@ -925,15 +1005,15 @@ pub fn status(ctx: &Ctx) -> u8 {
     );
     for root in settings.search.roots() {
         let file = config::index_file_for(&root);
-        match crate::MappedIndex::open(&file) {
-            Ok(idx) => {
+        match crate::MappedIndex::peek_header(&file) {
+            Ok((entries, bytes)) => {
                 let age = std::fs::metadata(&file).and_then(|m| m.modified()).map(|t| units::ago(t, SystemTime::now())).unwrap_or_default();
                 outln!(
                     ctx,
                     "  {}: {} entries, {:.1} MB, saved {age}",
                     config::tilde(&root),
-                    idx.len() - 1,
-                    idx.mapped_bytes() as f64 / 1e6
+                    entries.saturating_sub(1),
+                    bytes as f64 / 1e6
                 );
             }
             Err(_) => outln!(ctx, "  {}: not indexed yet", config::tilde(&root)),

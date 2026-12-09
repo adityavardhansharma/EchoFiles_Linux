@@ -207,14 +207,26 @@ impl Pattern {
             Engine::Glob(g) => g.matches(subject),
             Engine::Exact(n) => {
                 if self.case_insensitive {
-                    lowercase(subject) == *n
+                    if subject.is_ascii() {
+                        subject.eq_ignore_ascii_case(n)
+                    } else {
+                        lowercase(subject) == *n
+                    }
                 } else {
                     subject == n.as_slice()
                 }
             }
             Engine::Fixed(f) => {
                 if self.case_insensitive {
-                    f.find(&lowercase(subject)).is_some()
+                    if subject.is_ascii() && subject.len() <= 256 {
+                        let mut buf = [0u8; 256];
+                        for (dst, &b) in buf.iter_mut().zip(subject.iter()) {
+                            *dst = b.to_ascii_lowercase();
+                        }
+                        f.find(&buf[..subject.len()]).is_some()
+                    } else {
+                        f.find(&lowercase(subject)).is_some()
+                    }
                 } else {
                     f.find(subject).is_some()
                 }
@@ -236,8 +248,18 @@ impl Pattern {
                 let pos = match &self.engine {
                     Engine::Regex(r) if !self.full_path => r.find(name).map(|m| (m.start(), m.end())),
                     Engine::Fixed(f) if !self.full_path => {
-                        let hay = if self.case_insensitive { lowercase(name) } else { name.to_vec() };
-                        f.find(&hay).map(|s| (s, s + f.needle().len()))
+                        if !self.case_insensitive {
+                            f.find(name).map(|s| (s, s + f.needle().len()))
+                        } else if name.is_ascii() && name.len() <= 256 {
+                            let mut buf = [0u8; 256];
+                            for (dst, &b) in buf.iter_mut().zip(name.iter()) {
+                                *dst = b.to_ascii_lowercase();
+                            }
+                            f.find(&buf[..name.len()]).map(|s| (s, s + f.needle().len()))
+                        } else {
+                            let hay = lowercase(name);
+                            f.find(&hay).map(|s| (s, s + f.needle().len()))
+                        }
                     }
                     _ => None,
                 };

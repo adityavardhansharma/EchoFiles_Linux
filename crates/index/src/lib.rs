@@ -27,9 +27,11 @@ pub mod gitignore;
 pub mod glob;
 pub mod live;
 pub(crate) mod matcher;
+pub mod overlay;
 pub mod pattern;
 mod store;
 pub mod suggest;
+pub mod trigram;
 pub mod units;
 mod view;
 mod walk;
@@ -52,6 +54,12 @@ pub(crate) const NONE: u32 = u32::MAX;
 
 const KIND_MASK: u8 = 0b11;
 pub(crate) const HIDDEN: u8 = 0b100;
+/// Precomputed: this entry or an ancestor below ROOT is dot-named (O(1) hidden check).
+pub(crate) const HIDDEN_ANCESTOR: u8 = 1 << 3;
+/// Precomputed (on directories): direct children contain `.git` or `*ignore`.
+pub(crate) const HAS_IGNORE: u8 = 1 << 4;
+/// Set on `flags[ROOT]` to indicate `HIDDEN_ANCESTOR` and `HAS_IGNORE` are populated.
+pub(crate) const RICH_FLAGS: u8 = 1 << 7;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -241,6 +249,10 @@ fn open_dir(path: &[u8], follow: bool) -> io::Result<rustix::fd::OwnedFd> {
     Ok(rustix::fs::open(OsStr::from_bytes(path), flags, Mode::empty())?)
 }
 
+thread_local! {
+    static WALK_BUF: std::cell::RefCell<Vec<MaybeUninit<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn walk<'s>(path: Vec<u8>, dir: u32, crawl: &'s Crawl<'s>, scope: &rayon::Scope<'s>) {
     if crawl.opts.excludes_path(Path::new(OsStr::from_bytes(&path))) {
         return;
@@ -249,49 +261,54 @@ fn walk<'s>(path: Vec<u8>, dir: u32, crawl: &'s Crawl<'s>, scope: &rayon::Scope<
         crawl.unreadable.fetch_add(1, Ordering::Relaxed);
         return;
     };
-    let mut buf: Vec<MaybeUninit<u8>> = vec![MaybeUninit::uninit(); 64 * 1024];
-    let mut raw = RawDir::new(&fd, &mut buf);
     let mut b = DirBatch { dir, flags: Vec::new(), ends: Vec::new(), names: Vec::new(), sub: Vec::new() };
     let mut children = Vec::new();
     let mut tagged = false;
     let skip = crawl.opts.excluded_children(&path);
-    while let Some(entry) = raw.next() {
-        let Ok(e) = entry else { break };
-        let name = e.file_name().to_bytes();
-        if name == b"." || name == b".." {
-            continue;
+    WALK_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        if buf.len() < 64 * 1024 {
+            buf.resize(64 * 1024, MaybeUninit::uninit());
         }
-        tagged |= name == b"CACHEDIR.TAG";
-        if !skip.is_empty() && skip.contains(&name) {
-            crawl.excluded.fetch_add(1, Ordering::Relaxed);
-            continue;
+        let mut raw = RawDir::new(&fd, &mut buf[..64 * 1024]);
+        while let Some(entry) = raw.next() {
+            let Ok(e) = entry else { break };
+            let name = e.file_name().to_bytes();
+            if name == b"." || name == b".." {
+                continue;
+            }
+            tagged |= name == b"CACHEDIR.TAG";
+            if !skip.is_empty() && skip.contains(&name) {
+                crawl.excluded.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            let mut t = e.file_type();
+            if t == FileType::Unknown {
+                // Some filesystems don't fill d_type; one dirfd-relative stat resolves it.
+                t = rustix::fs::statat(&fd, e.file_name(), AtFlags::SYMLINK_NOFOLLOW)
+                    .map(|st| FileType::from_raw_mode(st.st_mode))
+                    .unwrap_or(FileType::Unknown);
+            }
+            let kind = Kind::from_file_type(t);
+            let hidden = if name[0] == b'.' { HIDDEN } else { 0 };
+            b.flags.push(kind as u8 | hidden);
+            b.names.extend_from_slice(name);
+            b.ends.push(b.names.len() as u32);
+            if kind == Kind::Dir && crawl.opts.excludes(name) {
+                crawl.excluded.fetch_add(1, Ordering::Relaxed);
+                b.sub.push(NONE);
+            } else if kind == Kind::Dir {
+                let child = crawl.next_dir.fetch_add(1, Ordering::Relaxed);
+                b.sub.push(child);
+                let mut p = path.clone();
+                p.push(b'/');
+                p.extend_from_slice(name);
+                children.push((p, child));
+            } else {
+                b.sub.push(NONE);
+            }
         }
-        let mut t = e.file_type();
-        if t == FileType::Unknown {
-            // Some filesystems don't fill d_type; one dirfd-relative stat resolves it.
-            t = rustix::fs::statat(&fd, e.file_name(), AtFlags::SYMLINK_NOFOLLOW)
-                .map(|st| FileType::from_raw_mode(st.st_mode))
-                .unwrap_or(FileType::Unknown);
-        }
-        let kind = Kind::from_file_type(t);
-        let hidden = if name[0] == b'.' { HIDDEN } else { 0 };
-        b.flags.push(kind as u8 | hidden);
-        b.names.extend_from_slice(name);
-        b.ends.push(b.names.len() as u32);
-        if kind == Kind::Dir && crawl.opts.excludes(name) {
-            crawl.excluded.fetch_add(1, Ordering::Relaxed);
-            b.sub.push(NONE);
-        } else if kind == Kind::Dir {
-            let child = crawl.next_dir.fetch_add(1, Ordering::Relaxed);
-            b.sub.push(child);
-            let mut p = path.clone();
-            p.push(b'/');
-            p.extend_from_slice(name);
-            children.push((p, child));
-        } else {
-            b.sub.push(NONE);
-        }
-    }
+    });
     drop(fd);
     if tagged && crawl.opts.skip_cache_tagged && (dir != 0 || crawl.tag_root) {
         // A cache folder: keep the folder itself, drop what's inside.
@@ -385,7 +402,7 @@ fn assemble(root: PathBuf, batches: &[DirBatch], ndirs: usize) -> Index {
         stats: Stats::default(),
         opts: Options::everything(),
     };
-    idx.push(NONE, Kind::Dir as u8, b"");
+    idx.push(NONE, Kind::Dir as u8 | RICH_FLAGS, b"");
 
     // (batch, next child, entry id)
     let mut stack: Vec<(u32, usize, u32)> = vec![(by_dir[0], 0, ROOT)];
@@ -398,7 +415,15 @@ fn assemble(root: PathBuf, batches: &[DirBatch], ndirs: usize) -> Index {
         };
         top.1 += 1;
         let start = if k == 0 { 0 } else { b.ends[k - 1] as usize };
-        let child = idx.push(id, b.flags[k], &b.names[start..b.ends[k] as usize]);
+        let name = &b.names[start..b.ends[k] as usize];
+        let mut f = b.flags[k];
+        if (f & HIDDEN != 0) || (idx.flags[id as usize] & HIDDEN_ANCESTOR != 0) {
+            f |= HIDDEN_ANCESTOR;
+        }
+        if name.first() == Some(&b'.') && (name == b".git" || name.ends_with(b"ignore")) {
+            idx.flags[id as usize] |= HAS_IGNORE;
+        }
+        let child = idx.push(id, f, name);
         if b.sub[k] != NONE {
             stack.push((by_dir[b.sub[k] as usize], 0, child));
         }

@@ -227,6 +227,10 @@ fn verify(s: &Search, hits: &mut Vec<Hit>) -> usize {
     before - hits.len()
 }
 
+thread_local! {
+    static LIST_NAMES_BUF: std::cell::RefCell<Vec<std::mem::MaybeUninit<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// A folder's entry names, sorted (empty if it can't be read).
 fn list_names(dir: &[u8]) -> Vec<Vec<u8>> {
     let Ok(fd) = rustix::fs::open(
@@ -236,12 +240,17 @@ fn list_names(dir: &[u8]) -> Vec<Vec<u8>> {
     ) else {
         return Vec::new();
     };
-    let mut buf: Vec<std::mem::MaybeUninit<u8>> = vec![std::mem::MaybeUninit::uninit(); 32 * 1024];
-    let mut raw = rustix::fs::RawDir::new(&fd, &mut buf);
     let mut names = Vec::new();
-    while let Some(Ok(e)) = raw.next() {
-        names.push(e.file_name().to_bytes().to_vec());
-    }
+    LIST_NAMES_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        if buf.len() < 32 * 1024 {
+            buf.resize(32 * 1024, std::mem::MaybeUninit::uninit());
+        }
+        let mut raw = rustix::fs::RawDir::new(&fd, &mut buf[..32 * 1024]);
+        while let Some(Ok(e)) = raw.next() {
+            names.push(e.file_name().to_bytes().to_vec());
+        }
+    });
     names.sort_unstable();
     names
 }
@@ -285,6 +294,12 @@ impl IndexWalk<'_> {
     fn rules(&self, id: u32, abs: &[u8], stack: &Arc<Stack>) -> Arc<Stack> {
         let g = stack.globals();
         if !g.opts.any() {
+            return stack.clone();
+        }
+        // O(1) skip for 99%+ of directories that have no `.git` or `*ignore` children.
+        if self.v.flags.first().is_some_and(|&f| f & crate::RICH_FLAGS != 0)
+            && self.v.flags[id as usize] & crate::HAS_IGNORE == 0
+        {
             return stack.clone();
         }
         let mut names: Vec<&[u8]> = Vec::new();
@@ -425,6 +440,8 @@ fn index_walk(
         )
         .max_by_key(Vec::len);
     let finder = literal.as_ref().map(memchr::memmem::Finder::new);
+    let trigram_sig = literal.as_deref().and_then(crate::trigram::needle_sig);
+    let trigrams = (trigram_sig.is_some() && (last - first) >= 16_384).then(|| m.trigrams());
     // Split the id range into chunks searched in parallel; each finds its own candidates
     // (names containing the literal, one SIMD scan of its slice of the folded arena) and
     // rebuilds the folder states it needs from the scope down, so chunks are independent.
@@ -438,6 +455,11 @@ fn index_walk(
         .map(|(a, b)| {
             let mut hits = Vec::new();
             let mut holes = Vec::new();
+            if let (Some(tb), Some(sig)) = (trigrams, trigram_sig.as_ref())
+                && !tb.range_may_match(a as usize, b as usize, sig)
+            {
+                return (hits, holes);
+            }
             let mut st = vec![root_state.clone()];
             match &finder {
                 Some(finder) => {
@@ -449,7 +471,13 @@ fn index_walk(
                     let ids = finder.find_iter(hay).filter_map(move |pos| {
                         let at = (lo + pos) as u32;
                         if at >= foff[cur + 1] {
-                            cur += foff[cur + 1..=b as usize].partition_point(|&o| o <= at);
+                            let mut step = 1usize;
+                            while cur + 1 + step <= b as usize && foff[cur + 1 + step] <= at {
+                                cur += step;
+                                step <<= 1;
+                            }
+                            let hi = (cur + 1 + step).min(b as usize);
+                            cur += foff[cur + 1..=hi].partition_point(|&o| o <= at);
                         }
                         (cur != prev && cur < b as usize).then(|| {
                             prev = cur;
@@ -578,11 +606,16 @@ fn walk_chunk(
     let mut next = 0;
     // With `keep`, hits past the best `k` so far are only counted.
     let mut cutoff = u64::MAX;
+    let mut chain: Vec<u32> = Vec::with_capacity(16);
+    let mut local_dropped: usize = 0;
     for c in candidates {
         if c < next {
             continue;
         }
         if stop.load(Ordering::Relaxed) || s.cancel.load(Ordering::Relaxed) {
+            if local_dropped > 0 {
+                tally.dropped.fetch_add(local_dropped, Ordering::Relaxed);
+            }
             return;
         }
         while states.last().is_some_and(|t| t.end <= c) {
@@ -590,7 +623,7 @@ fn walk_chunk(
         }
         // Judge the folders between the innermost accepted one and `c`.
         let top = states.last().unwrap().id;
-        let mut chain = Vec::new();
+        chain.clear();
         let mut a = v.parent[c as usize];
         while a != top && a != NONE {
             chain.push(a);
@@ -636,7 +669,7 @@ fn walk_chunk(
         let matched = match hit_for(w, c, abs.as_deref(), &p.abs, d, root, cutoff) {
             Judged::No => false,
             Judged::Counted => {
-                tally.dropped.fetch_add(1, Ordering::Relaxed);
+                local_dropped += 1;
                 true
             }
             Judged::Hit(h) => {
@@ -644,13 +677,16 @@ fn walk_chunk(
                 if let Some(k) = tally.keep
                     && hits.len() >= 2 * k.max(1)
                 {
-                    tally.dropped.fetch_add(keep_best(hits, k), Ordering::Relaxed);
+                    local_dropped += keep_best(hits, k);
                     cutoff = hits.iter().map(|h| h.rank).max().unwrap_or(u64::MAX);
                 }
                 if let Some(max) = s.max_results
                     && found.fetch_add(1, Ordering::Relaxed) + 1 >= max
                 {
                     stop.store(true, Ordering::Relaxed);
+                    if local_dropped > 0 {
+                        tally.dropped.fetch_add(local_dropped, Ordering::Relaxed);
+                    }
                     return;
                 }
                 true
@@ -664,6 +700,9 @@ fn walk_chunk(
             }
             states.push(st);
         }
+    }
+    if local_dropped > 0 {
+        tally.dropped.fetch_add(local_dropped, Ordering::Relaxed);
     }
 }
 

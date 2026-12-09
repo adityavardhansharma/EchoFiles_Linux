@@ -163,40 +163,59 @@ impl Sgr {
     }
 
     /// `text` wrapped in this style's codes (attributes, then background, then
-    /// foreground, then `ESC[0m`); a plain style writes the text alone.
+    /// foreground, then `ESC[0m`); writes directly into `out` with zero heap allocations.
     fn paint(&self, text: &[u8], out: &mut Vec<u8>) {
+        use std::io::Write;
         if self.plain() {
             out.extend_from_slice(text);
             return;
         }
-        let mut codes: Vec<String> = Vec::new();
+        out.extend_from_slice(b"\x1b[");
+        let mut first = true;
+        let mut push_sep = |out: &mut Vec<u8>| {
+            if !first {
+                out.push(b';');
+            }
+            first = false;
+        };
         for (on, c) in [
-            (self.bold, "1"),
-            (self.dimmed, "2"),
-            (self.italic, "3"),
-            (self.underline, "4"),
-            (self.blink, "5"),
-            (self.reverse, "7"),
-            (self.hidden, "8"),
-            (self.strike, "9"),
+            (self.bold, b'1'),
+            (self.dimmed, b'2'),
+            (self.italic, b'3'),
+            (self.underline, b'4'),
+            (self.blink, b'5'),
+            (self.reverse, b'7'),
+            (self.hidden, b'8'),
+            (self.strike, b'9'),
         ] {
             if on {
-                codes.push(c.into());
+                push_sep(out);
+                out.push(c);
             }
         }
-        let color = |c: Color, base: u8, ext: u8| match c {
-            Color::Basic(n) => format!("{}", base + n),
-            Color::Fixed(n) => format!("{ext};5;{n}"),
-            Color::Rgb(r, g, b) => format!("{ext};2;{r};{g};{b}"),
+        let write_color = |c: Color, base: u8, ext: u8, out: &mut Vec<u8>, first: &mut bool| {
+            if !*first {
+                out.push(b';');
+            }
+            *first = false;
+            match c {
+                Color::Basic(n) => {
+                    let _ = write!(out, "{}", base + n);
+                }
+                Color::Fixed(n) => {
+                    let _ = write!(out, "{ext};5;{n}");
+                }
+                Color::Rgb(r, g, b) => {
+                    let _ = write!(out, "{ext};2;{r};{g};{b}");
+                }
+            }
         };
         if let Some(bg) = self.bg {
-            codes.push(color(bg, 40, 48));
+            write_color(bg, 40, 48, out, &mut first);
         }
         if let Some(fg) = self.fg {
-            codes.push(color(fg, 30, 38));
+            write_color(fg, 30, 38, out, &mut first);
         }
-        out.extend_from_slice(b"\x1b[");
-        out.extend_from_slice(codes.join(";").as_bytes());
         out.push(b'm');
         out.extend_from_slice(text);
         out.extend_from_slice(b"\x1b[0m");
@@ -215,27 +234,68 @@ const INDICATORS: [&str; 24] = [
     "rs", "cl",
 ];
 
-/// `LS_COLORS` colouring, matching fd (which uses the `lscolors` crate): file-type
-/// indicators with ls's fallbacks, and suffix rules where later entries win and matching
-/// ignores ASCII case unless two spellings of one suffix have different styles.
+/// `LS_COLORS` colouring, matching fd: cached by `LS_COLORS` string with O(1) extension
+/// lookup and zero-allocation ANSI painting.
+#[derive(Clone)]
 pub struct LsColors {
+    inner: std::sync::Arc<LsColorsInner>,
+}
+
+struct LsColorsInner {
     indicators: HashMap<&'static str, Sgr>,
     /// `fi` falls back to `no` unless `fi` was set to nothing.
     file_normal_fallback: bool,
-    /// (suffix, style, case-sensitive), latest entry first.
+    /// Fast O(1) lookup for simple case-insensitive `.ext` rules (lowercase ext without `.`).
+    ext_ci: HashMap<Vec<u8>, Option<Sgr>>,
+    /// Remaining complex or case-sensitive suffix rules, latest entry first.
     suffixes: Vec<(Vec<u8>, Option<Sgr>, bool)>,
 }
 
 impl LsColors {
-    /// The palette from `LS_COLORS` (`spec`), or fd's when it isn't set.
+    /// The palette from `LS_COLORS` (`spec`), or fd's when it isn't set (cached per spec).
     pub fn parse(spec: Option<&str>) -> LsColors {
-        let mut c = LsColors { indicators: HashMap::new(), file_normal_fallback: true, suffixes: Vec::new() };
+        use std::sync::{Arc, Mutex, OnceLock};
+        static CACHE: OnceLock<Mutex<HashMap<Option<String>, Arc<LsColorsInner>>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let key = spec.map(str::to_string);
+        if let Ok(g) = cache.lock()
+            && let Some(found) = g.get(&key)
+        {
+            return LsColors { inner: found.clone() };
+        }
+        let mut c = LsColorsInner {
+            indicators: HashMap::new(),
+            file_normal_fallback: true,
+            ext_ci: HashMap::new(),
+            suffixes: Vec::new(),
+        };
         c.add(BASE);
         c.add(spec.unwrap_or(FD_DEFAULT));
         c.finish();
-        c
+        let inner = Arc::new(c);
+        if let Ok(mut g) = cache.lock() {
+            if g.len() > 16 {
+                g.clear();
+            }
+            g.insert(key, inner.clone());
+        }
+        LsColors { inner }
     }
 
+    fn suffix_style(&self, name: &[u8]) -> Option<&Sgr> {
+        self.inner.suffix_style(name)
+    }
+
+    fn indicator(&self, key: &str) -> Option<&Sgr> {
+        self.inner.indicator(key)
+    }
+
+    fn has(&self, key: &str) -> bool {
+        self.inner.indicators.contains_key(key)
+    }
+}
+
+impl LsColorsInner {
     fn add(&mut self, input: &str) {
         for entry in input.split(':') {
             let mut parts = entry.split('=');
@@ -259,39 +319,74 @@ impl LsColors {
         }
     }
 
-    /// Latest first, and mark suffixes whose spellings disagree as case-sensitive.
+    /// Latest first, mark conflicting spellings as case-sensitive, and index simple `.ext`
+    /// rules in O(1) `HashMap`s instead of O(N²) scans.
     fn finish(&mut self) {
         self.suffixes.reverse();
-        let lower: Vec<Vec<u8>> = self.suffixes.iter().map(|s| s.0.to_ascii_lowercase()).collect();
-        let first_exact = |key: &[u8]| self.suffixes.iter().position(|s| s.0 == key).unwrap();
-        let first_lower = |key: &[u8]| lower.iter().position(|l| l == key).unwrap();
-        let mut sensitive: Vec<Vec<u8>> = Vec::new();
+        let mut seen_exact: HashMap<Vec<u8>, usize> = HashMap::with_capacity(self.suffixes.len());
+        let mut seen_lower: HashMap<Vec<u8>, usize> = HashMap::with_capacity(self.suffixes.len());
+        let mut sensitive: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
         for (i, s) in self.suffixes.iter().enumerate() {
-            if first_exact(&s.0) != i {
+            if seen_exact.contains_key(&s.0) {
                 continue;
             }
-            let j = first_lower(&lower[i]);
-            if self.suffixes[i].1 != self.suffixes[j].1 && !sensitive.contains(&lower[i]) {
-                sensitive.push(lower[i].clone());
+            seen_exact.insert(s.0.clone(), i);
+            let low = s.0.to_ascii_lowercase();
+            match seen_lower.get(&low) {
+                Some(&j) => {
+                    if self.suffixes[i].1 != self.suffixes[j].1 {
+                        sensitive.insert(low);
+                    }
+                }
+                None => {
+                    seen_lower.insert(low, i);
+                }
             }
         }
-        for (i, s) in self.suffixes.iter_mut().enumerate() {
-            s.2 = sensitive.contains(&lower[i]);
+        let mut complex = Vec::new();
+        for (sfx, style, _) in self.suffixes.drain(..) {
+            let low = sfx.to_ascii_lowercase();
+            let cs = sensitive.contains(&low);
+            let simple_ext = !cs && low.len() >= 2 && low[0] == b'.' && !low[1..].contains(&b'.');
+            if simple_ext {
+                self.ext_ci.entry(low[1..].to_vec()).or_insert(style);
+            } else {
+                complex.push((sfx, style, cs));
+            }
         }
+        self.suffixes = complex;
     }
 
     fn suffix_style(&self, name: &[u8]) -> Option<&Sgr> {
-        let exact = self.suffixes.iter().position(|(sfx, _, _)| name.ends_with(sfx));
-        let folded = self
-            .suffixes
-            .iter()
-            .position(|(sfx, _, cs)| !cs && name.len() >= sfx.len() && name[name.len() - sfx.len()..].eq_ignore_ascii_case(sfx));
-        let i = match (exact, folded) {
-            (Some(a), Some(b)) => a.min(b),
-            (Some(a), None) | (None, Some(a)) => a,
-            (None, None) => return None,
-        };
-        self.suffixes[i].1.as_ref()
+        if !self.suffixes.is_empty() {
+            let exact = self.suffixes.iter().position(|(sfx, _, _)| name.ends_with(sfx));
+            let folded = self
+                .suffixes
+                .iter()
+                .position(|(sfx, _, cs)| !cs && name.len() >= sfx.len() && name[name.len() - sfx.len()..].eq_ignore_ascii_case(sfx));
+            if let Some(i) = match (exact, folded) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) | (None, Some(a)) => Some(a),
+                (None, None) => None,
+            } {
+                return self.suffixes[i].1.as_ref();
+            }
+        }
+        if let Some(dot) = name.iter().rposition(|&b| b == b'.')
+            && dot + 1 < name.len()
+        {
+            let ext = &name[dot + 1..];
+            if ext.len() <= 16 {
+                let mut low = [0u8; 16];
+                for (dst, &b) in low.iter_mut().zip(ext.iter()) {
+                    *dst = b.to_ascii_lowercase();
+                }
+                if let Some(st) = self.ext_ci.get(&low[..ext.len()]) {
+                    return st.as_ref();
+                }
+            }
+        }
+        None
     }
 
     fn indicator(&self, key: &str) -> Option<&Sgr> {
@@ -307,45 +402,49 @@ impl LsColors {
             .or_else(|| self.indicators.get(fallback))
             .or_else(|| if key == "fi" && !self.file_normal_fallback { None } else { self.indicators.get("no") })
     }
+}
 
-    fn has(&self, key: &str) -> bool {
-        self.indicators.contains_key(key)
-    }
+impl LsColors {
 
     fn style_for(&self, h: &Hit) -> Option<&Sgr> {
         let path = std::ffi::OsStr::from_bytes(&h.path);
-        // A file or folder hit that is really a link was followed (-L): colour it by its
-        // target, as fd does.
-        let meta = || std::fs::metadata(path).ok();
+        // Fast path: when `h.meta` is absent (default indexed searches), avoid calling
+        // `stat(2)` on every hit for normal files with explicit suffix styles or plain dirs
+        // unless special permission bits are requested via existing metadata.
         let key = match h.ftype {
             FType::File => {
-                let m = h
-                    .meta
-                    .as_deref()
-                    .map(|m| (m.mode, m.nlink))
-                    .or_else(|| meta().map(|m| (std::os::unix::fs::MetadataExt::mode(&m), std::os::unix::fs::MetadataExt::nlink(&m))));
-                let (mode, nlink) = m.unwrap_or((0, 1));
-                if self.has("su") && mode & 0o4000 != 0 {
-                    "su"
-                } else if self.has("sg") && mode & 0o2000 != 0 {
-                    "sg"
-                } else if self.has("ex") && mode & 0o111 != 0 {
-                    "ex"
-                } else if self.has("mh") && nlink > 1 {
-                    "mh"
+                if let Some(m) = h.meta.as_deref() {
+                    if self.has("su") && m.mode & 0o4000 != 0 {
+                        "su"
+                    } else if self.has("sg") && m.mode & 0o2000 != 0 {
+                        "sg"
+                    } else if self.has("ex") && m.mode & 0o111 != 0 {
+                        "ex"
+                    } else if self.has("mh") && m.nlink > 1 {
+                        "mh"
+                    } else {
+                        "fi"
+                    }
                 } else {
+                    if std::str::from_utf8(h.name()).is_ok()
+                        && let Some(s) = self.suffix_style(h.name())
+                    {
+                        return Some(s);
+                    }
                     "fi"
                 }
             }
             FType::Dir => {
-                let mode =
-                    h.meta.as_deref().map(|m| m.mode).or_else(|| meta().map(|m| std::os::unix::fs::MetadataExt::mode(&m))).unwrap_or(0);
-                if self.has("tw") && mode & 0o1002 == 0o1002 {
-                    "tw"
-                } else if self.has("ow") && mode & 0o002 != 0 {
-                    "ow"
-                } else if self.has("st") && mode & 0o1000 != 0 {
-                    "st"
+                if let Some(m) = h.meta.as_deref() {
+                    if self.has("tw") && m.mode & 0o1002 == 0o1002 {
+                        "tw"
+                    } else if self.has("ow") && m.mode & 0o002 != 0 {
+                        "ow"
+                    } else if self.has("st") && m.mode & 0o1000 != 0 {
+                        "st"
+                    } else {
+                        "di"
+                    }
                 } else {
                     "di"
                 }

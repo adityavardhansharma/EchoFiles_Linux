@@ -15,6 +15,9 @@ use std::sync::Arc;
 use ef_index::cli::{self, Ctx, server};
 use ef_index::config::Settings;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     let mut argv: Vec<String> = Vec::new();
     for a in std::env::args_os().skip(1) {
@@ -44,17 +47,18 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let skip_probe = argv.first().is_some_and(|a| matches!(a.as_str(), "help" | "-h" | "--help" | "version" | "-V" | "--version"));
     let ctx = Ctx {
         cwd,
-        out: cli::stream(std::io::stdout()),
-        err: cli::stream(std::io::stderr()),
+        out: cli::stream(std::io::BufWriter::with_capacity(64 * 1024, std::io::stdout())),
+        err: cli::stream(std::io::BufWriter::with_capacity(16 * 1024, std::io::stderr())),
         out_tty,
         ls_colors: std::env::var("LS_COLORS").ok(),
         no_color: std::env::var_os("NO_COLOR").is_some(),
         settings: Arc::new(settings),
         indexes: Default::default(),
         served: false,
-        app_running: std::os::unix::net::UnixStream::connect(ef_index::config::socket_path()).is_ok(),
+        app_running: !skip_probe && std::os::unix::net::UnixStream::connect(ef_index::config::socket_path()).is_ok(),
     };
     let code = cli::run(&argv, &ctx);
     let _ = ctx.out.lock().map(|mut o| o.flush());

@@ -112,8 +112,10 @@ fn search_counted(directory: &Path, q: &Query<'_>) -> (usize, Vec<Entry>) {
     let total = hits.len();
     let order = |a: &(u64, &Entry), b: &(u64, &Entry)| a.0.cmp(&b.0).then(a.1.uri.cmp(&b.1.uri));
     let limit = q.limit.unwrap_or(usize::MAX);
-    if limit < hits.len() {
-        hits.select_nth_unstable_by(limit, order);
+    if limit == 0 {
+        hits.clear();
+    } else if limit < hits.len() {
+        hits.select_nth_unstable_by(limit - 1, order);
         hits.truncate(limit);
     }
     hits.sort_by(order);

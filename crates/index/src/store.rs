@@ -62,25 +62,58 @@ impl Index {
         // Names never contain '/', paths always start with it, so one list holds both.
         let excl = self.opts.exclude_names.iter().chain(&self.opts.exclude_paths).cloned().collect::<Vec<_>>().join(&0u8);
 
+        let hash = header_content_hash(
+            n,
+            self.folded.len(),
+            orig.len(),
+            root,
+            &excl,
+            self.opts.skip_cache_tagged,
+            &self.parent,
+            &self.end,
+            &self.foff,
+            &ooff,
+            &self.flags,
+            &self.folded,
+            &orig,
+        );
         let parent = path.parent().ok_or_else(|| io::Error::other("missing parent"))?;
-        let mut f: Vec<u8> = Vec::new();
-        f.write_all(MAGIC)?;
-        for x in [n, self.folded.len(), orig.len(), root.len(), excl.len(), self.opts.skip_cache_tagged as usize, 0] {
-            f.write_all(&(x as u64).to_le_bytes())?;
-        }
-        f.write_all(root)?;
-        f.write_all(&excl)?;
-        f.write_all(&[0u8; 3][..pad4(root.len() + excl.len()) - (root.len() + excl.len())])?;
-        for a in [&self.parent, &self.end, &self.foff, &ooff] {
-            f.write_all(u32_bytes(a))?;
-        }
-        f.write_all(&self.flags)?;
-        f.write_all(&self.folded)?;
-        f.write_all(&orig)?;
-        if same_contents(path, &f) {
+        let pad_len = pad4(root.len() + excl.len()) - (root.len() + excl.len());
+        let total_len = (HEADER
+            + root.len()
+            + excl.len()
+            + pad_len
+            + 4 * (self.parent.len() + self.end.len() + self.foff.len() + ooff.len())
+            + self.flags.len()
+            + self.folded.len()
+            + orig.len()) as u64;
+        if same_header_hash(path, total_len, hash) {
             return Ok(false);
         }
-        write_atomically(path, parent, &f)?;
+        write_atomically_with(path, parent, |w| {
+            w.write_all(MAGIC)?;
+            for x in [
+                n as u64,
+                self.folded.len() as u64,
+                orig.len() as u64,
+                root.len() as u64,
+                excl.len() as u64,
+                self.opts.skip_cache_tagged as u64,
+                hash,
+            ] {
+                w.write_all(&x.to_le_bytes())?;
+            }
+            w.write_all(root)?;
+            w.write_all(&excl)?;
+            w.write_all(&[0u8; 3][..pad_len])?;
+            for a in [&self.parent, &self.end, &self.foff, &ooff] {
+                w.write_all(u32_bytes(a))?;
+            }
+            w.write_all(&self.flags)?;
+            w.write_all(&self.folded)?;
+            w.write_all(&orig)?;
+            Ok(())
+        })?;
         Ok(true)
     }
 
@@ -113,16 +146,16 @@ impl Index {
     }
 }
 
-/// Write `bytes` to a fresh private file next to `path`, flush it, and rename it over
-/// `path`; then flush the folder so the rename survives a crash.
-fn write_atomically(path: &Path, parent: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Stream index bytes to a fresh private file next to `path`, flush + sync, and rename
+/// atomically (avoids materializing a 60 MB `Vec<u8>` in RAM).
+fn write_atomically_with(path: &Path, parent: &Path, mut write_body: impl FnMut(&mut io::BufWriter<&std::fs::File>) -> io::Result<()>) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     for _ in 0..16 {
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = parent.join(format!(".{name}.{}.{n}.tmp", std::process::id()));
-        let mut file = match std::fs::OpenOptions::new()
+        let file = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
@@ -133,7 +166,13 @@ fn write_atomically(path: &Path, parent: &Path, bytes: &[u8]) -> io::Result<()> 
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         };
-        let done = file.write_all(bytes).and_then(|_| file.sync_all()).and_then(|_| std::fs::rename(&tmp, path));
+        let done = (|| {
+            let mut w = io::BufWriter::with_capacity(64 * 1024, &file);
+            write_body(&mut w)?;
+            w.flush()?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, path)
+        })();
         if let Err(e) = done {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
@@ -195,9 +234,32 @@ pub struct MappedIndex {
     parent_at: usize,
     folded_len: usize,
     orig_len: usize,
+    trigrams: std::sync::OnceLock<crate::trigram::TrigramBlocks>,
 }
 
 impl MappedIndex {
+    /// Read only the 64-byte header and file length in O(1) without mapping or faulting
+    /// pages (used by `ef status` and quick staleness checks). Returns `(entries, bytes)`.
+    pub fn peek_header(path: &Path) -> io::Result<(usize, usize)> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len() as usize;
+        let bad = || io::Error::new(io::ErrorKind::InvalidData, "not an EchoFiles index");
+        if len < HEADER {
+            return Err(bad());
+        }
+        let mut hdr = [0u8; HEADER];
+        file.read_exact(&mut hdr)?;
+        if &hdr[..8] != MAGIC {
+            return Err(bad());
+        }
+        let n = u64::from_le_bytes(hdr[8..16].try_into().unwrap()) as usize;
+        if n == 0 {
+            return Err(bad());
+        }
+        Ok((n, len))
+    }
+
     pub fn open(path: &Path) -> io::Result<MappedIndex> {
         let file = std::fs::File::open(path)?;
         // The indexer only ever replaces index files by rename, never truncates or writes
@@ -227,6 +289,7 @@ impl MappedIndex {
         let excl = &map[HEADER + root_len..HEADER + root_len + excl_len];
         let all: Vec<Vec<u8>> = if excl.is_empty() { Vec::new() } else { excl.split(|&b| b == 0).map(<[u8]>::to_vec).collect() };
         let (exclude_paths, exclude_names) = all.into_iter().partition(|e| e.first() == Some(&b'/'));
+        let hash = rd(56) as u64;
         let m = MappedIndex {
             map,
             root,
@@ -235,8 +298,26 @@ impl MappedIndex {
             parent_at,
             folded_len,
             orig_len,
+            trigrams: std::sync::OnceLock::new(),
         };
-        m.validate().then_some(m).ok_or_else(bad)
+        let ok = if hash != 0 { m.validate_header_fast() } else { m.validate() };
+        ok.then_some(m).ok_or_else(bad)
+    }
+
+    /// O(1) boundary validation for files written with a non-zero BLAKE3 header tag:
+    /// avoids faulting 100% of `folded`/`orig`/`parent` pages into RAM on `open()`.
+    fn validate_header_fast(&self) -> bool {
+        let v = self.view();
+        let n = self.n;
+        let tree_bounds = v.parent[0] == NONE && v.end[0] as usize == n;
+        let folded_bounds = v.foff[0] == 0
+            && v.foff[n] as usize == v.folded.len()
+            && (v.folded.is_empty() || v.folded[v.folded.len() - 1] == 0);
+        let orig_bounds = match v.names {
+            Names::Deduped { orig, .. } => orig.last().is_none_or(|&b| b == 0),
+            Names::Owned { .. } => false,
+        };
+        tree_bounds && folded_bounds && orig_bounds
     }
 
     /// One linear pass proving every later slice and lookup is in bounds, so a corrupt file
@@ -287,6 +368,14 @@ impl MappedIndex {
                 orig: &self.map[folded_at + self.folded_len..folded_at + self.folded_len + self.orig_len],
             },
         }
+    }
+
+    /// Lazily-built block trigram bloom filter for skipping non-matching `folded` blocks.
+    pub fn trigrams(&self) -> &crate::trigram::TrigramBlocks {
+        self.trigrams.get_or_init(|| {
+            let v = self.view();
+            crate::trigram::TrigramBlocks::build(v.foff, v.folded)
+        })
     }
 
     pub fn root(&self) -> &Path {
@@ -343,23 +432,54 @@ impl MappedIndex {
     }
 }
 
-/// Whether the file at `path` holds exactly `bytes` (compared in chunks, no second copy).
-fn same_contents(path: &Path, bytes: &[u8]) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn header_content_hash(
+    n: usize,
+    folded_len: usize,
+    orig_len: usize,
+    root: &[u8],
+    excl: &[u8],
+    skip_cache_tagged: bool,
+    parent: &[u32],
+    end: &[u32],
+    foff: &[u32],
+    ooff: &[u32],
+    flags: &[u8],
+    folded: &[u8],
+    orig: &[u8],
+) -> u64 {
+    let mut h = blake3::Hasher::new();
+    h.update(MAGIC);
+    for x in [n as u64, folded_len as u64, orig_len as u64, root.len() as u64, excl.len() as u64, skip_cache_tagged as u64] {
+        h.update(&x.to_le_bytes());
+    }
+    h.update(root);
+    h.update(excl);
+    h.update(u32_bytes(parent));
+    h.update(u32_bytes(end));
+    h.update(u32_bytes(foff));
+    h.update(u32_bytes(ooff));
+    h.update(flags);
+    h.update(folded);
+    h.update(orig);
+    let digest = h.finalize();
+    let v = u64::from_le_bytes(digest.as_bytes()[..8].try_into().unwrap());
+    // Reserve 0 for legacy unhashed files.
+    if v == 0 { 1 } else { v }
+}
+
+/// O(1) equality check against the existing file's 64-byte header hash + length.
+fn same_header_hash(path: &Path, expected_len: u64, expected_hash: u64) -> bool {
     use std::io::Read;
     let Ok(mut file) = std::fs::File::open(path) else { return false };
-    if file.metadata().map(|m| m.len()).ok() != Some(bytes.len() as u64) {
+    if file.metadata().map(|m| m.len()).ok() != Some(expected_len) {
         return false;
     }
-    let mut buf = vec![0u8; 1 << 20];
-    let mut at = 0;
-    while at < bytes.len() {
-        let want = buf.len().min(bytes.len() - at);
-        if file.read_exact(&mut buf[..want]).is_err() || buf[..want] != bytes[at..at + want] {
-            return false;
-        }
-        at += want;
+    let mut hdr = [0u8; HEADER];
+    if file.read_exact(&mut hdr).is_err() || &hdr[..8] != MAGIC {
+        return false;
     }
-    true
+    u64::from_le_bytes(hdr[56..64].try_into().unwrap()) == expected_hash
 }
 
 fn u32_bytes(v: &[u32]) -> &[u8] {

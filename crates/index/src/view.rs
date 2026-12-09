@@ -189,7 +189,7 @@ impl<'a> View<'a> {
             }
             prev = cur;
             let name = self.folded_name(cur);
-            if m.accepts(name, Kind::from_bits(self.flags[cur])) && (q.hidden || !self.hidden_below(cur, q.within)) {
+            if m.accepts_after_scan(name, Kind::from_bits(self.flags[cur])) && (q.hidden || !self.hidden_below(cur, q.within)) {
                 keys.push(m.rank(name) | cur as u64);
             }
         }
@@ -198,6 +198,10 @@ impl<'a> View<'a> {
 
     /// Whether `i` or any of its ancestors below `within` is dot-named.
     fn hidden_below(&self, i: usize, within: u32) -> bool {
+        // O(1) fast path when searching from ROOT on indexes with precomputed rich flags.
+        if within == ROOT && self.flags.first().is_some_and(|&f| f & crate::RICH_FLAGS != 0) {
+            return self.flags[i] & crate::HIDDEN_ANCESTOR != 0;
+        }
         let mut a = i as u32;
         while a != within && a != NONE {
             if self.flags[a as usize] & HIDDEN != 0 {
