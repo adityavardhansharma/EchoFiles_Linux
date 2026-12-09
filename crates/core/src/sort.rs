@@ -223,41 +223,45 @@ fn utf8_len(b: u8) -> usize {
 /// Order of entries under `spec`, optionally skipping hidden files (and tombstones).
 pub fn order(listing: &Listing, keys: &NameKeys, spec: SortSpec, show_hidden: bool) -> Vec<u32> {
     let visible = |i: usize| !listing.is_deleted(i) && (show_hidden || !listing.is_hidden(i));
-    let parallel = listing.len() >= PARALLEL_SORT_MIN;
     if spec.by == SortBy::Name {
-        // Fast path: sort (group, prefix, index) triples; full keys only break prefix ties.
-        let mut v: Vec<(u64, u32)> = (0..listing.len())
-            .filter(|&i| visible(i))
-            .map(|i| {
-                let group = u64::from(spec.folders_first && !listing.is_folderish(i));
-                (group << 63 | keys.prefix(i) >> 1, i as u32)
-            })
-            .collect();
-        let cmp = |a: &(u64, u32), b: &(u64, u32)| {
-            a.0.cmp(&b.0).then_with(|| {
-                let (x, y) = (a.1 as usize, b.1 as usize);
-                keys.get(x).cmp(keys.get(y)).then_with(|| listing.name_bytes(x).cmp(listing.name_bytes(y)))
-            })
-        };
-        if parallel {
-            v.par_sort_unstable_by(cmp)
-        } else {
-            v.sort_unstable_by(cmp)
-        }
-        let mut out: Vec<u32> = v.into_iter().map(|(_, i)| i).collect();
-        if spec.descending {
-            // Keep folders first when reversing the name order.
-            let split = if spec.folders_first {
-                out.iter().position(|&i| !listing.is_folderish(i as usize)).unwrap_or(out.len())
+        // Partition `[folders | files]` up front so every item keeps the full 64-bit name
+        // prefix (no `>> 1` LSB truncation) and descending needs no post-sort scan.
+        let mut folders: Vec<(u64, u32)> = Vec::new();
+        let mut files: Vec<(u64, u32)> = Vec::with_capacity(listing.len());
+        for i in 0..listing.len() {
+            if !visible(i) {
+                continue;
+            }
+            let pair = (keys.prefix(i), i as u32);
+            if spec.folders_first && listing.is_folderish(i) {
+                folders.push(pair);
             } else {
-                out.len()
-            };
-            out[..split].reverse();
-            out[split..].reverse();
+                files.push(pair);
+            }
         }
+        let sort_part = |v: &mut Vec<(u64, u32)>| {
+            let cmp = |a: &(u64, u32), b: &(u64, u32)| {
+                let ord = a.0.cmp(&b.0).then_with(|| {
+                    let (x, y) = (a.1 as usize, b.1 as usize);
+                    keys.get(x).cmp(keys.get(y)).then_with(|| listing.name_bytes(x).cmp(listing.name_bytes(y)))
+                });
+                if spec.descending { ord.reverse() } else { ord }
+            };
+            if v.len() >= PARALLEL_SORT_MIN {
+                v.par_sort_unstable_by(cmp);
+            } else {
+                v.sort_unstable_by(cmp);
+            }
+        };
+        sort_part(&mut folders);
+        sort_part(&mut files);
+        let mut out = Vec::with_capacity(folders.len() + files.len());
+        out.extend(folders.into_iter().map(|(_, i)| i));
+        out.extend(files.into_iter().map(|(_, i)| i));
         return out;
     }
     let mut idx: Vec<u32> = (0..listing.len() as u32).filter(|&i| visible(i as usize)).collect();
+    let parallel = idx.len() >= PARALLEL_SORT_MIN;
     let cmp = |a: &u32, b: &u32| compare(listing, keys, spec, *a as usize, *b as usize);
     if parallel {
         idx.par_sort_unstable_by(cmp)
