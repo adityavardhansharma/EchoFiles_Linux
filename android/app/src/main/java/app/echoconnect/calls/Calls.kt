@@ -12,20 +12,29 @@ import org.json.JSONObject
 object Calls : Plugin {
     override val handles = setOf("kdeconnect.telephony.request_mute", "echofiles.call")
     private var observer: PhoneStateListener? = null
+    @Volatile private var lastState: Pair<Int, String>? = null
+
     @Suppress("DEPRECATION")
-    override fun start(ctx: Context) {
+    @Synchronized override fun start(ctx: Context) {
         val manager = ctx.getSystemService(TelephonyManager::class.java)
         if (!Prefs.on(ctx, "calls") || !Work.allowed(ctx, Manifest.permission.READ_PHONE_STATE)) {
-            observer?.let { manager.listen(it, PhoneStateListener.LISTEN_NONE) }; observer = null; Connect.setCall(null); return
+            observer?.let { manager.listen(it, PhoneStateListener.LISTEN_NONE) }; observer = null; lastState = null; Connect.setCall(null); return
         }
         if (observer != null) return
+        val appCtx = ctx.applicationContext
         observer = object : PhoneStateListener() {
             override fun onCallStateChanged(state: Int, number: String?) {
-                if (!Prefs.on(ctx, "calls")) return
-                val n = number.orEmpty(); val who = Contacts.name(ctx, n)
-                val event = when (state) { TelephonyManager.CALL_STATE_RINGING -> "ringing"; TelephonyManager.CALL_STATE_OFFHOOK -> "talking"; else -> "talking" }
-                Connect.send("kdeconnect.telephony", JSONObject().put("event", event).put("phoneNumber", n).put("contactName", who).put("isCancel", state == TelephonyManager.CALL_STATE_IDLE))
-                Connect.setCall(if (state == TelephonyManager.CALL_STATE_IDLE) null else Call(who, n, System.currentTimeMillis(), false))
+                if (!Prefs.on(appCtx, "calls")) return
+                val n = number.orEmpty()
+                val key = state to n
+                if (lastState == key) return
+                lastState = key
+                Work.run {
+                    val who = if (n.isEmpty()) "" else Contacts.name(appCtx, n)
+                    val event = when (state) { TelephonyManager.CALL_STATE_RINGING -> "ringing"; TelephonyManager.CALL_STATE_OFFHOOK -> "talking"; else -> "talking" }
+                    Connect.send("kdeconnect.telephony", JSONObject().put("event", event).put("phoneNumber", n).put("contactName", who).put("isCancel", state == TelephonyManager.CALL_STATE_IDLE))
+                    Connect.setCall(if (state == TelephonyManager.CALL_STATE_IDLE) null else Call(who, n, System.currentTimeMillis(), false))
+                }
             }
         }.also { manager.listen(it, PhoneStateListener.LISTEN_CALL_STATE) }
     }
