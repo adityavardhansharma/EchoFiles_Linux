@@ -1318,6 +1318,11 @@ impl App {
                     extra(s.phone_index, "index"),
                 ),
                 self.setting("Receive camera backup", "New camera photos save to ~/Pictures/Phone/Backup.", extra(s.backup, "backup")),
+                self.setting(
+                    "Allow remote relay",
+                    "Optional encrypted fallback when your phone is away from local Wi-Fi or USB. Off by default.",
+                    sw(s.remote_relay, PhoneMsg::SetRemoteRelay),
+                ),
             ],
         ));
         groups.push(self.group(

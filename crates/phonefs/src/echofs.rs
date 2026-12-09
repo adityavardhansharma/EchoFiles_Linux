@@ -1,11 +1,128 @@
-//! Async `EchoFS` binary client over `ef_echoproto::FrameMux`.
+//! Async `EchoFS` binary client over `quinn` QUIC 0-RTT bidi RPC streams (and `FrameMux`).
 
 use std::io;
+use std::net::SocketAddr;
 
 use ef_echoproto::fs::{EchoAttr, EchoDirEntry, EchoStatFs, FsRequest, FsResponse};
 use ef_echoproto::mux::FrameMux;
+use ef_echoproto::quic;
 use ef_echoproto::{Frame, FrameKind};
+use quinn::{Connection, Endpoint};
 
+/// High-throughput `EchoFS` client backed directly by a `quinn::Connection`.
+///
+/// Every FUSE RPC runs on its own 0-RTT-capable QUIC bidi stream so directory reads,
+/// parallel file transfers, and thumbnail fetches never head-of-line block each other.
+pub struct EchoFsQuicClient {
+    endpoint: Endpoint,
+    conn: Connection,
+}
+
+impl EchoFsQuicClient {
+    pub async fn connect(remote: SocketAddr, fingerprint: String) -> io::Result<Self> {
+        let (endpoint, conn) = quic::connect_peer(remote, Some(fingerprint), None).await?;
+        Ok(Self { endpoint, conn })
+    }
+
+    async fn rpc(&self, req: &FsRequest) -> io::Result<FsResponse> {
+        quic::rpc_call(&self.conn, FrameKind::FsReq, req).await
+    }
+
+    pub async fn stat(&self, path: &str, follow_symlinks: bool) -> io::Result<EchoAttr> {
+        match self.rpc(&FsRequest::Stat { path: path.into(), follow_symlinks }).await? {
+            FsResponse::Attr(a) => Ok(a),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
+        }
+    }
+
+    pub async fn readdir_plus(&self, path: &str, cursor: u32, limit: u32) -> io::Result<(Vec<EchoDirEntry>, Option<u32>)> {
+        match self.rpc(&FsRequest::ReadDirPlus { path: path.into(), cursor, limit }).await? {
+            FsResponse::DirEntries { entries, next_cursor } => Ok((entries, next_cursor)),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
+        }
+    }
+
+    pub async fn read_range(&self, path: &str, offset: u64, len: u32) -> io::Result<(Vec<u8>, bool)> {
+        match self.rpc(&FsRequest::ReadRange { path: path.into(), offset, len }).await? {
+            FsResponse::Data { data, eof } => Ok((data, eof)),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
+        }
+    }
+
+    pub async fn write_range(&self, path: &str, offset: u64, data: Vec<u8>, truncate: bool) -> io::Result<u32> {
+        match self.rpc(&FsRequest::WriteRange { path: path.into(), offset, data, truncate }).await? {
+            FsResponse::Written(n) => Ok(n),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
+        }
+    }
+
+    pub async fn create(&self, path: &str, exclusive: bool) -> io::Result<EchoAttr> {
+        match self.rpc(&FsRequest::Create { path: path.into(), exclusive }).await? {
+            FsResponse::Attr(a) => Ok(a),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
+        }
+    }
+
+    pub async fn mkdir(&self, path: &str) -> io::Result<()> {
+        match self.rpc(&FsRequest::Mkdir { path: path.into() }).await? {
+            FsResponse::Ok => Ok(()),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
+        }
+    }
+
+    pub async fn rename(&self, from: &str, to: &str, noreplace: bool) -> io::Result<()> {
+        match self.rpc(&FsRequest::Rename { from: from.into(), to: to.into(), noreplace }).await? {
+            FsResponse::Ok => Ok(()),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
+        }
+    }
+
+    pub async fn unlink(&self, path: &str, is_dir: bool) -> io::Result<()> {
+        match self.rpc(&FsRequest::Unlink { path: path.into(), is_dir }).await? {
+            FsResponse::Ok => Ok(()),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
+        }
+    }
+
+    pub async fn truncate(&self, path: &str, size: u64) -> io::Result<()> {
+        match self.rpc(&FsRequest::Truncate { path: path.into(), size }).await? {
+            FsResponse::Ok => Ok(()),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
+        }
+    }
+
+    pub async fn set_mtime(&self, path: &str, mtime_secs: i64, mtime_nanos: u32) -> io::Result<()> {
+        match self.rpc(&FsRequest::SetMtime { path: path.into(), mtime_secs, mtime_nanos }).await? {
+            FsResponse::Ok => Ok(()),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
+        }
+    }
+
+    pub async fn statfs(&self, path: &str) -> io::Result<EchoStatFs> {
+        match self.rpc(&FsRequest::StatFs { path: path.into() }).await? {
+            FsResponse::StatFs(s) => Ok(s),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
+        }
+    }
+
+    pub fn close(&self) {
+        self.conn.close(0u32.into(), b"unmount");
+        self.endpoint.close(0u32.into(), b"unmount");
+    }
+}
+
+/// Framed `EchoFS` client over an in-process or stream-based `FrameMux` (for tests & USB streams).
 #[derive(Clone)]
 pub struct EchoFsClient {
     mux: FrameMux,
@@ -25,7 +142,7 @@ impl EchoFsClient {
     pub async fn stat(&self, path: &str, follow_symlinks: bool) -> io::Result<EchoAttr> {
         match self.rpc(&FsRequest::Stat { path: path.into(), follow_symlinks }).await? {
             FsResponse::Attr(a) => Ok(a),
-            FsResponse::Err { errno, message } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO }).with_fallback(message)),
+            FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
             _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
         }
     }
@@ -60,14 +177,5 @@ impl EchoFsClient {
             FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
             _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
         }
-    }
-}
-
-trait IoFallback {
-    fn with_fallback(self, _msg: String) -> Self;
-}
-impl IoFallback for io::Error {
-    fn with_fallback(self, _msg: String) -> Self {
-        self
     }
 }

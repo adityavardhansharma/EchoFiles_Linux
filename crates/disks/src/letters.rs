@@ -27,10 +27,12 @@ fn guid(b: &[u8]) -> String {
     )
 }
 
-/// Partition GUID → drive letter, read from a SYSTEM hive file.
+/// Partition GUID → drive letter, memory-mapped directly from a SYSTEM hive file
+/// (avoids heap-copying 15–50 MB hives when only `MountedDevices` pages are touched).
 pub fn read(hive_path: &Path) -> Result<HashMap<String, char>, String> {
-    let bytes = std::fs::read(hive_path).map_err(|e| e.to_string())?;
-    let hive = nt_hive::Hive::without_validation(bytes.as_slice()).map_err(|e| e.to_string())?;
+    let file = std::fs::File::open(hive_path).map_err(|e| e.to_string())?;
+    let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| e.to_string())?;
+    let hive = nt_hive::Hive::without_validation(&map[..]).map_err(|e| e.to_string())?;
     let root = hive.root_key_node().map_err(|e| e.to_string())?;
     let devices = root.subpath("MountedDevices").ok_or("no MountedDevices key")?.map_err(|e| e.to_string())?;
     let mut out = HashMap::new();

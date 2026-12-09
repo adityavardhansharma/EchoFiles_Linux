@@ -9,7 +9,7 @@
 //! The password never leaves this process except to polkit's helper
 //! (`/run/polkit/agent-helper.socket`), which runs PAM and tells polkitd the result.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -41,28 +41,36 @@ impl Prompt {
     }
 }
 
+const MAX_CANCELLED: usize = 64;
+
 struct Agent {
     on_prompt: Box<dyn Fn(Prompt) + Send + Sync>,
-    cancelled: Arc<Mutex<Vec<String>>>,
+    cancelled: Arc<Mutex<VecDeque<String>>>,
 }
 
 fn user_name(uid: u32) -> Option<String> {
-    static PASSWD: std::sync::OnceLock<HashMap<u32, String>> = std::sync::OnceLock::new();
-    let table = PASSWD.get_or_init(|| {
-        let mut map = HashMap::new();
-        if let Ok(passwd) = std::fs::read_to_string("/etc/passwd") {
-            for l in passwd.lines() {
-                let mut f = l.split(':');
-                if let (Some(name), Some(_), Some(id)) = (f.next(), f.next(), f.next())
-                    && let Ok(u) = id.parse::<u32>()
-                {
-                    map.entry(u).or_insert_with(|| name.to_string());
-                }
+    // Thread-safe `getpwuid_r` lookup (works with NSS/LDAP/systemd-homed and never parses /etc/passwd).
+    let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut buf = vec![0u8; 4096];
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    let rc = unsafe {
+        libc::getpwuid_r(
+            uid as libc::uid_t,
+            pwd.as_mut_ptr(),
+            buf.as_mut_ptr().cast::<libc::c_char>(),
+            buf.len(),
+            &mut result,
+        )
+    };
+    if rc == 0 && !result.is_null() {
+        let pwd = unsafe { pwd.assume_init() };
+        if !pwd.pw_name.is_null() {
+            if let Ok(s) = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) }.to_str() {
+                return Some(s.to_owned());
             }
         }
-        map
-    });
-    table.get(&uid).cloned()
+    }
+    None
 }
 
 fn identity_uid(id: &(String, HashMap<String, OwnedValue>)) -> Option<u32> {
@@ -172,7 +180,11 @@ impl Agent {
         if !from_polkit(conn, &header).await {
             return Err(zbus::fdo::Error::AccessDenied("only polkit may cancel authentication".into()));
         }
-        self.cancelled.lock().unwrap().push(cookie);
+        let mut q = self.cancelled.lock().unwrap();
+        if q.len() >= MAX_CANCELLED {
+            q.pop_front();
+        }
+        q.push_back(cookie);
         Ok(())
     }
 }

@@ -433,8 +433,8 @@ struct Inner {
     idle: (Mutex<()>, std::sync::Condvar),
     /// Pre-serialized identity packet bytes keyed by bound TCP port.
     identity_cache: Mutex<Option<(u16, Vec<u8>)>>,
-    /// In-memory cache of `trusted/` records (invalidated on pair/unpair).
-    trusted_cache: Mutex<Option<Arc<Vec<Trusted>>>>,
+    /// In-memory cache of `trusted/` records keyed by directory mtime (invalidated on pair/unpair or external write).
+    trusted_cache: Mutex<Option<(Option<std::time::SystemTime>, Arc<Vec<Trusted>>)>>,
 }
 
 /// The running phone service. Cheap to clone.
@@ -470,12 +470,15 @@ impl Inner {
     }
 
     fn trusted_list(&self) -> Arc<Vec<Trusted>> {
+        let mtime = std::fs::metadata(self.dir.join("trusted")).and_then(|m| m.modified()).ok();
         let mut cache = self.trusted_cache.lock().unwrap();
-        if let Some(ref list) = *cache {
+        if let Some((cached_mtime, ref list)) = *cache
+            && cached_mtime == mtime
+        {
             return list.clone();
         }
         let list = Arc::new(identity::trusted(&self.dir));
-        *cache = Some(list.clone());
+        *cache = Some((mtime, list.clone()));
         list
     }
 

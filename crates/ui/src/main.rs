@@ -22,6 +22,7 @@ mod columns;
 mod connect;
 mod drives;
 mod file_list;
+mod file_list_shader;
 mod folders;
 mod gpu;
 mod indexer;

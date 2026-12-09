@@ -7,11 +7,17 @@
 //! - bytes 2..6: big-endian `u32` logical stream ID (`0` for control plane)
 //! - bytes 6..10: big-endian `u32` payload byte length (capped at `MAX_FRAME_BYTES`)
 
+pub mod audio;
+pub mod compress;
 pub mod fs;
+pub mod iroh_transport;
+pub mod mdns;
 pub mod media;
 pub mod mux;
+pub mod quic;
 pub mod relay;
 pub mod transport;
+pub mod usb;
 
 use std::io;
 

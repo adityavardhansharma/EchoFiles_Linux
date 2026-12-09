@@ -150,6 +150,7 @@ impl Item {
             "other"
         }
     }
+    #[allow(dead_code)]
     fn to_json(&self) -> Value {
         json!({"id": self.id, "path": self.path, "date": self.date, "size": self.size, "video": self.video})
     }

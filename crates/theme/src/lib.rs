@@ -305,7 +305,7 @@ impl Palette {
     /// Recolour a colour-icon SVG authored with the default slot hexes in a single pass.
     pub fn recolor_icon(&self, svg: &str) -> String {
         let mut pairs: Vec<(&[u8; 7], [u8; 7])> = Vec::with_capacity(ICON_SLOT_DEFAULTS.len());
-        for &(slot, default_hex) in ICON_SLOT_DEFAULTS {
+        for (slot, default_hex) in ICON_SLOT_DEFAULTS {
             if default_hex.len() == 7
                 && let Some((_, c)) = self.icon_slots.iter().find(|(s, _)| *s == slot)
             {

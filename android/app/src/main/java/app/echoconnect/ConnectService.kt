@@ -80,6 +80,9 @@ class ConnectService : Service() {
         Work.run {
             Connect.start()
             BluetoothLink.start(appCtx)
+            NsdDiscovery.start(appCtx, android.os.Build.MODEL ?: "Phone", Connect.port().toInt()) { host, port ->
+                Work.run { Connect.connect(host, port) }
+            }
             main.post {
                 ClipboardSync.startWatching(appCtx)
                 announceBurst()
@@ -95,6 +98,7 @@ class ConnectService : Service() {
 
     override fun onDestroy() {
         activeInstance = null
+        NsdDiscovery.stop()
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(net) }
         main.removeCallbacksAndMessages(null)
         transferTicking = false

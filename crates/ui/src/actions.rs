@@ -383,9 +383,23 @@ impl App {
         if sources.is_empty() {
             return Task::none();
         }
-        // Copies inside one Google Drive stay on Google's side: nothing is downloaded and
-        // uploaded again.
-        if kind == Kind::Copy && App::same_cloud(&sources, &dest) {
+        // Static-dispatch VFS transfer planner: copies inside one Google Drive stay
+        // server-side via rclone instead of pulling gigabytes through local FUSE mounts.
+        let cloud_mounts: Vec<(String, PathBuf)> = self
+            .settings
+            .cloud
+            .accounts
+            .iter()
+            .map(|a| (a.id.clone(), ef_cloud::paths::mount_point(&a.id)))
+            .collect();
+        let dest_backend = ef_vfs::classify_path(&dest, &cloud_mounts, &[]);
+        if kind == Kind::Copy
+            && sources.iter().all(|s| {
+                let src_backend = ef_vfs::classify_path(s, &cloud_mounts, &[]);
+                ef_vfs::plan_transfer(&src_backend, &dest_backend) == ef_vfs::TransferStrategy::CloudServerSide
+            })
+            && App::same_cloud(&sources, &dest)
+        {
             return self.cloud_copy_within(sources, dest);
         }
         let id = crate::pane::next_id();

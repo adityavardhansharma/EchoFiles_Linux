@@ -3,16 +3,32 @@ name = "echofiles-echoproto"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "EchoProto v1: binary postcard framing, multiplexed RPCs, EchoFS, and USB/Wi-Fi transport selection"
+description = "EchoProto v1: quinn QUIC mTLS/0-RTT/BBR, binary postcard framing, Opus datagrams, adaptive zstd, EchoFS, mDNS, USB migration, and optional iroh relay"
 
 [lib]
 name = "ef_echoproto"
 
+[features]
+default = ["iroh-relay"]
+iroh-relay = ["dep:iroh"]
+
 [dependencies]
 bytes = "1"
+iroh = { version = "1", optional = true }
 postcard = { version = "1.1", features = ["use-std"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
 serde.workspace = true
-tokio = { version = "1", features = ["io-util", "net", "sync", "time", "rt"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "net", "sync", "time", "rt", "rt-multi-thread"] }
+zstd.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
+[build-dependencies]
+pkg-config = "0.3"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

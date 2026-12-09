@@ -271,8 +271,80 @@ pub fn read_names_with(dir: &Path, fd: &OwnedFd, every: std::time::Duration, mut
     Ok(listing)
 }
 
+/// Batched `io_uring` `IORING_OP_STATX` over a slice of entries (128 SQEs per kernel
+/// enter). Returns `false` if `io_uring` is unavailable on this kernel/sandbox so the
+/// caller falls back cleanly to synchronous `statx(2)`.
+fn try_statx_uring(
+    dir_fd: std::os::fd::RawFd,
+    names: &[u8],
+    name_off: &[u32],
+    base: usize,
+    sizes: &mut [u64],
+    mtimes: &mut [i64],
+    modes: &mut [u32],
+    flags_col: &mut [u16],
+    kinds: &mut [Kind],
+) -> bool {
+    use io_uring::{opcode, types, IoUring};
+    const BATCH: usize = 128;
+    let Ok(mut ring) = IoUring::new((BATCH * 2) as u32) else {
+        return false;
+    };
+    let mut bufs: Vec<libc::statx> = vec![unsafe { std::mem::zeroed() }; BATCH];
+    let at_flags = libc::AT_SYMLINK_NOFOLLOW | libc::AT_STATX_DONT_SYNC;
+    let mask = libc::STATX_SIZE | libc::STATX_MTIME | libc::STATX_TYPE | libc::STATX_MODE;
+    let mut pos = 0;
+    while pos < sizes.len() {
+        let count = (sizes.len() - pos).min(BATCH);
+        {
+            let mut sq = ring.submission();
+            for slot in 0..count {
+                let i = base + pos + slot;
+                let (a, b) = (name_off[i] as usize, name_off[i + 1] as usize);
+                // SAFETY: `push` guarantees NUL-terminated bytes; `bufs` stays pinned for this batch.
+                let cname = unsafe { CStr::from_bytes_with_nul_unchecked(&names[a..b]) };
+                let sqe = opcode::Statx::new(
+                    types::Fd(dir_fd),
+                    cname.as_ptr(),
+                    (&mut bufs[slot] as *mut libc::statx).cast::<types::statx>(),
+                )
+                .flags(at_flags)
+                .mask(mask)
+                .build()
+                .user_data(slot as u64);
+                if unsafe { sq.push(&sqe) }.is_err() {
+                    return false;
+                }
+            }
+        }
+        if ring.submit_and_wait(count).is_err() {
+            return false;
+        }
+        let cq = ring.completion();
+        for cqe in cq {
+            let slot = cqe.user_data() as usize;
+            let off = pos + slot;
+            if cqe.result() == 0 {
+                let st = &bufs[slot];
+                sizes[off] = st.stx_size;
+                mtimes[off] = st.stx_mtime.tv_sec;
+                let mode = st.stx_mode as u32;
+                modes[off] = mode;
+                flags_col[off] |= flags::STATED;
+                if kinds[off] == Kind::Unknown {
+                    kinds[off] = kind_from_mode(mode);
+                }
+            } else {
+                flags_col[off] |= flags::STAT_FAILED;
+            }
+        }
+        pos += count;
+    }
+    true
+}
+
 /// Phase B: size, mtime and mode for every entry, writing directly into disjoint SoA slices
-/// with storage-class-adaptive concurrency (avoiding HDD head thrashing while saturating NVMe).
+/// with storage-class-adaptive concurrency and batched `io_uring` `IORING_OP_STATX` on NVMe/SSD.
 pub fn fill_metadata(listing: &mut Listing, fd: &OwnedFd) {
     let n = listing.len();
     if n == 0 {
@@ -281,7 +353,9 @@ pub fn fill_metadata(listing: &mut Listing, fd: &OwnedFd) {
     let mask = StatxFlags::SIZE | StatxFlags::MTIME | StatxFlags::TYPE | StatxFlags::MODE;
     let at = AtFlags::SYMLINK_NOFOLLOW | AtFlags::STATX_DONT_SYNC;
     let class = crate::hw::storage_class(&listing.dir);
+    let use_uring = n >= 128 && class == crate::hw::StorageClass::NvmeOrSsd;
     let parallel = n >= STAT_CHUNK && crate::hw::stat_threads(class) > 1;
+    let raw_fd = std::os::fd::AsRawFd::as_raw_fd(fd);
     let names = &listing.names;
     let name_off = &listing.name_off;
     let stat_range = |base: usize,
@@ -290,6 +364,9 @@ pub fn fill_metadata(listing: &mut Listing, fd: &OwnedFd) {
                       modes: &mut [u32],
                       flags_col: &mut [u16],
                       kinds: &mut [Kind]| {
+        if use_uring && try_statx_uring(raw_fd, names, name_off, base, sizes, mtimes, modes, flags_col, kinds) {
+            return;
+        }
         for off in 0..sizes.len() {
             let i = base + off;
             let (a, b) = (name_off[i] as usize, name_off[i + 1] as usize);

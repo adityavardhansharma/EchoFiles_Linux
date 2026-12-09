@@ -19,11 +19,14 @@ ef-cloud.workspace = true
 ef-phonefs.workspace = true
 zbus.workspace = true
 iced = { workspace = true, features = ["wayland", "x11", "smol", "crisp", "image-without-codecs"] }
+bytemuck = { version = "1", features = ["derive"] }
 mimalloc.workspace = true
+arc-swap.workspace = true
 rayon.workspace = true
 rustix.workspace = true
 libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
+fast_image_resize = { version = "5", features = ["image"] }
 png = "0.17"
 
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }

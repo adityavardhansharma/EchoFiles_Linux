@@ -170,6 +170,92 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------------------
+// Persistent `redb` + `postcard` delta catalog for Phone Photos & `ef phone`
+// ---------------------------------------------------------------------------------------
+
+const PHONE_MEDIA_TABLE: redb::TableDefinition<u64, &[u8]> = redb::TableDefinition::new("media");
+const PHONE_META_TABLE: redb::TableDefinition<&str, u64> = redb::TableDefinition::new("meta");
+
+/// One cached phone media record persisted in `redb` (`postcard`-encoded) for 0 ms open.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PhoneMediaRecord {
+    pub id: u64,
+    pub name: String,
+    pub folder: String,
+    pub date_secs: i64,
+    pub size: u64,
+    pub video: bool,
+    pub local_path: Option<String>,
+}
+
+/// Persistent binary delta catalog (`ListSince(date_modified, _id)`) backed by `redb`.
+pub struct PhoneCatalogStore {
+    db: redb::Database,
+}
+
+impl PhoneCatalogStore {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let db = redb::Database::create(path).map_err(|e| e.to_string())?;
+        Ok(Self { db })
+    }
+
+    pub fn upsert_batch(&self, items: &[PhoneMediaRecord], cursor_date: u64, cursor_id: u64) -> Result<(), String> {
+        let wx = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut media = wx.open_table(PHONE_MEDIA_TABLE).map_err(|e| e.to_string())?;
+            for item in items {
+                let bytes = postcard::to_stdvec(item).map_err(|e| e.to_string())?;
+                media.insert(item.id, bytes.as_slice()).map_err(|e| e.to_string())?;
+            }
+            let mut meta = wx.open_table(PHONE_META_TABLE).map_err(|e| e.to_string())?;
+            meta.insert("cursor_date", cursor_date).map_err(|e| e.to_string())?;
+            meta.insert("cursor_id", cursor_id).map_err(|e| e.to_string())?;
+        }
+        wx.commit().map_err(|e| e.to_string())
+    }
+
+    pub fn remove_ids(&self, ids: &[u64]) -> Result<(), String> {
+        let wx = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut media = wx.open_table(PHONE_MEDIA_TABLE).map_err(|e| e.to_string())?;
+            for &id in ids {
+                let _ = media.remove(id);
+            }
+        }
+        wx.commit().map_err(|e| e.to_string())
+    }
+
+    /// Last synced `(date_modified, _id)` watermark for `ListSince` delta pulls.
+    pub fn cursor(&self) -> (u64, u64) {
+        let Ok(rx) = self.db.begin_read() else { return (0, 0) };
+        let Ok(meta) = rx.open_table(PHONE_META_TABLE) else { return (0, 0) };
+        let d = meta.get("cursor_date").ok().flatten().map(|v| v.value()).unwrap_or(0);
+        let id = meta.get("cursor_id").ok().flatten().map(|v| v.value()).unwrap_or(0);
+        (d, id)
+    }
+
+    /// Load all cached records sorted newest-first (`date_secs DESC, id DESC`).
+    pub fn list_all(&self) -> Vec<PhoneMediaRecord> {
+        use redb::ReadableTable;
+        let Ok(rx) = self.db.begin_read() else { return Vec::new() };
+        let Ok(media) = rx.open_table(PHONE_MEDIA_TABLE) else { return Vec::new() };
+        let mut out = Vec::new();
+        if let Ok(iter) = media.iter() {
+            for row in iter.flatten() {
+                if let Ok(rec) = postcard::from_bytes::<PhoneMediaRecord>(row.1.value()) {
+                    out.push(rec);
+                }
+            }
+        }
+        out.sort_unstable_by(|a, b| b.date_secs.cmp(&a.date_secs).then(b.id.cmp(&a.id)));
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // The running app's phone link, for `ef phone`
 // ---------------------------------------------------------------------------------------
 

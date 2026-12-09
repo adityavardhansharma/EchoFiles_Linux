@@ -17,12 +17,54 @@ use crate::fold_tables::{CCC, DATA, DECOMP, FOLD, FOLD_BYTES, SLOW};
 /// Appends the folded form of `name` to `out`.
 pub fn fold_into(name: &[u8], out: &mut Vec<u8>) {
     if name.is_ascii() {
-        out.extend(name.iter().map(u8::to_ascii_lowercase));
+        fold_ascii_into(name, out);
         return;
     }
     for chunk in name.utf8_chunks() {
         fold_str(chunk.valid(), out);
         out.extend_from_slice(chunk.invalid());
+    }
+}
+
+/// Runtime-dispatched AVX2 ASCII lowercase folding (32 bytes/iter on AVX2 CPUs,
+/// portable scalar loop elsewhere).
+#[inline]
+fn fold_ascii_into(src: &[u8], out: &mut Vec<u8>) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if src.len() >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+            let start = out.len();
+            out.resize(start + src.len(), 0);
+            // SAFETY: AVX2 checked above; `out` has `src.len()` writable bytes at `start`.
+            unsafe { fold_ascii_avx2(src, &mut out[start..]) };
+            return;
+        }
+    }
+    out.extend(src.iter().map(u8::to_ascii_lowercase));
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn fold_ascii_avx2(src: &[u8], dst: &mut [u8]) {
+    use std::arch::x86_64::*;
+    let len = src.len();
+    let mut i = 0;
+    let a_minus_1 = _mm256_set1_epi8((b'A' - 1) as i8);
+    let z_plus_1 = _mm256_set1_epi8((b'Z' + 1) as i8);
+    let bit5 = _mm256_set1_epi8(0x20);
+    while i + 32 <= len {
+        // SAFETY: `i + 32 <= len` for both `src` and `dst`.
+        let v = unsafe { _mm256_loadu_si256(src.as_ptr().add(i).cast::<__m256i>()) };
+        let ge_a = _mm256_cmpgt_epi8(v, a_minus_1);
+        let le_z = _mm256_cmpgt_epi8(z_plus_1, v);
+        let mask = _mm256_and_si256(_mm256_and_si256(ge_a, le_z), bit5);
+        let lowered = _mm256_or_si256(v, mask);
+        unsafe { _mm256_storeu_si256(dst.as_mut_ptr().add(i).cast::<__m256i>(), lowered) };
+        i += 32;
+    }
+    while i < len {
+        dst[i] = src[i].to_ascii_lowercase();
+        i += 1;
     }
 }
 
@@ -35,7 +77,7 @@ pub fn fold(s: &str) -> Vec<u8> {
 
 fn fold_str(s: &str, out: &mut Vec<u8>) {
     if s.is_ascii() {
-        out.extend(s.bytes().map(|b| b.to_ascii_lowercase()));
+        fold_ascii_into(s.as_bytes(), out);
         return;
     }
     // Fast path: every character folds on its own (one table lookup each).
@@ -55,6 +97,12 @@ fn fold_str(s: &str, out: &mut Vec<u8>) {
         } else if slow_pages()[(cp >> 8) as usize].0 != slow_pages()[(cp >> 8) as usize].1 && SLOW.binary_search(&cp).is_ok() {
             out.truncate(start);
             return fold_slow(s, out);
+        } else if c.is_uppercase() {
+            for l in c.to_lowercase() {
+                if !is_diacritic(l) {
+                    out.extend_from_slice(l.encode_utf8(&mut buf).as_bytes());
+                }
+            }
         } else {
             out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
         }
@@ -106,17 +154,14 @@ fn fold_slow(s: &str, out: &mut Vec<u8>) {
     }
 }
 
-/// Per 256-code-point page: the range of `table` entries on that page.
-fn pages<T>(table: &'static [(u32, T)]) -> Vec<(u32, u32)>
-where
-    T: 'static,
-{
-    let mut p = vec![(0u32, 0u32); 0x1100];
+/// Compile-time 256-code-point page index builders (zero runtime heap or `Box::leak`).
+const fn build_fold_pages() -> [(u32, u32); 0x1100] {
+    let mut p = [(0u32, 0u32); 0x1100];
     let mut i = 0;
-    while i < table.len() {
-        let page = (table[i].0 >> 8) as usize;
+    while i < FOLD.len() {
+        let page = (FOLD[i].0 >> 8) as usize;
         let start = i;
-        while i < table.len() && (table[i].0 >> 8) as usize == page {
+        while i < FOLD.len() && (FOLD[i].0 >> 8) as usize == page {
             i += 1;
         }
         p[page] = (start as u32, i as u32);
@@ -124,33 +169,71 @@ where
     p
 }
 
+const fn build_slow_pages() -> [(u32, u32); 0x1100] {
+    let mut p = [(0u32, 0u32); 0x1100];
+    let mut i = 0;
+    while i < SLOW.len() {
+        let page = (SLOW[i] >> 8) as usize;
+        let start = i;
+        while i < SLOW.len() && (SLOW[i] >> 8) as usize == page {
+            i += 1;
+        }
+        p[page] = (start as u32, i as u32);
+    }
+    p
+}
+
+const fn build_decomp_pages() -> [(u32, u32); 0x1100] {
+    let mut p = [(0u32, 0u32); 0x1100];
+    let mut i = 0;
+    while i < DECOMP.len() {
+        let page = (DECOMP[i].0 >> 8) as usize;
+        let start = i;
+        while i < DECOMP.len() && (DECOMP[i].0 >> 8) as usize == page {
+            i += 1;
+        }
+        p[page] = (start as u32, i as u32);
+    }
+    p
+}
+
+const fn build_ccc_pages() -> [(u32, u32); 0x1100] {
+    let mut p = [(0u32, 0u32); 0x1100];
+    let mut i = 0;
+    while i < CCC.len() {
+        let page = (CCC[i].0 >> 8) as usize;
+        let start = i;
+        while i < CCC.len() && (CCC[i].0 >> 8) as usize == page {
+            i += 1;
+        }
+        p[page] = (start as u32, i as u32);
+    }
+    p
+}
+
+static FOLD_PAGES: [(u32, u32); 0x1100] = build_fold_pages();
+static SLOW_PAGES: [(u32, u32); 0x1100] = build_slow_pages();
+static DECOMP_PAGES: [(u32, u32); 0x1100] = build_decomp_pages();
+static CCC_PAGES: [(u32, u32); 0x1100] = build_ccc_pages();
+
+#[inline]
 fn fold_pages() -> &'static [(u32, u32)] {
-    static P: std::sync::OnceLock<Vec<(u32, u32)>> = std::sync::OnceLock::new();
-    P.get_or_init(|| {
-        let keys: &'static [(u32, ())] = Box::leak(FOLD.iter().map(|e| (e.0, ())).collect::<Vec<_>>().into_boxed_slice());
-        pages(keys)
-    })
+    &FOLD_PAGES
 }
 
+#[inline]
 fn slow_pages() -> &'static [(u32, u32)] {
-    static P: std::sync::OnceLock<Vec<(u32, u32)>> = std::sync::OnceLock::new();
-    P.get_or_init(|| {
-        let keys: &'static [(u32, ())] = Box::leak(SLOW.iter().map(|&e| (e, ())).collect::<Vec<_>>().into_boxed_slice());
-        pages(keys)
-    })
+    &SLOW_PAGES
 }
 
+#[inline]
 fn decomp_pages() -> &'static [(u32, u32)] {
-    static P: std::sync::OnceLock<Vec<(u32, u32)>> = std::sync::OnceLock::new();
-    P.get_or_init(|| {
-        let keys: &'static [(u32, ())] = Box::leak(DECOMP.iter().map(|e| (e.0, ())).collect::<Vec<_>>().into_boxed_slice());
-        pages(keys)
-    })
+    &DECOMP_PAGES
 }
 
+#[inline]
 fn ccc_pages() -> &'static [(u32, u32)] {
-    static P: std::sync::OnceLock<Vec<(u32, u32)>> = std::sync::OnceLock::new();
-    P.get_or_init(|| pages(&CCC))
+    &CCC_PAGES
 }
 
 /// Canonical combining class (0 for most characters).

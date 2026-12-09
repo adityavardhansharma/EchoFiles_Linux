@@ -19,8 +19,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
+
+use arc_swap::ArcSwap;
 
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
 
@@ -97,24 +99,27 @@ pub fn client(argv: &[String], cwd: &std::path::Path, out_tty: bool) -> Option<u
 // Server (the app)
 // ---------------------------------------------------------------------------------------
 
-/// What stays loaded between requests.
+/// What stays loaded between requests (lock-free `ArcSwap` settings snapshot).
 struct Warm {
-    settings: Mutex<(Option<SystemTime>, Arc<Settings>)>,
+    settings: ArcSwap<(Option<SystemTime>, Arc<Settings>)>,
     indexes: Arc<Indexes>,
     pool: rayon::ThreadPool,
 }
 
 impl Warm {
-    /// The settings, re-read only when the file changed.
+    /// The settings, re-read only when the file changed (lock-free fast path).
     fn settings(&self) -> Arc<Settings> {
         let mtime = std::fs::metadata(Settings::path()).and_then(|m| m.modified()).ok();
-        let mut s = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-        if s.0 != mtime
-            && let Ok(fresh) = Settings::load()
-        {
-            *s = (mtime, Arc::new(fresh));
+        let cur = self.settings.load();
+        if cur.0 == mtime {
+            return cur.1.clone();
         }
-        s.1.clone()
+        if let Ok(fresh) = Settings::load() {
+            let arc = Arc::new(fresh);
+            self.settings.store(Arc::new((mtime, arc.clone())));
+            return arc;
+        }
+        cur.1.clone()
     }
 }
 
@@ -132,7 +137,7 @@ pub fn spawn() -> bool {
             return false;
         };
         let warm = Arc::new(Warm {
-            settings: Mutex::new((None, Arc::new(Settings::load().unwrap_or_default()))),
+            settings: ArcSwap::from_pointee((None, Arc::new(Settings::load().unwrap_or_default()))),
             indexes: super::shared_indexes(),
             pool,
         });
@@ -155,8 +160,8 @@ pub fn spawn() -> bool {
                         Ok(c) if c.uid == me => {}
                         _ => continue,
                     }
-                    let warm = warm.clone();
-                    warm.pool.spawn(move || serve(stream, &warm));
+                    let warm_task = warm.clone();
+                    warm.pool.spawn(move || serve(stream, &warm_task));
                 }
             })
             .is_ok()

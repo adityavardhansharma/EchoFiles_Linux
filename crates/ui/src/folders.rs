@@ -218,6 +218,7 @@ impl Folders {
         Some((p.icon.as_deref().unwrap_or("folder"), p.color.as_deref()))
     }
 
+    #[allow(dead_code)]
     pub fn has_decor(&self) -> bool {
         self.map.values().any(|p| p.color.is_some() || p.icon.is_some())
     }

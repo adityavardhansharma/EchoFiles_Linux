@@ -1,11 +1,12 @@
 //! On-disk format, designed to be searched in place through `mmap`:
 //!
 //! ```text
-//! header (64 B): magic "EFIDX003", n, folded_len, orig_len, root_len, excl_len,
-//!                skip_cache_tagged, reserved                      — all u64
+//! header (64 B): magic "EFIDX004", n, folded_len, orig_len, root_len, excl_len,
+//!                skip_cache_tagged, content_hash                  — all u64
 //! root path, exclude names (NUL-separated), zero padding to 4 bytes
 //! parent [u32; n] · end [u32; n] · foff [u32; n + 1] · ooff [u32; n]
 //! flags [u8; n] · folded [u8; folded_len] · orig [u8; orig_len]
+//! [EFIDX004] zero padding to 8 bytes · trigram_blocks [[u64; 4]; ceil(n / 4096)]
 //! ```
 //!
 //! The folded arena is stored ready to search, so opening an index costs a validation pass
@@ -23,7 +24,8 @@ use std::path::{Path, PathBuf};
 use crate::view::{Names, View};
 use crate::{Index, Kind, NONE, Options, Query, Stats};
 
-const MAGIC: &[u8; 8] = b"EFIDX003";
+const MAGIC_V3: &[u8; 8] = b"EFIDX003";
+const MAGIC: &[u8; 8] = b"EFIDX004";
 const HEADER: usize = 64;
 
 #[cfg(not(target_endian = "little"))]
@@ -79,14 +81,17 @@ impl Index {
         );
         let parent = path.parent().ok_or_else(|| io::Error::other("missing parent"))?;
         let pad_len = pad4(root.len() + excl.len()) - (root.len() + excl.len());
-        let total_len = (HEADER
+        let trigrams = crate::trigram::TrigramBlocks::build(&self.foff, &self.folded);
+        let body_before_trigrams = HEADER
             + root.len()
             + excl.len()
             + pad_len
             + 4 * (self.parent.len() + self.end.len() + self.foff.len() + ooff.len())
             + self.flags.len()
             + self.folded.len()
-            + orig.len()) as u64;
+            + orig.len();
+        let trigram_pad = body_before_trigrams.next_multiple_of(8) - body_before_trigrams;
+        let total_len = (body_before_trigrams + trigram_pad + trigrams.serialized_len()) as u64;
         if same_header_hash(path, total_len, hash) {
             return Ok(false);
         }
@@ -112,6 +117,8 @@ impl Index {
             w.write_all(&self.flags)?;
             w.write_all(&self.folded)?;
             w.write_all(&orig)?;
+            w.write_all(&[0u8; 7][..trigram_pad])?;
+            trigrams.write_to(&mut *w)?;
             Ok(())
         })?;
         Ok(true)
@@ -234,6 +241,7 @@ pub struct MappedIndex {
     parent_at: usize,
     folded_len: usize,
     orig_len: usize,
+    trigrams_at: Option<(usize, usize)>,
     trigrams: std::sync::OnceLock<crate::trigram::TrigramBlocks>,
 }
 
@@ -250,7 +258,7 @@ impl MappedIndex {
         }
         let mut hdr = [0u8; HEADER];
         file.read_exact(&mut hdr)?;
-        if &hdr[..8] != MAGIC {
+        if &hdr[..8] != MAGIC && &hdr[..8] != MAGIC_V3 {
             return Err(bad());
         }
         let n = u64::from_le_bytes(hdr[8..16].try_into().unwrap()) as usize;
@@ -266,7 +274,11 @@ impl MappedIndex {
         // them in place, so the mapped bytes can't change under us.
         let map = Map::of(&file)?;
         let bad = || io::Error::new(io::ErrorKind::InvalidData, "not an EchoFiles index");
-        if map.len() < HEADER || &map[..8] != MAGIC {
+        if map.len() < HEADER {
+            return Err(bad());
+        }
+        let is_v4 = &map[..8] == MAGIC;
+        if !is_v4 && &map[..8] != MAGIC_V3 {
             return Err(bad());
         }
         let rd = |at: usize| u64::from_le_bytes(map[at..at + 8].try_into().unwrap()) as usize;
@@ -277,14 +289,25 @@ impl MappedIndex {
             .map(|v| v & !3)
             .and_then(|v| v.checked_add(HEADER))
             .ok_or_else(bad)?;
-        let need = n
+        let body_end = n
             .checked_mul(17)
             .and_then(|v| parent_at.checked_add(4).and_then(|p| v.checked_add(p)))
             .and_then(|v| v.checked_add(folded_len))
-            .and_then(|v| v.checked_add(orig_len));
-        if n == 0 || need != Some(map.len()) {
-            return Err(bad());
-        }
+            .and_then(|v| v.checked_add(orig_len))
+            .ok_or_else(bad)?;
+        let trigrams_at = if is_v4 {
+            let aligned = body_end.checked_next_multiple_of(8).ok_or_else(bad)?;
+            let tri_len = n.div_ceil(crate::trigram::BLOCK_SIZE).checked_mul(32).ok_or_else(bad)?;
+            if n == 0 || aligned.checked_add(tri_len) != Some(map.len()) {
+                return Err(bad());
+            }
+            Some((aligned, tri_len))
+        } else {
+            if n == 0 || body_end != map.len() {
+                return Err(bad());
+            }
+            None
+        };
         let root = PathBuf::from(OsStr::from_bytes(&map[HEADER..HEADER + root_len]));
         let excl = &map[HEADER + root_len..HEADER + root_len + excl_len];
         let all: Vec<Vec<u8>> = if excl.is_empty() { Vec::new() } else { excl.split(|&b| b == 0).map(<[u8]>::to_vec).collect() };
@@ -298,6 +321,7 @@ impl MappedIndex {
             parent_at,
             folded_len,
             orig_len,
+            trigrams_at,
             trigrams: std::sync::OnceLock::new(),
         };
         let ok = if hash != 0 { m.validate_header_fast() } else { m.validate() };
@@ -370,9 +394,15 @@ impl MappedIndex {
         }
     }
 
-    /// Lazily-built block trigram bloom filter for skipping non-matching `folded` blocks.
+    /// Precomputed block trigram bloom filter: loaded in O(1) directly from `EFIDX004`
+    /// without faulting `folded` pages (falls back to lazy build for legacy `EFIDX003`).
     pub fn trigrams(&self) -> &crate::trigram::TrigramBlocks {
         self.trigrams.get_or_init(|| {
+            if let Some((at, len)) = self.trigrams_at
+                && let Some(tb) = crate::trigram::TrigramBlocks::from_bytes(&self.map[at..at + len])
+            {
+                return tb;
+            }
             let v = self.view();
             crate::trigram::TrigramBlocks::build(v.foff, v.folded)
         })

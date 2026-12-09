@@ -291,13 +291,95 @@ fn lines(path: &Path) -> impl Iterator<Item = Value> {
         .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
 }
 
-/// Read a catalog: base, then the delta in order.
+/// Read a catalog: prefer the binary `redb` store when it is at least as fresh as `base`,
+/// else JSONL base + delta.
 pub fn load_from(base: &Path, delta: &Path) -> Catalog {
-    let mut c = Catalog::from_entries(lines(base).filter_map(|v| Entry::from_json(&v)));
+    let redb_path = base.with_extension("redb");
+    let redb_fresh = match (
+        std::fs::metadata(&redb_path).and_then(|m| m.modified()).ok(),
+        std::fs::metadata(base).and_then(|m| m.modified()).ok(),
+    ) {
+        (Some(rt), Some(bt)) => rt >= bt,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    let mut c = if redb_fresh && let Some(c) = load_redb(&redb_path) {
+        c
+    } else {
+        Catalog::from_entries(lines(base).filter_map(|v| Entry::from_json(&v)))
+    };
     for v in lines(delta) {
         c.apply(&v);
     }
     c
+}
+
+const REDB_ENTRIES: redb::TableDefinition<&str, &[u8]> = redb::TableDefinition::new("entries");
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BinEntry {
+    id: String,
+    parent: String,
+    path: String,
+    dir: bool,
+    size: i64,
+    modified: i64,
+    mime: String,
+    md5: String,
+}
+
+fn load_redb(path: &Path) -> Option<Catalog> {
+    use redb::{ReadableTable, ReadableTableMetadata};
+    if !path.exists() {
+        return None;
+    }
+    let db = redb::Database::open(path).ok()?;
+    let rx = db.begin_read().ok()?;
+    let table = rx.open_table(REDB_ENTRIES).ok()?;
+    let mut entries = Vec::with_capacity(table.len().ok()? as usize);
+    for row in table.iter().ok()? {
+        let (_, val) = row.ok()?;
+        if let Ok(b) = postcard::from_bytes::<BinEntry>(val.value()) {
+            entries.push(Entry {
+                id: b.id,
+                parent: b.parent,
+                path: b.path,
+                dir: b.dir,
+                size: b.size,
+                modified: b.modified,
+                mime: b.mime,
+                md5: b.md5,
+            });
+        }
+    }
+    Some(Catalog::from_entries(entries))
+}
+
+fn write_redb(path: &Path, c: &Catalog) -> io::Result<()> {
+    let tmp = path.with_extension(format!("redb.{}.tmp", std::process::id()));
+    let db = redb::Database::create(&tmp).map_err(|e| io::Error::other(e.to_string()))?;
+    let wx = db.begin_write().map_err(|e| io::Error::other(e.to_string()))?;
+    {
+        let mut table = wx.open_table(REDB_ENTRIES).map_err(|e| io::Error::other(e.to_string()))?;
+        for e in c.entries() {
+            let b = BinEntry {
+                id: e.id.clone(),
+                parent: e.parent.clone(),
+                path: e.path.clone(),
+                dir: e.dir,
+                size: e.size,
+                modified: e.modified,
+                mime: e.mime.clone(),
+                md5: e.md5.clone(),
+            };
+            if let Ok(bytes) = postcard::to_stdvec(&b) {
+                let _ = table.insert(e.key(), bytes.as_slice());
+            }
+        }
+    }
+    wx.commit().map_err(|e| io::Error::other(e.to_string()))?;
+    drop(db);
+    std::fs::rename(&tmp, path)
 }
 
 pub fn load(account: &str) -> Catalog {
@@ -355,6 +437,7 @@ pub fn write_base_to(base: &Path, delta: &Path, c: &Catalog) -> io::Result<()> {
         w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     }
     std::fs::rename(&tmp, base)?;
+    let _ = write_redb(&base.with_extension("redb"), c);
     let _ = std::fs::remove_file(delta);
     Ok(())
 }

@@ -13,9 +13,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
@@ -47,14 +47,80 @@ import app.echoconnect.R
 
 val Mono = FontFamily(Font(R.font.jetbrains_mono), Font(R.font.jetbrains_mono_bold, FontWeight.Bold))
 val LocalTokens = staticCompositionLocalOf { THEMES.getValue("echo") }
+val LocalContentColor = compositionLocalOf { Color.White }
 @Composable fun token(name: String): Color = Color(LocalTokens.current[name] ?: THEMES.getValue("echo").getValue(name))
 internal fun Map<String, Long>.color(name: String) = Color(this[name] ?: THEMES.getValue("echo").getValue(name))
 
+/** Pure Compose Foundation theme provider (zero Material3 APK overhead). */
 @Composable fun EchoTheme(tokens: Map<String, Long>, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalTokens provides tokens) {
-        val scheme = darkColorScheme(primary = token("accent"), onPrimary = token("on-accent"), background = token("bg"), onBackground = token("ink"), surface = token("bg-raised"), onSurface = token("ink"), outline = token("line-strong"), error = token("danger"))
-        MaterialTheme(colorScheme = scheme, typography = Typography(bodyLarge = TextStyle(fontFamily = Mono, fontSize = 15.sp, lineHeight = 22.sp)), content = content)
-    }
+    CompositionLocalProvider(
+        LocalTokens provides tokens,
+        LocalContentColor provides tokens.color("ink"),
+        content = content,
+    )
+}
+
+/** Drop-in lightweight replacement for Material3 `Text` built directly on Foundation `BasicText`. */
+@Composable fun Text(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    fontSize: TextUnit = 15.sp,
+    fontWeight: FontWeight? = null,
+    fontFamily: FontFamily? = Mono,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
+    textAlign: TextAlign? = null,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    overflow: TextOverflow = TextOverflow.Clip,
+    maxLines: Int = Int.MAX_VALUE,
+) {
+    val resolved = if (color == Color.Unspecified) LocalContentColor.current else color
+    BasicText(
+        text = text,
+        modifier = modifier,
+        style = TextStyle(
+            color = resolved,
+            fontSize = fontSize,
+            fontWeight = fontWeight,
+            fontFamily = fontFamily,
+            letterSpacing = letterSpacing,
+            textAlign = textAlign ?: TextAlign.Unspecified,
+            lineHeight = lineHeight,
+        ),
+        overflow = overflow,
+        maxLines = maxLines,
+    )
+}
+
+@Composable fun Text(
+    text: AnnotatedString,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    fontSize: TextUnit = 15.sp,
+    fontWeight: FontWeight? = null,
+    fontFamily: FontFamily? = Mono,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
+    textAlign: TextAlign? = null,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    overflow: TextOverflow = TextOverflow.Clip,
+    maxLines: Int = Int.MAX_VALUE,
+) {
+    val resolved = if (color == Color.Unspecified) LocalContentColor.current else color
+    BasicText(
+        text = text,
+        modifier = modifier,
+        style = TextStyle(
+            color = resolved,
+            fontSize = fontSize,
+            fontWeight = fontWeight,
+            fontFamily = fontFamily,
+            letterSpacing = letterSpacing,
+            textAlign = textAlign ?: TextAlign.Unspecified,
+            lineHeight = lineHeight,
+        ),
+        overflow = overflow,
+        maxLines = maxLines,
+    )
 }
 
 /**
@@ -271,7 +337,19 @@ enum class BtnSize(val height: Int, val text: Int, val pad: Int, val icon: Int) 
 }
 
 @Composable fun Spinner(size: Int = 16) {
-    CircularProgressIndicator(Modifier.size(size.dp).semantics { contentDescription = "Working" }, color = token("accent"), trackColor = token("line"), strokeWidth = 2.dp)
+    val accent = token("accent")
+    val track = token("line")
+    val angle by rememberInfiniteTransition(label = "spinner").animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+        label = "angle",
+    )
+    Canvas(Modifier.size(size.dp).semantics { contentDescription = "Working" }) {
+        val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+        drawArc(color = track, startAngle = 0f, sweepAngle = 360f, useCenter = false, style = stroke)
+        drawArc(color = accent, startAngle = angle, sweepAngle = 110f, useCenter = false, style = stroke)
+    }
 }
 
 /** A colour block that explains something, with an optional action. */

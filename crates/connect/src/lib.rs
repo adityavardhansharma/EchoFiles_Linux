@@ -15,8 +15,6 @@ use ef_phone::{Device, Event, Service, Source, Value, json};
 
 #[doc(hidden)]
 pub mod echofs;
-#[doc(hidden)]
-pub mod sftp;
 
 uniffi::setup_scaffolding!();
 
@@ -42,7 +40,7 @@ type Transfers = Arc<Mutex<HashMap<u64, (u64, Arc<AtomicU64>)>>>;
 pub struct Core {
     svc: Service,
     progress: Transfers,
-    sftp: Mutex<Option<sftp::Server>>,
+    fs: Mutex<Option<echofs::QuicFsServer>>,
     dir: std::path::PathBuf,
 }
 
@@ -91,26 +89,6 @@ fn event_json(e: &Event, progress: &Mutex<HashMap<u64, (u64, Arc<AtomicU64>)>>) 
     }
 }
 
-/// The file server's host key seed, made once and kept with the pairings: the server's
-/// key then stays the same however often Android restarts it.
-fn host_key_seed(dir: &std::path::Path) -> Result<[u8; 32], String> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let path = dir.join("sftp-host-key");
-    if let Ok(b) = std::fs::read(&path)
-        && let Ok(seed) = <[u8; 32]>::try_from(b.as_slice())
-    {
-        return Ok(seed);
-    }
-    let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
-    let tmp = dir.join("sftp-host-key.tmp");
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
-    f.write_all(&seed).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-    Ok(seed)
-}
-
 fn parse(body: &str) -> Value {
     serde_json::from_str(body).unwrap_or_else(|_| json!({}))
 }
@@ -132,7 +110,7 @@ impl Core {
             }
         })
         .map_err(|e| CoreError::Failed(e.to_string()))?;
-        Ok(Arc::new(Core { svc, progress, sftp: Mutex::new(None), dir }))
+        Ok(Arc::new(Core { svc, progress, fs: Mutex::new(None), dir }))
     }
 
     pub fn expect_qr(&self, id: String, fingerprint: String) {
@@ -264,18 +242,18 @@ impl Core {
             .to_string()
     }
 
-    /// Serve `roots` (name → folder) over SFTP for the laptop and tell it how to connect,
-    /// including the host key's fingerprint, which EchoFiles pins.
-    /// Returns the port, or an error.
+    /// Serve `roots` (name → folder) over `EchoFS` (`quinn` QUIC + mTLS X.509 pinning)
+    /// and send the connection metadata to the paired laptop. Returns the UDP QUIC port.
     pub fn start_sftp(&self, laptop: String, roots: Vec<String>, names: Vec<String>) -> Result<u16, CoreError> {
-        let mut slot = self.sftp.lock().unwrap();
+        let mut slot = self.fs.lock().unwrap();
         let server = match slot.take() {
             Some(s) => s,
-            None => sftp::Server::start(roots.clone(), host_key_seed(&self.dir).map_err(CoreError::Failed)?).map_err(CoreError::Failed)?,
+            None => echofs::QuicFsServer::start(roots.clone(), &self.dir).map_err(CoreError::Failed)?,
         };
         let port = server.port();
         let body = json!({
             "port": port, "user": server.user(), "password": server.password(), "hostKeyFingerprint": server.fingerprint(),
+            "protocol": "echofs-quic-v1",
             "path": roots.first().cloned().unwrap_or_default(), "multiPaths": roots, "pathNames": names,
         });
         *slot = Some(server);
@@ -284,6 +262,6 @@ impl Core {
     }
 
     pub fn stop_sftp(&self) {
-        self.sftp.lock().unwrap().take();
+        self.fs.lock().unwrap().take();
     }
 }

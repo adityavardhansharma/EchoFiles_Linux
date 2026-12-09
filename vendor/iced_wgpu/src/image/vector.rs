@@ -221,7 +221,7 @@ impl Cache {
                 if let Some(entry) = self.rasterized.remove(&k) {
                     atlas.remove(&entry);
                 }
-                self.rasterized_last_used.remove(&k);
+                let _ = self.rasterized_last_used.remove(&k);
             }
         }
 
@@ -234,8 +234,8 @@ impl Cache {
             entries.sort_unstable_by_key(|&(_, t)| t);
             let evict = entries.len().saturating_sub(MAX_SVGS);
             for (k, _) in entries.into_iter().take(evict) {
-                self.svgs.remove(&k);
-                self.svg_last_used.remove(&k);
+                let _ = self.svgs.remove(&k);
+                let _ = self.svg_last_used.remove(&k);
             }
         }
 
