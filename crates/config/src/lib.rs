@@ -515,24 +515,34 @@ pub fn cloud_index_dir() -> PathBuf {
 
 /// `$XDG_RUNTIME_DIR/echofiles/cloud` — one folder per mounted Drive account.
 pub fn cloud_mount_root() -> PathBuf {
-    runtime_dir().join("cloud")
+    runtime_dir_path().join("cloud")
 }
 
-/// Inside a mounted Google Drive.
+/// Inside a mounted Google Drive (zero-syscall path prefix check).
 pub fn is_cloud_path(p: &Path) -> bool {
-    p.starts_with(cloud_mount_root())
+    let root = runtime_dir_path();
+    p.strip_prefix(&root).is_ok_and(|rest| rest.starts_with("cloud"))
+}
+
+fn runtime_dir_path() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("echofiles"))
+        .unwrap_or_else(|| config_dir().join("runtime"))
 }
 
 /// `$XDG_RUNTIME_DIR/echofiles` — per-login, private: the phone's folder is mounted here.
 /// Without a runtime dir, a private folder in the config dir stands in.
 pub fn runtime_dir() -> PathBuf {
     use std::os::unix::fs::DirBuilderExt;
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join("echofiles"))
-        .unwrap_or_else(|| config_dir().join("runtime"));
-    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir);
+    static ENSURED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    let dir = runtime_dir_path();
+    let mut g = ENSURED.lock().unwrap_or_else(|e| e.into_inner());
+    if g.as_ref() != Some(&dir) {
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir);
+        *g = Some(dir.clone());
+    }
     dir
 }
 
