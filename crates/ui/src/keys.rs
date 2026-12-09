@@ -40,6 +40,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Shift+↑ ↓", "extend the selection"),
             ("Ctrl+click", "add or remove one"),
             ("Ctrl+A", "select all"),
+            ("Ctrl+I", "invert the selection"),
             ("Esc", "clear the selection, filter or search"),
         ],
     ),
@@ -47,6 +48,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         "Files",
         &[
             ("Ctrl+C  Ctrl+X  Ctrl+V", "copy · cut · paste"),
+            ("Ctrl+Shift+V", "paste as links"),
             ("F2", "rename"),
             ("Del", "move to the Trash"),
             ("Shift+Del", "delete permanently"),

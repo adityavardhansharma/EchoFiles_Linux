@@ -36,11 +36,13 @@ mod phone_link;
 mod phone_view;
 mod preview;
 mod remote;
+mod scribe;
 mod search;
 mod settings;
 mod style;
 mod system;
 mod thumbs;
+mod tools;
 mod view;
 mod widgets;
 
