@@ -227,10 +227,10 @@ impl App {
         if !verb.is_empty() {
             r = r.push(w::kbd_chip(p, verb));
         }
-        let pal = p.clone();
+        let (bg_raised, accent) = (color(p.bg_raised), color(p.accent));
         let chip = container(r).padding([4, 8]).style(move |_| container::Style {
-            background: Some(Background::Color(color(pal.bg_raised))),
-            border: Border { color: color(pal.accent), width: 1.0, radius: 2.0.into() },
+            background: Some(Background::Color(bg_raised)),
+            border: Border { color: accent, width: 1.0, radius: 2.0.into() },
             ..Default::default()
         });
         Some(pin(chip).x(d.at.x + 14.0).y(d.at.y + 10.0).into())
@@ -279,19 +279,19 @@ impl App {
             if self.tabs.len() > 1 {
                 content = content.push(w::icon_button(p, &self.icons, "close", Some(Message::CloseTab(i)), false));
             }
-            let pal = p.clone();
+            let (bg, hover_bg, ink) = (color(p.bg), color(p.state_hover), color(p.ink));
             let tabb = button(container(content).height(TABS_H - 2.0).align_y(Alignment::Center).max_width(tab_w).clip(true))
                 .padding([0, 10])
                 .on_press(Message::SelectTab(i))
                 .style(move |_, status| button::Style {
                     background: Some(Background::Color(if active {
-                        color(pal.bg)
+                        bg
                     } else if matches!(status, button::Status::Hovered) {
-                        color(pal.state_hover)
+                        hover_bg
                     } else {
                         Color::TRANSPARENT
                     })),
-                    text_color: color(pal.ink),
+                    text_color: ink,
                     border: Border::default(),
                     ..Default::default()
                 });
@@ -394,16 +394,15 @@ impl App {
                     .color(ink)
                     .wrapping(text::Wrapping::None),
             );
-            let pal = p.clone();
-            let hover_ink = color(p.ink_strong);
+            let (hover_bg, press_bg, hover_ink) = (color(p.state_hover), color(p.state_press), color(p.ink_strong));
             let target_ok = !target.as_os_str().is_empty();
             let seg = button(container(content).height(24).align_y(Alignment::Center))
                 .padding([0, 6])
                 .on_press_maybe((!last && target_ok).then(|| Message::Navigate(target.clone())))
                 .style(move |_, status| button::Style {
                     background: match status {
-                        button::Status::Hovered => Some(Background::Color(color(pal.state_hover))),
-                        button::Status::Pressed => Some(Background::Color(color(pal.state_press))),
+                        button::Status::Hovered => Some(Background::Color(hover_bg)),
+                        button::Status::Pressed => Some(Background::Color(press_bg)),
                         _ => None,
                     },
                     text_color: if status == button::Status::Hovered { hover_ink } else { ink },
@@ -522,15 +521,15 @@ impl App {
         };
         let content =
             row![self.glyph(glyph, style::GLYPH, ink), self.glyph("chevron-down", 12.0, ink)].spacing(2).align_y(Alignment::Center);
-        let pal = p.clone();
+        let (hover_bg, press_bg, ink_c) = (color(p.state_hover), color(p.state_press), color(p.ink));
         let b = button(container(content).height(28).padding([0, 6]).align_y(Alignment::Center)).padding(0).on_press(open).style(
             move |_, status| button::Style {
                 background: match status {
-                    button::Status::Hovered => Some(Background::Color(color(pal.state_hover))),
-                    button::Status::Pressed => Some(Background::Color(color(pal.state_press))),
+                    button::Status::Hovered => Some(Background::Color(hover_bg)),
+                    button::Status::Pressed => Some(Background::Color(press_bg)),
                     _ => None,
                 },
-                text_color: color(pal.ink),
+                text_color: ink_c,
                 border: Border { radius: 4.0.into(), ..Border::default() },
                 ..Default::default()
             },
@@ -714,11 +713,11 @@ impl App {
         .align_y(Alignment::Center);
         let inner = container(r).height(style::ROW).align_y(Alignment::Center).padding(Padding { left: indent, ..Padding::ZERO });
         let item: Element<'a, Message> = if drop {
-            let pal = p.clone();
+            let (bg, edge) = (color(p.accent_soft), color(p.accent));
             container(w::row_button(p, inner.into(), false, Some(Message::Navigate(path.clone()))))
                 .style(move |_| container::Style {
-                    background: Some(Background::Color(color(pal.accent_soft))),
-                    border: Border { color: color(pal.accent), width: 1.0, radius: 2.0.into() },
+                    background: Some(Background::Color(bg)),
+                    border: Border { color: edge, width: 1.0, radius: 2.0.into() },
                     ..Default::default()
                 })
                 .into()
