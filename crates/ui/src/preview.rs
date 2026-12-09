@@ -48,18 +48,32 @@ pub struct PreviewData {
     pub cancel: Arc<AtomicBool>,
 }
 
+fn parse_id_table(file: &str) -> std::collections::HashMap<u32, String> {
+    let mut map = std::collections::HashMap::new();
+    if let Ok(t) = std::fs::read_to_string(file) {
+        for l in t.lines() {
+            let mut f = l.split(':');
+            if let (Some(name), Some(_), Some(id_str)) = (f.next(), f.next(), f.next())
+                && let Ok(id) = id_str.parse::<u32>()
+            {
+                map.entry(id).or_insert_with(|| name.to_string());
+            }
+        }
+    }
+    map
+}
+
 fn name_of(file: &str, id: u32) -> String {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|t| {
-            t.lines().find_map(|l| {
-                let mut f = l.split(':');
-                let n = f.next()?;
-                let _ = f.next();
-                (f.next()?.parse::<u32>().ok()? == id).then(|| n.to_string())
-            })
-        })
-        .unwrap_or_else(|| id.to_string())
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static PASSWD: OnceLock<HashMap<u32, String>> = OnceLock::new();
+    static GROUP: OnceLock<HashMap<u32, String>> = OnceLock::new();
+    let table = match file {
+        "/etc/passwd" => PASSWD.get_or_init(|| parse_id_table("/etc/passwd")),
+        "/etc/group" => GROUP.get_or_init(|| parse_id_table("/etc/group")),
+        _ => return parse_id_table(file).remove(&id).unwrap_or_else(|| id.to_string()),
+    };
+    table.get(&id).cloned().unwrap_or_else(|| id.to_string())
 }
 
 /// `rwxr-xr-x`
