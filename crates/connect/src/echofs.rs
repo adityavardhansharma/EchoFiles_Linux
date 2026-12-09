@@ -1,0 +1,290 @@
+//! Binary `EchoFS` server over `ef_echoproto::FrameMux` (replaces SFTP's 32 KiB SSH
+//! framing with direct stateless positioned `pread`/`pwrite` and batched `ReadDirPlus`).
+
+use std::os::unix::fs::{FileExt, MetadataExt};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
+
+use ef_echoproto::fs::{EchoAttr, EchoDirEntry, EchoStatFs, FsRequest, FsResponse};
+use ef_echoproto::mux::FrameMux;
+use ef_echoproto::{Frame, FrameKind};
+use tokio::sync::mpsc;
+
+fn safe_path(roots: &[PathBuf], rel: &str) -> Result<PathBuf, FsResponse> {
+    let base = roots.first().ok_or_else(|| FsResponse::Err {
+        errno: rustix::io::Errno::NOENT.raw_os_error(),
+        message: "no root".into(),
+    })?;
+    let mut out = base.clone();
+    for c in Path::new(rel.trim_start_matches('/')).components() {
+        match c {
+            Component::Normal(x) => out.push(x),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(FsResponse::Err {
+                    errno: rustix::io::Errno::ACCES.raw_os_error(),
+                    message: "invalid path".into(),
+                });
+            }
+        }
+    }
+    // Verify canonicalized existing ancestor stays inside an allowed root.
+    let mut anc = out.as_path();
+    while !anc.exists() {
+        if std::fs::symlink_metadata(anc).is_ok() {
+            return Err(FsResponse::Err {
+                errno: rustix::io::Errno::ACCES.raw_os_error(),
+                message: "dangling symlink".into(),
+            });
+        }
+        anc = anc.parent().ok_or_else(|| FsResponse::Err {
+            errno: rustix::io::Errno::ACCES.raw_os_error(),
+            message: "escape".into(),
+        })?;
+    }
+    let resolved = std::fs::canonicalize(anc).map_err(io_err)?;
+    let rest = out.strip_prefix(anc).map_err(|_| FsResponse::Err {
+        errno: rustix::io::Errno::ACCES.raw_os_error(),
+        message: "escape".into(),
+    })?;
+    let target = if rest.as_os_str().is_empty() { resolved } else { resolved.join(rest) };
+    if roots.iter().any(|r| target.starts_with(r)) {
+        Ok(target)
+    } else {
+        Err(FsResponse::Err {
+            errno: rustix::io::Errno::ACCES.raw_os_error(),
+            message: "outside shared roots".into(),
+        })
+    }
+}
+
+fn io_err(e: std::io::Error) -> FsResponse {
+    FsResponse::Err { errno: e.raw_os_error().unwrap_or(rustix::io::Errno::IO.raw_os_error()), message: e.to_string() }
+}
+
+fn attr_from_meta(m: &std::fs::Metadata) -> EchoAttr {
+    EchoAttr {
+        size: m.len(),
+        mtime_secs: m.mtime(),
+        mtime_nanos: m.mtime_nsec().clamp(0, 999_999_999) as u32,
+        mode: m.mode(),
+        is_dir: m.is_dir(),
+        is_symlink: m.file_type().is_symlink(),
+    }
+}
+
+fn attr_from_stat(st: &rustix::fs::Stat) -> EchoAttr {
+    let mode = st.st_mode as u32;
+    let ft = rustix::fs::FileType::from_raw_mode(st.st_mode);
+    EchoAttr {
+        size: st.st_size.max(0) as u64,
+        mtime_secs: st.st_mtime as i64,
+        mtime_nanos: st.st_mtime_nsec.clamp(0, 999_999_999) as u32,
+        mode,
+        is_dir: ft == rustix::fs::FileType::Directory,
+        is_symlink: ft == rustix::fs::FileType::Symlink,
+    }
+}
+
+/// Handle a single `FsRequest` synchronously (runs inside `tokio::task::spawn_blocking`).
+pub fn handle_request(roots: &[PathBuf], req: FsRequest) -> FsResponse {
+    match req {
+        FsRequest::Stat { path, follow_symlinks } => {
+            let p = match safe_path(roots, &path) {
+                Ok(p) => p,
+                Err(e) => return e,
+            };
+            let meta = if follow_symlinks { std::fs::metadata(&p) } else { std::fs::symlink_metadata(&p) };
+            match meta {
+                Ok(m) => FsResponse::Attr(attr_from_meta(&m)),
+                Err(e) => io_err(e),
+            }
+        }
+        FsRequest::ReadDirPlus { path, cursor, limit } => {
+            let p = match safe_path(roots, &path) {
+                Ok(p) => p,
+                Err(e) => return e,
+            };
+            let rd = match std::fs::read_dir(&p) {
+                Ok(r) => r,
+                Err(e) => return io_err(e),
+            };
+            let names: Vec<std::ffi::OsString> = rd.flatten().map(|e| e.file_name()).collect();
+            let start = (cursor as usize).min(names.len());
+            let take = (limit as usize).clamp(1, 2000);
+            let end = (start + take).min(names.len());
+            let dirfd = rustix::fs::open(
+                &p,
+                rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC,
+                rustix::fs::Mode::empty(),
+            )
+            .ok();
+            let mut entries = Vec::with_capacity(end - start);
+            for name in &names[start..end] {
+                let attr = if let Some(ref dfd) = dirfd {
+                    match rustix::fs::statat(dfd, name.as_os_str(), rustix::fs::AtFlags::SYMLINK_NOFOLLOW) {
+                        Ok(st) => attr_from_stat(&st),
+                        Err(_) => continue,
+                    }
+                } else {
+                    match std::fs::symlink_metadata(p.join(name)) {
+                        Ok(m) => attr_from_meta(&m),
+                        Err(_) => continue,
+                    }
+                };
+                entries.push(EchoDirEntry { name: name.to_string_lossy().into_owned(), attr });
+            }
+            let next_cursor = (end < names.len()).then_some(end as u32);
+            FsResponse::DirEntries { entries, next_cursor }
+        }
+        FsRequest::ReadRange { path, offset, len } => {
+            let p = match safe_path(roots, &path) {
+                Ok(p) => p,
+                Err(e) => return e,
+            };
+            let f = match std::fs::File::open(&p) {
+                Ok(f) => f,
+                Err(e) => return io_err(e),
+            };
+            let want = (len as usize).min(1024 * 1024);
+            let mut data = vec![0u8; want];
+            match f.read_at(&mut data, offset) {
+                Ok(n) => {
+                    data.truncate(n);
+                    FsResponse::Data { eof: n < want, data }
+                }
+                Err(e) => io_err(e),
+            }
+        }
+        FsRequest::WriteRange { path, offset, data, truncate } => {
+            let p = match safe_path(roots, &path) {
+                Ok(p) => p,
+                Err(e) => return e,
+            };
+            let f = match std::fs::OpenOptions::new().write(true).create(true).truncate(truncate).open(&p) {
+                Ok(f) => f,
+                Err(e) => return io_err(e),
+            };
+            match f.write_all_at(&data, offset) {
+                Ok(()) => FsResponse::Written(data.len() as u32),
+                Err(e) => io_err(e),
+            }
+        }
+        FsRequest::Create { path, exclusive } => {
+            let p = match safe_path(roots, &path) {
+                Ok(p) => p,
+                Err(e) => return e,
+            };
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true);
+            if exclusive {
+                opts.create_new(true);
+            } else {
+                opts.create(true);
+            }
+            match opts.open(&p).and_then(|f| f.metadata()) {
+                Ok(m) => FsResponse::Attr(attr_from_meta(&m)),
+                Err(e) => io_err(e),
+            }
+        }
+        FsRequest::Mkdir { path } => match safe_path(roots, &path).and_then(|p| std::fs::create_dir(&p).map_err(io_err)) {
+            Ok(()) => FsResponse::Ok,
+            Err(e) => e,
+        },
+        FsRequest::Rename { from, to, noreplace } => {
+            let (a, b) = match (safe_path(roots, &from), safe_path(roots, &to)) {
+                (Ok(a), Ok(b)) => (a, b),
+                (Err(e), _) | (_, Err(e)) => return e,
+            };
+            if noreplace && b.exists() {
+                return FsResponse::Err { errno: rustix::io::Errno::EXIST.raw_os_error(), message: "target exists".into() };
+            }
+            match std::fs::rename(a, b) {
+                Ok(()) => FsResponse::Ok,
+                Err(e) => io_err(e),
+            }
+        }
+        FsRequest::Unlink { path, is_dir } => {
+            let p = match safe_path(roots, &path) {
+                Ok(p) => p,
+                Err(e) => return e,
+            };
+            let res = if is_dir { std::fs::remove_dir(&p) } else { std::fs::remove_file(&p) };
+            match res {
+                Ok(()) => FsResponse::Ok,
+                Err(e) => io_err(e),
+            }
+        }
+        FsRequest::Truncate { path, size } => {
+            let p = match safe_path(roots, &path) {
+                Ok(p) => p,
+                Err(e) => return e,
+            };
+            match std::fs::OpenOptions::new().write(true).open(&p).and_then(|f| f.set_len(size)) {
+                Ok(()) => FsResponse::Ok,
+                Err(e) => io_err(e),
+            }
+        }
+        FsRequest::SetMtime { path, mtime_secs, mtime_nanos } => {
+            let p = match safe_path(roots, &path) {
+                Ok(p) => p,
+                Err(e) => return e,
+            };
+            let t = UNIX_EPOCH + Duration::new(mtime_secs.max(0) as u64, mtime_nanos.min(999_999_999));
+            match std::fs::OpenOptions::new().write(true).open(&p).and_then(|f| f.set_modified(t)) {
+                Ok(()) => FsResponse::Ok,
+                Err(e) => io_err(e),
+            }
+        }
+        FsRequest::StatFs { path } => {
+            let p = match safe_path(roots, &path) {
+                Ok(p) => p,
+                Err(e) => return e,
+            };
+            match rustix::fs::statvfs(&p) {
+                Ok(v) => {
+                    let bs = v.f_frsize.max(v.f_bsize).max(1);
+                    FsResponse::StatFs(EchoStatFs {
+                        total_bytes: v.f_blocks.saturating_mul(bs),
+                        free_bytes: v.f_bfree.saturating_mul(bs),
+                        avail_bytes: v.f_bavail.saturating_mul(bs),
+                        block_size: bs.min(u32::MAX as u64) as u32,
+                    })
+                }
+                Err(e) => io_err(e.into()),
+            }
+        }
+    }
+}
+
+/// Serve incoming `FsReq` frames concurrently over `mux`.
+pub async fn serve(roots: Arc<Vec<PathBuf>>, mux: FrameMux, mut incoming: mpsc::Receiver<Frame>) {
+    let sem = Arc::new(tokio::sync::Semaphore::new(32));
+    while let Some(frame) = incoming.recv().await {
+        if frame.kind != FrameKind::FsReq {
+            continue;
+        }
+        let Ok(permit) = sem.clone().acquire_owned().await else { break };
+        let roots = roots.clone();
+        let mux = mux.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            let resp = match frame.decode_value::<FsRequest>() {
+                Ok(req) => tokio::task::spawn_blocking(move || handle_request(&roots, req))
+                    .await
+                    .unwrap_or_else(|_| FsResponse::Err {
+                        errno: rustix::io::Errno::IO.raw_os_error(),
+                        message: "worker failed".into(),
+                    }),
+                Err(e) => FsResponse::Err {
+                    errno: rustix::io::Errno::INVAL.raw_os_error(),
+                    message: e.to_string(),
+                },
+            };
+            if let Ok(reply) = Frame::encode_value(FrameKind::FsResp, frame.stream_id, &resp) {
+                let _ = mux.send(reply).await;
+            }
+        });
+    }
+}

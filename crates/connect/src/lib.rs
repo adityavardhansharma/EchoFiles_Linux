@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 use ef_phone::{Device, Event, Service, Source, Value, json};
 
 #[doc(hidden)]
+pub mod echofs;
+#[doc(hidden)]
 pub mod sftp;
 
 uniffi::setup_scaffolding!();

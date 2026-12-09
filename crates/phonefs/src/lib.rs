@@ -9,6 +9,8 @@
 //! Requests run as tasks on a small Tokio runtime and answer FUSE when they finish, so
 //! reads, thumbnails and listings overlap instead of queueing behind each other.
 
+pub mod echofs;
+
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::future::Future;

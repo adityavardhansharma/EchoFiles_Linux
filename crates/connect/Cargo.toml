@@ -20,6 +20,7 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 bytes = "1"
+ef-echoproto.workspace = true
 ef-phone.workspace = true
 getrandom = "0.3"
 rustix.workspace = true
