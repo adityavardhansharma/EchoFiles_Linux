@@ -940,7 +940,7 @@ mod tests {
     struct Fake(Vec<Item>, AtomicUsize);
     impl Link for Fake {
         fn phones(&self) -> Vec<LinkPhone> {
-            vec![LinkPhone { id: "p1".into(), name: "Pixel".into(), online: true, echoconnect: true }]
+            vec![LinkPhone { id: "p1".into(), name: "Pixel".into(), online: true, usb: false, echoconnect: true }]
         }
         fn ask(&self, _: &str, _: &str, body: Value, _: Duration) -> Result<Value, String> {
             self.1.fetch_add(1, Ordering::Relaxed);
