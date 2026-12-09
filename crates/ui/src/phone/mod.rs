@@ -172,6 +172,7 @@ pub struct DeviceState {
     pub clipboard_qr: Option<iced::widget::svg::Handle>,
     pub captures: HashMap<String, PathBuf>,
     pub last_theme: String,
+    pub last_theme_rev: u64,
     pub dnd: bool,
     pub away_since: Option<Instant>,
     pub contacts: HashMap<String, String>,
@@ -1151,10 +1152,10 @@ impl App {
             if self.phone.qr.is_none() {
                 self.phone.qr = crate::connect::pairing_svg(s).map(iced::widget::svg::Handle::from_memory);
             }
-            let theme = crate::connect::theme(&self.palette);
-            let fingerprint = theme.to_string();
-            if self.phone.last_theme != fingerprint {
-                self.phone.last_theme = fingerprint;
+            if self.phone.last_theme_rev != self.palette_rev {
+                self.phone.last_theme_rev = self.palette_rev;
+                let theme = crate::connect::theme(&self.palette);
+                self.phone.last_theme = theme.to_string();
                 for d in self.phone.devices.values().filter(|d| d.paired) {
                     s.send_packet(&d.id, "echofiles.theme", theme.clone());
                 }

@@ -184,6 +184,7 @@ pub struct App {
     pub(crate) icons: Icons,
     pub(crate) dates: DateFormatter,
     theme_stamp: Option<SystemTime>,
+    pub(crate) palette_rev: u64,
     pub(crate) tabs: Vec<Tab>,
     pub(crate) tab: usize,
     pub(crate) show_hidden: bool,
@@ -468,6 +469,7 @@ impl App {
             icons,
             dates: DateFormatter::new(),
             theme_stamp: theme_stamp(),
+            palette_rev: 1,
             tabs: vec![Tab { panes: vec![pane], active: 0 }],
             tab: 0,
             show_hidden: settings.general.show_hidden,
@@ -822,6 +824,7 @@ impl App {
         if stamp != self.theme_stamp {
             self.theme_stamp = stamp;
             self.palette = ef_theme::load_active();
+            self.palette_rev = self.palette_rev.wrapping_add(1).max(1);
             self.iced_theme = iced_theme(&self.palette);
             self.icons = Icons::new(&self.palette);
         }
