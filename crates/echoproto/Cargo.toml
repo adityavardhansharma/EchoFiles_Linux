@@ -13,3 +13,6 @@ bytes = "1"
 postcard = { version = "1.1", features = ["use-std"] }
 serde.workspace = true
 tokio = { version = "1", features = ["io-util", "net", "sync", "time", "rt"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

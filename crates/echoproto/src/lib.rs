@@ -9,6 +9,7 @@
 
 pub mod fs;
 pub mod media;
+pub mod mux;
 
 use std::io;
 
