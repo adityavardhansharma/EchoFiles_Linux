@@ -40,7 +40,7 @@ impl App {
             PhoneMsg::Scoped(..) => unreachable!(),
             PhoneMsg::RemoteImage(bytes) => {
                 if self.settings.phone.clipboard {
-                    self.phone.last_image = bytes.clone();
+                    self.phone.last_image_hash = Some(image_hash(&bytes));
                     std::thread::spawn(move || set_image(&bytes));
                 }
                 Task::none()
@@ -68,6 +68,20 @@ impl App {
                 self.phone.extra_status = result.unwrap_or_else(|e| e);
                 self.phone.extra_code.clear();
                 self.phone.clipboard_qr = None;
+                Task::none()
+            }
+            PhoneMsg::QrReady(svg) => {
+                self.phone.qr_loading = false;
+                if let Some(bytes) = svg {
+                    self.phone.qr = Some(iced::widget::svg::Handle::from_memory(bytes));
+                }
+                Task::none()
+            }
+            PhoneMsg::IndexSaved(res) => {
+                self.phone.extra_status = match res {
+                    Ok(n) => format!("{n} phone names available offline"),
+                    Err(e) => format!("Could not save phone index: {e}"),
+                };
                 Task::none()
             }
             PhoneMsg::Attachment(body) => {
@@ -187,7 +201,10 @@ impl App {
                         "index" if self.settings.phone.phone_index => self.start_phone_index(&id),
                         "index" => {
                             self.phone.index_scan = None;
-                            let _ = std::fs::remove_file(config::state_dir().join("phone-index").join(format!("{id}.jsonl")));
+                            let p = config::state_dir().join("phone-index").join(format!("{id}.jsonl"));
+                            crate::app::io_pool().spawn(move || {
+                                let _ = std::fs::remove_file(p);
+                            });
                         }
                         "dnd" => {
                             s.send_packet(&id, "echofiles.dnd", ef_phone::json!({"enabled":true}));
@@ -204,10 +221,11 @@ impl App {
             }
             PhoneMsg::Event(e) => self.phone_event(e),
             PhoneMsg::LocalImage(bytes) => {
-                if !self.settings.phone.clipboard || bytes == self.phone.last_image {
+                let hash = image_hash(&bytes);
+                if !self.settings.phone.clipboard || self.phone.last_image_hash == Some(hash) {
                     return Task::none();
                 }
-                self.phone.last_image = bytes.clone();
+                self.phone.last_image_hash = Some(hash);
                 if let Some(s) = service() {
                     for d in self.phone.devices.values().filter(|d| d.paired) {
                         if bytes.len() <= 48 * 1024 {
@@ -443,6 +461,16 @@ impl App {
                 self.want_photo_thumbs()
             }
             PhoneMsg::PhotoQueue => self.pump_photo_thumbs(),
+            PhoneMsg::PhotoThumbReady(remote, file, px) => {
+                self.phone.photo_jobs = self.phone.photo_jobs.saturating_sub(1);
+                let handle = px.map(|p| {
+                    let rgba = Arc::try_unwrap(p.rgba).unwrap_or_else(|a| (*a).clone());
+                    iced::advanced::image::Handle::from_rgba(p.width, p.height, rgba)
+                });
+                let screen = file.as_deref().map_or_else(Task::none, |f| self.thumb_arrived(&remote, f));
+                self.phone.insert_photo_thumb(remote, file, handle);
+                Task::batch([self.pump_photo_thumbs(), screen])
+            }
             PhoneMsg::PhotosMore => {
                 if self.phone.photo_more
                     && let (Some(s), Some(id), Some((before, before_id))) = (service(), self.phone_id(), self.phone.photo_before)

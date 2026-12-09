@@ -251,6 +251,11 @@ impl App {
                 self.phone.notifications.retain(|x| x.key != n.key);
                 self.phone.notifications.push(n);
                 self.phone.notifications.sort_by_key(|n| std::cmp::Reverse(n.time));
+                self.phone.notifications.truncate(200);
+                if self.phone.expanded.len() > 256 {
+                    let active: HashSet<&str> = self.phone.notifications.iter().map(|n| n.key.as_str()).collect();
+                    self.phone.expanded.retain(|k| active.contains(k.as_str()));
+                }
                 Task::none()
             }
             Event::NotificationGone { key, .. } => {
@@ -305,6 +310,10 @@ impl App {
                         list.push(m);
                     }
                     list.sort_by_key(|x| x.date);
+                    if list.len() > 500 {
+                        let drop_n = list.len() - 500;
+                        list.drain(..drop_n);
+                    }
                 }
                 Task::none()
             }
@@ -430,6 +439,9 @@ impl App {
                     ef_core::fmt::size(size, &mut sz);
                     let phone = self.phone_name(&id);
                     self.phone.offers.push((transfer, id, name.clone(), size));
+                    if self.phone.offers.len() > 64 {
+                        self.phone.offers.drain(..self.phone.offers.len() - 64);
+                    }
                     self.push_toast(
                         Tone::Accent,
                         format!("{phone} wants to send “{name}”"),
@@ -643,10 +655,12 @@ impl App {
                                 self.phone.index_at = Some(Instant::now());
                                 self.phone.index_scan = Some(scan);
                             } else {
-                                self.phone.extra_status = match scan.save() {
-                                    Ok(n) => format!("{n} phone names available offline"),
-                                    Err(e) => format!("Could not save phone index: {e}"),
-                                };
+                                self.phone.extra_status = "Saving phone index…".into();
+                                let generation = self.phone.generation;
+                                return background(
+                                    move || scan.save().map_err(|e| e.to_string()),
+                                    move |r| scoped(generation, PhoneMsg::IndexSaved(r)),
+                                );
                             }
                         }
                     }
@@ -692,10 +706,39 @@ impl App {
                     });
                 }
                 if let Some(remote) = self.phone.remote_thumb.remove(&transfer) {
-                    self.phone.photo_jobs = self.phone.photo_jobs.saturating_sub(1);
-                    self.phone.photo_thumbs.insert(remote.clone(), result.as_ref().ok().map(iced::advanced::image::Handle::from_path));
-                    let screen = result.as_ref().map_or_else(|_| Task::none(), |file| self.thumb_arrived(&remote, file));
-                    return Task::batch([self.pump_photo_thumbs(), screen]);
+                    match result {
+                        Ok(file) => {
+                            let mtime = self
+                                .phone
+                                .photos
+                                .as_ref()
+                                .and_then(|r| r.as_ref().ok())
+                                .and_then(|list| list.iter().find(|p| p.path == remote).map(|p| p.mtime))
+                                .unwrap_or(0);
+                            let cache_path = thumb_cache(&remote, mtime, "grid").with_extension("jpg");
+                            let generation = self.phone.generation;
+                            let r2 = remote.clone();
+                            let decode = background(
+                                move || {
+                                    if let Some(dir) = cache_path.parent() {
+                                        let _ = std::fs::create_dir_all(dir);
+                                        if let Ok(bytes) = std::fs::read(&file) {
+                                            let _ = config::atomic_write(&cache_path, &bytes);
+                                        }
+                                    }
+                                    let px = crate::thumbs::small_image(&file);
+                                    (file, px)
+                                },
+                                move |(file, px)| scoped(generation, PhoneMsg::PhotoThumbReady(r2.clone(), Some(file), px)),
+                            );
+                            return decode;
+                        }
+                        Err(_) => {
+                            self.phone.photo_jobs = self.phone.photo_jobs.saturating_sub(1);
+                            self.phone.insert_photo_thumb(remote, None, None);
+                            return self.pump_photo_thumbs();
+                        }
+                    }
                 }
                 if let Some(kind) = self.phone.payloads.remove(&transfer) {
                     if result.is_err() && kind == "photo-copy" {

@@ -236,6 +236,15 @@ object Connect {
         core?.acceptFile(transfer.toULong(), dir.absolutePath)
     }
 
+    fun acceptFileFd(transfer: Long, fd: Int, label: String, owner: Plugin? = null) {
+        owner?.let { owners[transfer] = it }
+        core?.acceptFileFd(transfer.toULong(), fd, label)
+    }
+
+    fun ownTransfer(transfer: Long, owner: Plugin) {
+        owners[transfer] = owner
+    }
+
     fun stopSftp() = core?.stopSftp()
 
     fun cancelTransfer(id: Long) { core?.cancelTransfer(id.toULong()) }
@@ -275,7 +284,10 @@ object Connect {
 
     fun finishTransfer(id: Long, error: String? = null, uri: String? = null) = upsertTransfer(id) { it?.copy(finished = true, error = error, uri = uri) }
     fun publishingTransfer(id: Long) = upsertTransfer(id) { it?.copy(finished = false, error = null) }
-    fun noteTransfer(t: Transfer) = upsertTransfer(t.id) { t }
+    fun noteTransfer(t: Transfer) {
+        upsertTransfer(t.id) { t }
+        if (!t.finished) ConnectService.notifyTransferActive()
+    }
 
     fun tickTransfers() = _state.update { s ->
         s.copy(transfers = s.transfers.map { t -> if (t.finished) t else progress(t.id)?.let { (d, _) -> t.copy(done = d) } ?: t })
@@ -311,7 +323,8 @@ object Connect {
     )
 
     private fun log(line: String) {
-        if (BuildConfig.DEBUG) Log.d(TAG, line)
+        if (!BuildConfig.DEBUG) return
+        Log.d(TAG, line)
         _state.update { it.copy(log = (it.log + line).takeLast(200)) }
     }
 
@@ -355,6 +368,10 @@ object Connect {
                 "gone" -> {
                     val id = o.getString("id")
                     _state.update { s -> s.copy(laptops = s.laptops.map { if (it.id == id) it.copy(connected = false, lan = false, bluetooth = false) else it }.filter { it.paired || it.connected }) }
+                    if (laptopId == null) {
+                        ClipboardSync.stopReader()
+                    }
+                    app.echoconnect.bluetooth.BluetoothLink.nudge()
                     ConnectService.refresh(app)
                 }
                 "unpaired" -> { refreshTrusted(); core?.stopSftp() }
@@ -384,6 +401,7 @@ object Connect {
                     val t = o.getLong("transfer")
                     val err = if (o.has("error")) o.getString("error") else null
                     val path = if (o.has("path")) o.getString("path") else null
+                    if (err == null) retries.remove(t)
                     upsertTransfer(t) { cur -> (cur ?: Transfer(t, "Transfer", 0, o.optBoolean("upload"))).let { it.copy(finished = true, error = err, done = if (err == null) it.size else it.done) } }
                     owners.remove(t)?.onTransferDone(app, t, path, err)
                 }

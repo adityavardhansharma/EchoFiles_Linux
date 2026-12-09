@@ -38,8 +38,9 @@ pub fn bluetooth(service: Service) {
                 ("RequireAuthorization", false.into()),
             ]);
             manager.call::<_, _, ()>("RegisterProfile", &(zbus::zvariant::ObjectPath::try_from(path)?, BT_UUID, options))?;
+            // Keep the D-Bus connection alive without periodic timer wakeups.
             loop {
-                std::thread::park_timeout(Duration::from_secs(60));
+                std::thread::park();
             }
         };
         if let Err(e) = run() {
@@ -49,12 +50,20 @@ pub fn bluetooth(service: Service) {
 }
 
 pub fn bluetooth_address() -> Option<String> {
-    let c = Connection::system().ok()?;
-    let objects: Objects =
-        Proxy::new(&c, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager").ok()?.call("GetManagedObjects", &()).ok()?;
-    objects.values().find_map(|interfaces| {
-        interfaces.get("org.bluez.Adapter1").and_then(|a| a.get("Address")).and_then(|v| <&str>::try_from(v).ok()).map(str::to_owned)
+    static ADDR: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ADDR.get_or_init(|| {
+        let c = Connection::system().ok()?;
+        let objects: Objects =
+            Proxy::new(&c, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager").ok()?.call("GetManagedObjects", &()).ok()?;
+        objects.values().find_map(|interfaces| {
+            interfaces
+                .get("org.bluez.Adapter1")
+                .and_then(|a| a.get("Address"))
+                .and_then(|v| <&str>::try_from(v).ok())
+                .map(str::to_owned)
+        })
     })
+    .clone()
 }
 
 /// PipeWire exposes HFP calls, including Answer/Hangup, on the session bus.

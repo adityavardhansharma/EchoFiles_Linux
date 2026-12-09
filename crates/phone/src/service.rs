@@ -833,6 +833,22 @@ impl Service {
         });
     }
 
+    /// Save an offered file directly into an already-open file descriptor (zero-copy receive
+    /// for Android `MediaStore.Downloads` `IS_PENDING=1` entries without double-copying via cache).
+    pub fn accept_file_fd(&self, transfer: u64, file: std::fs::File, label: PathBuf) {
+        let Some(permit) = Permit::take(&self.inner.transfer_slots, 8) else { return };
+        let Some(o) = self.inner.offers.lock().unwrap().remove(&transfer) else { return };
+        if o.created.elapsed() > Duration::from_secs(300) || !self.inner.authorized(&o.device, &o.cert, o.generation) {
+            return;
+        }
+        self.inner.transfers.lock().unwrap().insert(transfer, Arc::new(AtomicBool::new(false)));
+        let inner = self.inner.clone();
+        std::thread::spawn(move || {
+            let _permit = permit;
+            download_to_fd(&inner, transfer, o, file, label);
+        });
+    }
+
     /// Cancellation is checked between chunks and while waiting for the receiver.
     pub fn cancel_transfer(&self, transfer: u64) {
         if let Some(flag) = self.inner.transfers.lock().unwrap().get(&transfer) {
@@ -1576,6 +1592,71 @@ fn download(inner: &Arc<Inner>, transfer: u64, o: Offer, dir: &Path) {
                 Err(e) => break Err(e),
             }
         }
+    })();
+    (inner.emit)(Event::TransferDone { id: o.device, transfer, upload: false, result: result.map_err(|e| e.to_string()) });
+}
+
+fn download_to_fd(inner: &Arc<Inner>, transfer: u64, o: Offer, mut file: std::fs::File, label: PathBuf) {
+    let _guard = TransferGuard(inner, transfer);
+    let done = Arc::new(AtomicU64::new(0));
+    (inner.emit)(Event::TransferStarted {
+        id: o.device.clone(),
+        transfer,
+        name: o.name.clone(),
+        size: o.size.max(0) as u64,
+        upload: false,
+        done: done.clone(),
+    });
+    let result = (|| -> io::Result<PathBuf> {
+        if cancelled(inner, transfer) {
+            return Err(io::Error::other("Cancelled"));
+        }
+        if !inner.authorized(&o.device, &o.cert, o.generation) {
+            return Err(io::Error::other("pairing revoked"));
+        }
+        let mut sock = TcpStream::connect_timeout(&SocketAddr::new(o.ip, o.port), Duration::from_secs(10))?;
+        let _ = sock.set_nodelay(true);
+        sock.set_read_timeout(Some(Duration::from_secs(30)))?;
+        let mut conn = ClientConnection::new(inner.tls.client.clone(), ServerName::IpAddress(o.ip.into())).map_err(io::Error::other)?;
+        while conn.is_handshaking() {
+            conn.complete_io(&mut sock)?;
+        }
+        let peer = conn.peer_certificates().and_then(|c| c.first()).map(|c| c.to_vec()).unwrap_or_default();
+        if o.cert != peer {
+            return Err(io::Error::other("The phone's certificate changed; not saving the file."));
+        }
+        let mut stream = StreamOwned::new(conn, sock);
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut got: u64 = 0;
+        loop {
+            if cancelled(inner, transfer) {
+                return Err(io::Error::other("Cancelled"));
+            }
+            if !inner.authorized(&o.device, &o.cert, o.generation) {
+                return Err(io::Error::other("pairing revoked"));
+            }
+            if o.size >= 0 && got >= o.size as u64 {
+                break;
+            }
+            let n = match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(e),
+            };
+            let n = if o.size >= 0 { n.min((o.size as u64 - got) as usize) } else { n };
+            file.write_all(&buf[..n])?;
+            got += n as u64;
+            done.store(got, Ordering::Relaxed);
+        }
+        if cancelled(inner, transfer) {
+            return Err(io::Error::other("Cancelled"));
+        }
+        file.sync_all()?;
+        if o.size >= 0 && got < o.size as u64 {
+            return Err(io::Error::other("The sender stopped before the file was complete."));
+        }
+        Ok(label)
     })();
     (inner.emit)(Event::TransferDone { id: o.device, transfer, upload: false, result: result.map_err(|e| e.to_string()) });
 }

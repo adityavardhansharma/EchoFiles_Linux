@@ -27,18 +27,41 @@ import app.echoconnect.clipboard.ClipboardSync
 class ConnectService : Service() {
     private var multicast: WifiManager.MulticastLock? = null
     private val main = Handler(Looper.getMainLooper())
+    private val releaseMulticast = Runnable {
+        runCatching { multicast?.takeIf { it.isHeld }?.release() }
+    }
     private val net = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            main.postDelayed({ Connect.announce() }, 1500)
+            main.postDelayed({ announceBurst() }, 1500)
         }
     }
-    private var tickCount = 0
-    private val tick = object : Runnable {
+    @Volatile private var transferTicking = false
+    private val transferTick = object : Runnable {
         override fun run() {
-            if (Connect.state.value.transfers.any { !it.finished }) Connect.tickTransfers()
-            if (++tickCount % 30 == 0) BluetoothLink.start(this@ConnectService)
-            if (Connect.laptopId == null) ClipboardSync.stopReader()
-            main.postDelayed(this, 500)
+            if (Connect.state.value.transfers.any { !it.finished }) {
+                Connect.tickTransfers()
+                main.postDelayed(this, 250)
+            } else {
+                transferTicking = false
+            }
+        }
+    }
+
+    private fun announceBurst() {
+        val lock = multicast
+        if (lock != null && !lock.isHeld) {
+            runCatching { lock.acquire() }
+        }
+        main.removeCallbacks(releaseMulticast)
+        Work.run { Connect.announce() }
+        // Hold MulticastLock only for a short 5 s discovery window so Wi-Fi hardware multicast filtering stays active at idle.
+        main.postDelayed(releaseMulticast, 5000)
+    }
+
+    private fun ensureTransferTick() {
+        if (!transferTicking) {
+            transferTicking = true
+            main.post(transferTick)
         }
     }
 
@@ -46,17 +69,23 @@ class ConnectService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         startForeground(Notify.ID_SERVICE, notification(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         multicast = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createMulticastLock("echoconnect").apply {
             setReferenceCounted(false)
-            acquire()
         }
-        Connect.start()
         val cm = getSystemService(ConnectivityManager::class.java)
         cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), net)
-        main.post(tick)
-        BluetoothLink.start(this)
-        ClipboardSync.startWatching(this)
+        val appCtx = applicationContext
+        Work.run {
+            Connect.start()
+            BluetoothLink.start(appCtx)
+            main.post {
+                ClipboardSync.startWatching(appCtx)
+                announceBurst()
+                refresh(appCtx)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -65,18 +94,32 @@ class ConnectService : Service() {
     }
 
     override fun onDestroy() {
+        activeInstance = null
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(net) }
-        multicast?.release()
         main.removeCallbacksAndMessages(null)
-        BluetoothLink.stop()
+        transferTicking = false
+        runCatching { multicast?.takeIf { it.isHeld }?.release() }
         ClipboardSync.stopReader()
-        Connect.stop()
+        Work.run {
+            BluetoothLink.stop()
+            Connect.stop()
+        }
         super.onDestroy()
     }
 
     companion object {
+        @Volatile private var activeInstance: ConnectService? = null
+
         fun start(ctx: Context) {
             runCatching { ctx.startForegroundService(Intent(ctx, ConnectService::class.java)) }
+        }
+
+        fun notifyTransferActive() {
+            activeInstance?.ensureTransferTick()
+        }
+
+        fun triggerDiscovery() {
+            activeInstance?.let { svc -> svc.main.post { svc.announceBurst() } }
         }
 
         fun refresh(ctx: Context) {

@@ -14,6 +14,17 @@ import java.io.File
 
 object Capture : Plugin {
     override val handles = setOf("echofiles.capture.request")
+    private val pendingFiles = java.util.concurrent.ConcurrentHashMap<Long, File>()
+
+    fun trackTempFile(transfer: Long?, file: File) {
+        if (transfer != null) pendingFiles[transfer] = file
+        else runCatching { file.delete() }
+    }
+
+    override fun onTransferDone(ctx: Context, transfer: Long, path: String?, error: String?) {
+        pendingFiles.remove(transfer)?.let { f -> Work.run { runCatching { f.delete() } } }
+    }
+
     override fun onPacket(ctx: Context, laptop: String, type: String, body: JSONObject) {
         if (!Prefs.on(ctx, "capture")) return
         val intent = Intent(ctx, CaptureActivity::class.java).putExtra("scan", body.optBoolean("scan")).putExtra("requestId", body.optString("requestId"))
@@ -33,12 +44,28 @@ class CaptureActivity : ComponentActivity() {
         finish()
     }
     private val photo = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok) Work.run { Connect.sendFile(file, "echofiles.capture", JSONObject().put("requestId", intent.getStringExtra("requestId"))) }
+        if (ok) {
+            val req = intent.getStringExtra("requestId")
+            val f = file
+            Work.run {
+                val transfer = Connect.sendFile(f, "echofiles.capture", JSONObject().put("requestId", req))
+                Capture.trackTempFile(transfer, f)
+                if (transfer != null) Connect.ownTransfer(transfer, Capture)
+            }
+        } else {
+            runCatching { file.delete() }
+        }
         finish()
     }
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
-        file = File(File(cacheDir, "capture").apply { mkdirs() }, saved?.getString("file") ?: "photo-${System.currentTimeMillis()}.jpg")
+        val dir = File(cacheDir, "capture").apply { mkdirs() }
+        // Reclaim stale capture files older than 1 hour so camera cache never grows unbounded.
+        Work.run {
+            val cutoff = System.currentTimeMillis() - 3_600_000L
+            dir.listFiles()?.forEach { f -> if (f.lastModified() < cutoff) runCatching { f.delete() } }
+        }
+        file = File(dir, saved?.getString("file") ?: "photo-${System.currentTimeMillis()}.jpg")
         if (saved == null) {
             if (intent.getBooleanExtra("scan", false)) {
                 val options = GmsDocumentScannerOptions.Builder().setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL).setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF).setPageLimit(30).setGalleryImportAllowed(true).build()

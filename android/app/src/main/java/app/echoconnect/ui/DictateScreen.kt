@@ -17,13 +17,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -264,11 +264,15 @@ private class KeyAction(val icon: String, val label: String, val enabled: Boolea
     val accent = token("accent")
     val line = token("line-strong")
     val raised = token("bg-raised")
-    val voice by animateFloatAsState(if (live) level else 0f, spring(dampingRatio = 0.55f, stiffness = 380f), label = "voice")
-    val press by animateFloatAsState(if (live) 0.94f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "press")
-    val t = rememberInfiniteTransition(label = "orb")
-    val breathe by t.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breathe")
-    val spin by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "spin")
+    val voiceState = animateFloatAsState(if (live) level else 0f, spring(dampingRatio = 0.55f, stiffness = 380f), label = "voice")
+    val pressState = animateFloatAsState(if (live) 0.94f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "press")
+    // Only run the infinite orbit animation while actively busy; at idle, draw statically (0 fps GPU cost).
+    val spinState: State<Float> = if (busy) {
+        val t = rememberInfiniteTransition(label = "orb")
+        t.animateFloat(0f, 360f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "spin")
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
     // Sparks: a short burst each time `sparks` ticks.
     val burst = remember { Animatable(1f) }
     val seeds = remember(sparks) { List(18) { Random.nextFloat() to Random.nextFloat() } }
@@ -297,6 +301,8 @@ private class KeyAction(val icon: String, val label: String, val enabled: Boolea
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
+            val voice = voiceState.value
+            val spin = spinState.value
             val c = Offset(size.width / 2, size.height / 2)
             fun square(half: Float, color: Color, width: Float, rotate: Float = 0f) {
                 val tl = Offset(c.x - half, c.y - half)
@@ -304,9 +310,9 @@ private class KeyAction(val icon: String, val label: String, val enabled: Boolea
                 else rotate(rotate, c) { drawRoundRect(color, tl, Size(half * 2, half * 2), CornerRadius(4.dp.toPx()), style = Stroke(width)) }
             }
             val base = size.minDimension * 0.24f
-            // Three rings: the outer ones ride the voice, the idle ones breathe.
+            // Three rings: the outer ones ride the voice while live, orbit while busy, stay crisp at idle.
             for (i in 0..2) {
-                val reach = base + i * size.minDimension * 0.085f + (if (live) voice * size.minDimension * 0.07f * (i + 1) else breathe * 4.dp.toPx() * (i + 1))
+                val reach = base + i * size.minDimension * 0.085f + (if (live) voice * size.minDimension * 0.07f * (i + 1) else 0f)
                 val a = if (live) (0.75f - i * 0.2f) * (0.4f + voice) else if (busy) 0.5f - i * 0.12f else 0.22f - i * 0.06f
                 square(reach, tint.copy(alpha = a.coerceIn(0.05f, 1f)), (2.5f - i * 0.6f).dp.toPx(), if (busy) spin * (if (i % 2 == 0) 1 else -1) * (0.25f + i * 0.1f) else 0f)
             }
@@ -322,7 +328,11 @@ private class KeyAction(val icon: String, val label: String, val enabled: Boolea
             }
         }
         Box(
-            Modifier.scale(press).size(108.dp).clip(RoundedCornerShape(4.dp)).background(if (live) ember else raised).border(1.dp, if (live) ember else line, RoundedCornerShape(4.dp)),
+            Modifier.graphicsLayer {
+                val s = pressState.value
+                scaleX = s
+                scaleY = s
+            }.size(108.dp).clip(RoundedCornerShape(4.dp)).background(if (live) ember else raised).border(1.dp, if (live) ember else line, RoundedCornerShape(4.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Glyph("mic", color = if (live) Color.Black else token("ink-strong"), size = 40, stroke = 2.2f)

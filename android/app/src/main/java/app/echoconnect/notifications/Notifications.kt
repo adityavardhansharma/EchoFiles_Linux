@@ -4,28 +4,57 @@ import android.app.Notification
 import android.app.RemoteInput
 import android.content.*
 import android.service.notification.*
+import android.util.LruCache
 import app.echoconnect.*
-import org.json.JSONObject
 import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 object Notifications : Plugin {
     @Volatile var listener: NotificationListener? = null
     override val handles = setOf("kdeconnect.notification.request", "kdeconnect.notification.reply", "kdeconnect.notification.action")
-    override fun onReady(ctx: Context, laptop: String) { if (!Prefs.on(ctx, "notifications")) return; listener?.activeNotifications?.forEach { publish(ctx, it, true) } }
-    fun publish(ctx: Context, n: StatusBarNotification, silent: Boolean = false) {
+    private val appLabelCache = LruCache<String, String>(128)
+    private val lastDigest = ConcurrentHashMap<String, Int>()
+
+    private fun appLabel(ctx: Context, pkg: String): String {
+        appLabelCache.get(pkg)?.let { return it }
+        val label = runCatching {
+            ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
+        appLabelCache.put(pkg, label)
+        return label
+    }
+
+    override fun onReady(ctx: Context, laptop: String) {
+        if (!Prefs.on(ctx, "notifications")) return
+        lastDigest.clear()
+        val active = listener?.activeNotifications ?: return
+        Work.run { active.forEach { publish(ctx, it, silent = true, force = true) } }
+    }
+
+    fun publish(ctx: Context, n: StatusBarNotification, silent: Boolean = false, force: Boolean = false) {
         if (!Prefs.on(ctx, "notifications") || n.packageName == ctx.packageName || n.packageName in Prefs.mutedApps(ctx)) return
         val notification = n.notification
         if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val extras = notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
-        val app = runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(n.packageName, 0)).toString() }.getOrDefault(n.packageName)
+        val digest = 31 * (31 * title.hashCode() + text.hashCode()) + n.isClearable.hashCode()
+        if (!force && lastDigest[n.key] == digest) return
+        if (lastDigest.size > 256) lastDigest.clear()
+        lastDigest[n.key] = digest
+        val app = appLabel(ctx, n.packageName)
         val actions = JSONArray()
         notification.actions.orEmpty().forEach { if (it.remoteInputs.isNullOrEmpty()) actions.put(it.title.toString()) }
         val b = JSONObject().put("id", n.key).put("appName", app).put("title", title).put("text", text).put("ticker", "$title: $text").put("time", n.postTime.toString()).put("isClearable", n.isClearable).put("silent", silent).put("actions", actions)
         if (notification.actions.orEmpty().any { !it.remoteInputs.isNullOrEmpty() }) b.put("requestReplyId", n.key)
         Connect.send("kdeconnect.notification", b)
     }
+
+    fun removed(key: String) {
+        lastDigest.remove(key)
+    }
+
     override fun onPacket(ctx: Context, laptop: String, type: String, body: JSONObject) {
         if (!Prefs.on(ctx, "notifications")) return
         val l = listener ?: return
@@ -53,8 +82,9 @@ object Notifications : Plugin {
 class NotificationListener : NotificationListenerService() {
     override fun onListenerConnected() { Notifications.listener = this; Connect.laptopId?.let { Notifications.onReady(this, it) } }
     override fun onListenerDisconnected() { Notifications.listener = null }
-    override fun onNotificationPosted(sbn: StatusBarNotification) { Notifications.publish(this, sbn) }
+    override fun onNotificationPosted(sbn: StatusBarNotification) { Work.run { Notifications.publish(this, sbn) } }
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        Notifications.removed(sbn.key)
         if (Prefs.on(this, "notifications")) Connect.send("kdeconnect.notification", JSONObject().put("id", sbn.key).put("isCancel", true))
     }
 }

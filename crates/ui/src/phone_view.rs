@@ -145,25 +145,80 @@ fn device_svg(p: &Palette, state: DeviceState, wallpaper: Option<&str>, battery:
     s
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum DeviceState {
     On,
     Ringing,
     Away,
 }
 
-/// A ring gauge: track and arc, as SVG.
-fn ring_svg(p: &Palette, pct: f32, fill: Rgb) -> svg::Handle {
-    let c = 2.0 * std::f32::consts::PI * 22.0;
-    let off = c * (1.0 - pct.clamp(0.0, 1.0));
-    svg::Handle::from_memory(
-        format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56"><circle cx="28" cy="28" r="22" fill="none" stroke="{}" stroke-width="5"/><circle cx="28" cy="28" r="22" fill="none" stroke="{}" stroke-width="5" stroke-linecap="round" stroke-dasharray="{c:.2}" stroke-dashoffset="{off:.2}" transform="rotate(-90 28 28)"/></svg>"#,
-            hex(p.line),
-            hex(fill)
-        )
-        .into_bytes(),
-    )
+fn cached_device_svg(
+    p: &Palette,
+    palette_rev: u64,
+    state: DeviceState,
+    wallpaper: Option<&str>,
+    battery: i32,
+) -> svg::Handle {
+    use std::cell::RefCell;
+    type Key = (u64, DeviceState, usize, usize, i32);
+    thread_local! {
+        static CACHE: RefCell<Option<(Key, svg::Handle)>> = const { RefCell::new(None) };
+    }
+    let key: Key = (
+        palette_rev,
+        state,
+        wallpaper.map_or(0, |w| w.as_ptr() as usize),
+        wallpaper.map_or(0, str::len),
+        battery,
+    );
+    CACHE.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if let Some((k, h)) = slot.as_ref()
+            && *k == key
+        {
+            return h.clone();
+        }
+        let handle = svg::Handle::from_memory(device_svg(p, state, wallpaper, battery).into_bytes());
+        *slot = Some((key, handle.clone()));
+        handle
+    })
+}
+
+/// A ring gauge: track and arc, as a cached SVG handle so `iced_wgpu` reuses its rasterized entry.
+fn ring_svg(p: &Palette, palette_rev: u64, pct: f32, fill: Rgb) -> svg::Handle {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    let pct_q = (pct.clamp(0.0, 1.0) * 1000.0).round() as u16;
+    let fill_key = (
+        (fill.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (fill.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (fill.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+    );
+    let key = (palette_rev, pct_q, fill_key);
+    thread_local! {
+        static RINGS: RefCell<HashMap<(u64, u16, (u8, u8, u8)), svg::Handle>> = RefCell::new(HashMap::new());
+    }
+    RINGS.with(|cell| {
+        let mut map = cell.borrow_mut();
+        if let Some(h) = map.get(&key) {
+            return h.clone();
+        }
+        if map.len() >= 32 {
+            map.clear();
+        }
+        let c = 2.0 * std::f32::consts::PI * 22.0;
+        let off = c * (1.0 - f32::from(pct_q) / 1000.0);
+        let h = svg::Handle::from_memory(
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56"><circle cx="28" cy="28" r="22" fill="none" stroke="{}" stroke-width="5"/><circle cx="28" cy="28" r="22" fill="none" stroke="{}" stroke-width="5" stroke-linecap="round" stroke-dasharray="{c:.2}" stroke-dashoffset="{off:.2}" transform="rotate(-90 28 28)"/></svg>"#,
+                hex(p.line),
+                hex(fill)
+            )
+            .into_bytes(),
+        );
+        map.insert(key, h.clone());
+        h
+    })
 }
 
 fn bordered(p: &Palette, bg: Rgb, edge: Rgb) -> impl Fn(&iced::Theme) -> container::Style + use<> {
@@ -492,7 +547,7 @@ impl App {
             PhonePicture::Photo => self.phone.screen.as_ref().map(|(_, b)| b.as_str()),
             PhonePicture::Echofiles => None,
         };
-        let handle = svg::Handle::from_memory(device_svg(&self.palette, state, wall, battery).into_bytes());
+        let handle = cached_device_svg(&self.palette, self.palette_rev, state, wall, battery);
         let mut layers: Vec<Element<'a, Message>> = vec![svg(handle).width(width).height(h).into()];
         let white = Color::WHITE;
         let soft = Color { a: 0.78, ..Color::WHITE };
@@ -555,7 +610,7 @@ impl App {
             container(thumbs).width(70).into()
         } else {
             let glyph = w::glyph(&self.icons, icon, 16.0, if icon == "bolt" { color(p.success.ink) } else { color(p.ink_muted) });
-            stack![svg(ring_svg(p, pct, fill)).width(48).height(48), container(glyph).center(48)].into()
+            stack![svg(ring_svg(p, self.palette_rev, pct, fill)).width(48).height(48), container(glyph).center(48)].into()
         };
         let mut value_row = row![self.ptb(value, 22.0, p.ink_strong)].spacing(3).align_y(Alignment::End);
         if !unit.is_empty() {
@@ -1335,12 +1390,17 @@ impl App {
             group.push(ph);
         }
         col = flush(col, &day, &group);
-        if shown.len() > limit {
+        if shown.len() > limit || self.phone.photo_more {
+            let label = if shown.len() > limit {
+                format!("Show more ({} loaded{})", shown.len() - limit, if self.phone.photo_more { "+" } else { "" })
+            } else {
+                "Load more photos".to_string()
+            };
             col = col.push(
                 container(w::text_button(
                     p,
                     &self.icons,
-                    &format!("Show more ({} left)", shown.len() - limit),
+                    &label,
                     Some("arrow-down"),
                     None,
                     Variant::Secondary,

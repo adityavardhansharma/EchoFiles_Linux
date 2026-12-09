@@ -220,6 +220,17 @@ impl Core {
         self.svc.accept_file(transfer, dir.into());
     }
 
+    /// Save an offered payload directly into an already-open descriptor (zero-copy MediaStore receive).
+    pub fn accept_file_fd(&self, transfer: u64, fd: i32, label: String) {
+        if fd < 0 {
+            self.svc.reject_file(transfer);
+            return;
+        }
+        // SAFETY: Kotlin detached this descriptor (ParcelFileDescriptor.detachFd) for us.
+        let file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+        self.svc.accept_file_fd(transfer, file, label.into());
+    }
+
     pub fn cancel_transfer(&self, transfer: u64) {
         self.svc.cancel_transfer(transfer);
     }
