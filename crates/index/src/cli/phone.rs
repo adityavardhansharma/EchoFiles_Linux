@@ -99,7 +99,7 @@ enum From {
 }
 
 /// One picture or video on the phone.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Item {
     /// The phone's media library id (fetch by id); `None` for entries only known from the
     /// file index (fetch by path).
@@ -367,8 +367,24 @@ fn saved_dir() -> PathBuf {
     ef_config::state_dir().join("phone-photo-list")
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedPhotos {
+    bottom: bool,
+    items: Vec<Item>,
+}
+
 /// The saved list for `device`, newest first, and whether it reaches the phone's oldest photo.
+/// Reads the fast binary `postcard` cache first, falling back transparently to legacy `.jsonl`.
 fn load_saved(device: &str) -> (Vec<Item>, bool, Option<SystemTime>) {
+    let bin_path = saved_dir().join(format!("{device}.bin"));
+    if let Ok(bytes) = std::fs::read(&bin_path)
+        && let Ok(mut saved) = postcard::from_bytes::<SavedPhotos>(&bytes)
+    {
+        let when = std::fs::metadata(&bin_path).and_then(|m| m.modified()).ok();
+        saved.items.retain(|i| clean_path(&i.path).is_some());
+        saved.items.sort_by_key(|i| std::cmp::Reverse(i.key()));
+        return (saved.items, saved.bottom, when);
+    }
     let path = saved_dir().join(format!("{device}.jsonl"));
     let Ok(text) = std::fs::read_to_string(&path) else { return (Vec::new(), false, None) };
     let when = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
@@ -382,13 +398,10 @@ fn load_saved(device: &str) -> (Vec<Item>, bool, Option<SystemTime>) {
 fn save(device: &str, items: &[Item], bottom: bool) {
     let dir = saved_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let mut out = json!({"bottom": bottom}).to_string();
-    out.push('\n');
-    for i in items.iter().take(MAX_SAVED) {
-        out.push_str(&i.to_json().to_string());
-        out.push('\n');
+    let payload = SavedPhotos { bottom, items: items.iter().take(MAX_SAVED).cloned().collect() };
+    if let Ok(bytes) = postcard::to_stdvec(&payload) {
+        let _ = ef_config::atomic_write(&dir.join(format!("{device}.bin")), &bytes);
     }
-    let _ = ef_config::atomic_write(&dir.join(format!("{device}.jsonl")), out.as_bytes());
 }
 
 /// Photos and videos the full file index knows about, for when the phone is away.
@@ -557,7 +570,11 @@ fn saved_devices() -> Vec<String> {
     let mut ids: Vec<String> = [saved_dir(), ef_config::state_dir().join("phone-index")]
         .iter()
         .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
-        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".jsonl").map(str::to_owned))
+        .filter_map(|e| {
+            let name = e.file_name();
+            let s = name.to_str()?;
+            s.strip_suffix(".bin").or_else(|| s.strip_suffix(".jsonl")).map(str::to_owned)
+        })
         .filter(|id| valid_device(id))
         .collect();
     ids.sort();
