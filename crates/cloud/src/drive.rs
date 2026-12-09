@@ -229,11 +229,48 @@ pub fn clear_stale(mp: &Path) {
     }
 }
 
-/// Something is mounted exactly here (its device differs from its parent's).
+/// Something is mounted exactly here (reads `/proc/self/mountinfo` so a stalled FUSE
+/// mount can never block search or indexing threads).
 pub fn is_mount_point(p: &Path) -> bool {
+    let target = p.as_os_str().to_string_lossy();
+    let target = target.trim_end_matches('/');
+    let target = if target.is_empty() { "/" } else { target };
+    if let Ok(info) = std::fs::read_to_string("/proc/self/mountinfo") {
+        for line in info.lines() {
+            if let Some(mp) = line.split_whitespace().nth(4)
+                && unescape_mountinfo(mp) == target
+            {
+                return true;
+            }
+        }
+        return false;
+    }
     use std::os::unix::fs::MetadataExt;
     let (Ok(a), Some(Ok(b))) = (std::fs::metadata(p), p.parent().map(std::fs::metadata)) else { return false };
     a.dev() != b.dev()
+}
+
+fn unescape_mountinfo(s: &str) -> String {
+    if !s.contains('\\') {
+        return s.to_string();
+    }
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\'
+            && i + 3 < b.len()
+            && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
+        {
+            let v = ((b[i + 1] - b'0') << 6) | ((b[i + 2] - b'0') << 3) | (b[i + 3] - b'0');
+            out.push(v);
+            i += 4;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Drive quota: (used, total). `total` is 0 for unlimited plans.
