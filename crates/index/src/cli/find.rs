@@ -628,7 +628,7 @@ pub fn main(flavor: Flavor, argv: &[String], ctx: &Ctx) -> u8 {
             "ef: --drive-live needs both Settings → Google Drive → Include Google Drive in search index and Settings → AI agents → Let ef search Google Drive"
         );
     }
-    if flavor == Flavor::Ef {
+    if flavor == Flavor::Ef && (ran.views.len() > 1 || ran.everywhere) {
         ran.outcome.hits.sort_unstable_by(|x, y| x.path.cmp(&y.path));
         ran.outcome.hits.dedup_by(|x, y| x.path == y.path);
         ran.total = ran.outcome.hits.len() + ran.outcome.dropped;
