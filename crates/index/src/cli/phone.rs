@@ -23,6 +23,11 @@ use crate::phone::{Link, LinkPhone};
 use crate::units;
 
 const OFF: &str = "ef can't reach phone photos: turn on EchoFiles → Settings → AI agents → Let ef fetch phone photos.";
+const OFF_SEND: &str = "ef can't send files to your phone: turn on EchoFiles → Settings → AI agents → Let ef send files to phone.";
+const OFF_FILES: &str = "ef can't browse/fetch phone files: turn on EchoFiles → Settings → AI agents → Let ef browse phone files.";
+const OFF_CLIP: &str = "ef can't access phone clipboard: turn on EchoFiles → Settings → AI agents → Let ef use phone clipboard.";
+const OFF_NOTIFY: &str = "ef can't notify your phone: turn on EchoFiles → Settings → AI agents → Let ef notify phone.";
+const OFF_CAPTURE: &str = "ef can't request phone camera captures: turn on EchoFiles → Settings → AI agents → Let ef trigger phone capture.";
 /// Most files one run copies unless `--max` says otherwise.
 const DEFAULT_MAX: usize = 50;
 /// Most bytes one run copies unless `--max-size` says otherwise.
@@ -900,6 +905,61 @@ fn report(ctx: &Ctx, o: &Opts, device: &str, name: &str, rows: Vec<(&Item, Resul
         }
     }
     if failed > 0 { 1 } else { 0 }
+}
+
+/// Shared flags parsed by two-way `ef phone` verbs (`send`, `get`, `ls`, `find`, `clip`, `notify`, `capture`).
+struct CommonFlags {
+    phone: Option<String>,
+    to: Option<String>,
+    json: bool,
+    all: bool,
+    scan: bool,
+    limit: Option<usize>,
+    set: Option<String>,
+    positional: Vec<String>,
+}
+
+fn parse_common(args: &[String]) -> Result<CommonFlags, String> {
+    let mut c = CommonFlags {
+        phone: None,
+        to: None,
+        json: false,
+        all: false,
+        scan: false,
+        limit: None,
+        set: None,
+        positional: Vec::new(),
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = |name: &str| it.next().cloned().ok_or_else(|| format!("{name} needs a value"));
+        match a.as_str() {
+            "--phone" | "--device" => c.phone = Some(val(a)?),
+            "--to" => c.to = Some(val(a)?),
+            "--json" => c.json = true,
+            "-a" | "--all" | "-H" => c.all = true,
+            "--scan" => c.scan = true,
+            "-n" | "--limit" | "--last" => c.limit = Some(val(a)?.parse().map_err(|_| format!("{a} needs a number"))?),
+            "--set" => c.set = Some(val(a)?),
+            "--" => {
+                c.positional.extend(it.cloned());
+                break;
+            }
+            w if w.starts_with('-') && w.len() > 1 => return Err(format!("unknown option {w}; see `ef phone help`")),
+            w => c.positional.push(w.to_owned()),
+        }
+    }
+    Ok(c)
+}
+
+fn resolve_online(wanted: Option<&str>) -> Result<(&'static dyn Link, String, String), String> {
+    let link = crate::phone::link().ok_or_else(|| "EchoFiles isn't running, so the phone can't be reached (start EchoFiles first)".to_string())?;
+    let phones = link.phones();
+    let (id, name, reachable) = pick(&phones, wanted)?;
+    if !reachable {
+        return Err(format!("{name} isn't nearby (connect it on Wi-Fi or USB first)"));
+    }
+    Ok((link, id, name))
 }
 
 #[cfg(test)]
