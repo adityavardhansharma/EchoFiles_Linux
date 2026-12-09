@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -32,8 +33,8 @@ import androidx.compose.ui.unit.dp
  * EchoFiles colour icons. Each drawing has its own unit box (the laptop is 320 × 196).
  */
 
-private val pathCache = HashMap<String, Path>()
-private fun parse(d: String) = pathCache.getOrPut(d) { PathParser().parsePathString(d).toPath() }
+private val pathCache = java.util.concurrent.ConcurrentHashMap<String, Path>()
+private fun parse(d: String) = pathCache.computeIfAbsent(d) { PathParser().parsePathString(it).toPath() }
 
 /** Draws in a unit box at ([ox], [oy]) scaled by [k]. */
 internal class Art(val d: DrawScope, val t: Map<String, Long>, val ox: Float, val oy: Float, val k: Float, val measurer: TextMeasurer?) {
@@ -228,34 +229,50 @@ internal fun Art.phone() {
     val t = LocalTokens.current
     val measurer = rememberTextMeasurer()
     val time = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date()) }
-    Canvas(Modifier.size(width, width * 196f / 320f).semantics { contentDescription = label + when (look) { LaptopLook.Away -> ", not nearby"; LaptopLook.Locked -> ", locked"; else -> ", EchoFiles open" } }) {
-        Art(this, t, 0f, 0f, size.width / 320f, measurer).laptop(look, time)
-    }
+    Spacer(
+        Modifier.size(width, width * 196f / 320f)
+            .semantics { contentDescription = label + when (look) { LaptopLook.Away -> ", not nearby"; LaptopLook.Locked -> ", locked"; else -> ", EchoFiles open" } }
+            .drawWithCache {
+                onDrawBehind { Art(this, t, 0f, 0f, size.width / 320f, measurer).laptop(look, time) }
+            }
+    )
 }
 
 /** This phone with EchoConnect open. */
 @Composable fun PhoneDevice(width: Dp = 96.dp) {
     val t = LocalTokens.current
-    Canvas(Modifier.size(width, width * 244f / 124f).semantics { contentDescription = "This phone" }) { Art(this, t, 0f, 0f, size.width / 124f, null).phone() }
+    Spacer(
+        Modifier.size(width, width * 244f / 124f)
+            .semantics { contentDescription = "This phone" }
+            .drawWithCache {
+                onDrawBehind { Art(this, t, 0f, 0f, size.width / 124f, null).phone() }
+            }
+    )
 }
 
 /** The two devices and how they're linked: Wi-Fi for everything, Bluetooth for calls and clipboard. */
 @Composable fun PairHero(connected: Boolean, modifier: Modifier = Modifier) {
     val t = LocalTokens.current
     val measurer = rememberTextMeasurer()
-    Canvas(modifier.fillMaxWidth().aspectRatio(320f / 176f).semantics { contentDescription = if (connected) "This phone connected to your laptop" else "This phone and your laptop" }) {
-        val a = Art(this, t, 0f, 0f, size.width / 320f, measurer)
-        a.rect(0f, 168f, 320f, 1.2f, "line-strong")
-        a.sub(0f, 45.5f, 200f / 320f).laptop(LaptopLook.Connected, "")
-        a.sub(240f, 26f, 72f / 124f).phone()
-        listOf(Triple("wifi", 84f, "accent"), Triple("bluetooth", 114f, "info")).forEach { (g, y, tone) ->
-            a.line(190f, y, 236f, y, tone, 1.6f, dashed = !connected)
-            a.circle(190f, y, 2.4f, tone); a.circle(236f, y, 2.4f, tone)
-            a.circle(213f, y, 9.5f, "bg-raised"); a.ring(213f, y, 9.5f, "line-strong", .8f)
-            a.glyph(g, 207f, y - 6f, 12f, "$tone-ink", 2.2f)
-        }
-        if (connected) { a.circle(213f, 140f, 8f, "success"); a.glyph("check", 208f, 135f, 10f, "on-success", 3f) }
-    }
+    Spacer(
+        modifier.fillMaxWidth().aspectRatio(320f / 176f)
+            .semantics { contentDescription = if (connected) "This phone connected to your laptop" else "This phone and your laptop" }
+            .drawWithCache {
+                onDrawBehind {
+                    val a = Art(this, t, 0f, 0f, size.width / 320f, measurer)
+                    a.rect(0f, 168f, 320f, 1.2f, "line-strong")
+                    a.sub(0f, 45.5f, 200f / 320f).laptop(LaptopLook.Connected, "")
+                    a.sub(240f, 26f, 72f / 124f).phone()
+                    listOf(Triple("wifi", 84f, "accent"), Triple("bluetooth", 114f, "info")).forEach { (g, y, tone) ->
+                        a.line(190f, y, 236f, y, tone, 1.6f, dashed = !connected)
+                        a.circle(190f, y, 2.4f, tone); a.circle(236f, y, 2.4f, tone)
+                        a.circle(213f, y, 9.5f, "bg-raised"); a.ring(213f, y, 9.5f, "line-strong", .8f)
+                        a.glyph(g, 207f, y - 6f, 12f, "$tone-ink", 2.2f)
+                    }
+                    if (connected) { a.circle(213f, 140f, 8f, "success"); a.glyph("check", 208f, 135f, 10f, "on-success", 3f) }
+                }
+            }
+    )
 }
 
 enum class EmptyArt { Clipboard, Transfers }
