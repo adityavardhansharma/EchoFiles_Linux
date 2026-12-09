@@ -1519,6 +1519,11 @@ impl App {
         }
         self.phone.photo_thumbs.clear();
         self.phone.photo_queue.clear();
+        // Ask mimalloc to purge unused arenas back to the OS immediately while hidden.
+        unsafe extern "C" {
+            fn mi_collect(force: bool);
+        }
+        unsafe { mi_collect(true) };
     }
 
     /// Save settings changed outside the Settings screen (sidebar, preview).

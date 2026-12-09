@@ -299,6 +299,7 @@ pub enum PhoneMsg {
     SetNotifications(PhoneNotifications),
     SetBatteryWarning(bool),
     SetAutoAccept(bool),
+    SetRemoteRelay(bool),
     SetPicture(config::PhonePicture),
     ChangeSaveTo,
     SaveTo(PathBuf),

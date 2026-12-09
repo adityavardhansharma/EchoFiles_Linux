@@ -1,9 +1,11 @@
 //! Servers announcing themselves on the local network (mDNS/DNS-SD through Avahi): NAS
 //! boxes, Macs and Linux machines sharing files, printers-with-storage…
 
+use std::collections::HashSet;
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use crate::address::{Address, Protocol};
 
@@ -49,23 +51,32 @@ fn unescape(s: &str) -> String {
 /// `=;eth0;IPv4;Living\032Room;_smb._tcp;local;nas.local;192.168.1.5;445;"txt"`
 pub fn parse(output: &str) -> Vec<Nearby> {
     let mut out: Vec<Nearby> = Vec::new();
+    let mut seen: HashSet<Address> = HashSet::new();
     for line in output.lines() {
-        let f: Vec<&str> = line.split(';').collect();
-        if f.len() < 9 || f[0] != "=" {
+        let mut fields = line.split(';');
+        if fields.next() != Some("=") {
             continue;
         }
-        let Some(protocol) = protocol_for(f[4]) else { continue };
+        let _iface = fields.next();
+        let _proto = fields.next();
+        let Some(raw_name) = fields.next() else { continue };
+        let Some(svc) = fields.next() else { continue };
+        let _domain = fields.next();
+        let Some(f6) = fields.next() else { continue };
+        let Some(f7) = fields.next() else { continue };
+        let Some(f8) = fields.next() else { continue };
+        let Some(protocol) = protocol_for(svc) else { continue };
         // Prefer the .local name (survives DHCP changes); the IP when there's none.
-        let host = if f[6].is_empty() { f[7].to_string() } else { f[6].to_string() };
-        let port = f[8].parse::<u16>().ok().filter(|&p| p != protocol.default_port());
+        let host = if f6.is_empty() { f7.to_string() } else { f6.to_string() };
+        let port = f8.parse::<u16>().ok().filter(|&p| p != protocol.default_port());
         let address = Address { protocol, host, port, user: None, domain: None, share: None, path: String::new() };
         // SFTP is announced as both _ssh and _sftp-ssh; IPv4 and IPv6 repeat everything.
-        if out.iter().any(|n| n.address == address) {
+        if !seen.insert(address.clone()) {
             continue;
         }
-        out.push(Nearby { name: unescape(f[3]), address });
+        out.push(Nearby { name: unescape(raw_name), address });
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.address.protocol.label().cmp(b.address.protocol.label())));
+    out.sort_by_cached_key(|n| (n.name.to_lowercase(), n.address.protocol.label()));
     out
 }
 
@@ -78,26 +89,32 @@ pub fn scan(limit: Duration) -> Result<Vec<Nearby>, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| "Avahi isn't installed, so EchoFiles can't look for servers nearby.".to_string())?;
-    let until = Instant::now() + limit;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break;
-            }
+    // Drain stdout and stderr concurrently so large LAN announcements can never deadlock
+    // on a full 64 KiB pipe buffer, and wait via channel timeout instead of a 50 ms poll loop.
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let out_handle = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(mut o) = stdout {
+            let _ = o.read_to_string(&mut s);
         }
+        let _ = done_tx.send(());
+        s
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(mut e) = stderr {
+            let _ = e.read_to_string(&mut s);
+        }
+        s
+    });
+    if done_rx.recv_timeout(limit).is_err() {
+        let _ = child.kill();
     }
-    let mut text = String::new();
-    if let Some(mut o) = child.stdout.take() {
-        let _ = o.read_to_string(&mut text);
-    }
-    let mut err = String::new();
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut err);
-    }
+    let _ = child.wait();
+    let text = out_handle.join().unwrap_or_default();
+    let err = err_handle.join().unwrap_or_default();
     if text.is_empty() && err.to_lowercase().contains("daemon not running") {
         return Err("The Avahi service isn't running, so EchoFiles can't look for servers nearby.".into());
     }

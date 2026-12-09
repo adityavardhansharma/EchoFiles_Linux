@@ -6,7 +6,6 @@ members = ["crates/core", "crates/disks", "crates/vfs", "crates/theme", "crates/
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-rust-version = "1.90"
 
 [workspace.dependencies]
 ef-core = { path = "crates/core", package = "echofiles-core" }
@@ -24,6 +23,10 @@ rustix = { version = "1.1", features = ["fs"] }
 rayon = "1.12"
 zbus = { version = "5.19", default-features = false, features = ["blocking-api", "async-io"] }
 mimalloc = "0.1"
+arc-swap = "1.7"
+memmap2 = "0.9"
+redb = "2.6"
+zstd = "0.13"
 toml = "1.1"
 serde = { version = "1", features = ["derive"] }
 iced = { version = "0.14", default-features = false, features = ["wgpu", "svg", "advanced", "thread-pool"] }

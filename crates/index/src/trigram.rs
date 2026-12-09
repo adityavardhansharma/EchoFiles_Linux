@@ -9,8 +9,9 @@ use rayon::prelude::*;
 
 pub const BLOCK_SIZE: usize = 4096;
 
-#[derive(Clone, Copy, Default, Debug)]
-pub struct Sig([u64; 4]);
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Sig(pub [u64; 4]);
 
 impl Sig {
     #[inline]
@@ -90,6 +91,38 @@ impl TrigramBlocks {
             })
             .collect();
         Self { sigs }
+    }
+
+    /// Serialize block signatures as little-endian bytes for persistence inside `EFIDX004`.
+    pub fn write_to<W: std::io::Write>(&self, mut w: W) -> std::io::Result<()> {
+        for s in &self.sigs {
+            for word in s.0 {
+                w.write_all(&word.to_le_bytes())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Load precomputed block signatures directly from an `EFIDX004` mmap slice.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if !bytes.len().is_multiple_of(32) {
+            return None;
+        }
+        let mut sigs = Vec::with_capacity(bytes.len() / 32);
+        for chunk in bytes.chunks_exact(32) {
+            sigs.push(Sig([
+                u64::from_le_bytes(chunk[0..8].try_into().ok()?),
+                u64::from_le_bytes(chunk[8..16].try_into().ok()?),
+                u64::from_le_bytes(chunk[16..24].try_into().ok()?),
+                u64::from_le_bytes(chunk[24..32].try_into().ok()?),
+            ]));
+        }
+        Some(Self { sigs })
+    }
+
+    /// Number of bytes written by `write_to`.
+    pub fn serialized_len(&self) -> usize {
+        self.sigs.len() * 32
     }
 
     /// True if any 4096-entry block overlapping `[a, b)` could contain `needle`.

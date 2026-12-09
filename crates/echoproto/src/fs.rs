@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Compact binary file metadata (no string-encoded mode/mtime/permissions).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EchoAttr {
     pub size: u64,
     pub mtime_secs: i64,

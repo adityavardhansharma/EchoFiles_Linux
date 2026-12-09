@@ -133,7 +133,7 @@ pub fn run(s: &Search, roots: &[RootSpec]) -> Outcome {
                     let vanished = AtomicUsize::new(0);
                     let dropped = AtomicUsize::new(0);
                     let tally = Tally { vanished: &vanished, dropped: &dropped, keep: spec.keep_best, holes: spec.exclusions.is_none() };
-                    index_walk(s, m.view(), m.options(), id, &root_abs, base, i as u16, &found, &stop, &tally, &mut hits, &mut holes);
+                    index_walk(s, m, m.view(), m.options(), id, &root_abs, base, i as u16, &found, &stop, &tally, &mut hits, &mut holes);
                     out.vanished += vanished.into_inner();
                     out.dropped += dropped.into_inner();
                     if spec.exclusions.is_some() {
@@ -400,6 +400,7 @@ impl IndexWalk<'_> {
 #[allow(clippy::too_many_arguments)]
 fn index_walk(
     s: &Search,
+    m: &MappedIndex,
     v: View,
     opts: &Options,
     scope: u32,

@@ -6,6 +6,8 @@
 //! sort, right-click menus, middle-click tabs, drag and drop with spring-loaded folders,
 //! and hosts the inline rename field as its one child.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use ef_core::fmt::{self, DateFormatter};
@@ -141,11 +143,20 @@ pub struct Model<'a> {
 const ADVANCE: f32 = style::BODY * 0.6;
 
 /// Terminal-style column width: East Asian wide characters and emoji take two cells.
+#[inline]
 fn cols_of(c: char) -> usize {
+    if c.is_ascii() {
+        return 1;
+    }
     let u = c as u32;
     let wide = matches!(u, 0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF
         | 0xFE30..=0xFE4F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFD);
     if wide { 2 } else { 1 }
+}
+
+#[inline]
+fn str_cols(s: &str) -> usize {
+    if s.is_ascii() { s.len() } else { s.chars().map(cols_of).sum() }
 }
 
 /// Split a name into (stem, extension) that fit in `max` cells: the extension always stays
@@ -155,12 +166,11 @@ fn fit_name(name: &str, is_dir: bool, max: usize) -> (String, String, bool) {
         Some(p) if p > 0 && !is_dir && name.len() - p <= 8 => (&name[..p], &name[p..]),
         _ => (name, ""),
     };
-    let width = |s: &str| s.chars().map(cols_of).sum::<usize>();
-    if width(stem) + width(ext) <= max {
+    if str_cols(stem) + str_cols(ext) <= max {
         return (stem.to_string(), ext.to_string(), false);
     }
-    let budget = max.saturating_sub(width(ext) + 1);
-    let mut out = String::new();
+    let budget = max.saturating_sub(str_cols(ext) + 1);
+    let mut out = String::with_capacity(budget + 3);
     let mut used = 0;
     for c in stem.chars() {
         let w = cols_of(c);
@@ -232,6 +242,32 @@ pub struct FileList<'a, Message> {
     editor: Option<Element<'a, Message>>,
 }
 
+#[derive(Clone)]
+struct CachedRow {
+    stem: String,
+    ext: String,
+    stem_cells: usize,
+    cut: bool,
+    size: String,
+    kind: String,
+    date: String,
+    stated: bool,
+}
+
+#[derive(Default)]
+struct RowCache {
+    generation: u64,
+    max_cells: usize,
+    entries: HashMap<usize, CachedRow>,
+}
+
+#[derive(Default)]
+struct TileCache {
+    generation: u64,
+    max_cells: usize,
+    entries: HashMap<usize, (String, String, bool)>,
+}
+
 #[derive(Default)]
 struct State {
     offset: f32,
@@ -259,6 +295,10 @@ struct State {
     peeked: Option<usize>,
     /// Column header currently hovered (prevents 1 px mouse moves from forcing redraws).
     header_hover: Option<SortBy>,
+    /// Cached formatted row strings (cleared when navigation generation or column width changes).
+    row_cache: RefCell<RowCache>,
+    /// Cached two-line wrapped tile labels (cleared when navigation generation or tile width changes).
+    tile_cache: RefCell<TileCache>,
 }
 
 /// Anchor and endpoint are content coordinates, so wheel scrolling keeps the anchor fixed.
@@ -1282,36 +1322,76 @@ impl<'a, Message> FileList<'a, Message> {
         );
         self.draw_badge(renderer, icon_box, i, body);
         let cy = y + rh / 2.0;
-        if self.model.renaming != Some(pos) {
-            let shown = if google.is_some() { &name[..name.len() - ef_cloud::drive::LINK_SUFFIX.len()] } else { name };
-            let full = String::from_utf8_lossy(shown);
-            let max_cells = (cols.name_w / ADVANCE).floor() as usize;
-            let (mut stem, mut ext, _) = fit_name(&full, l.is_dir(i), max_cells);
-            if !name.is_ascii() {
-                // Shaped text doesn't advance exactly 0.6 em per cell (CJK, emoji), so a
-                // separately placed extension would float; draw the name as one run.
-                stem.push_str(&ext);
-                ext.clear();
+        let max_cells = (cols.name_w / ADVANCE).floor() as usize;
+        let stated = l.flags[i] & flags::STATED != 0;
+        let cached_row: CachedRow = {
+            let mut rc = state.row_cache.borrow_mut();
+            if rc.generation != self.model.generation || rc.max_cells != max_cells {
+                rc.generation = self.model.generation;
+                rc.max_cells = max_cells;
+                rc.entries.clear();
             }
+            if let Some(hit) = rc.entries.get(&i)
+                && hit.stated == stated
+            {
+                hit.clone()
+            } else {
+                if rc.entries.len() >= 512 {
+                    rc.entries.clear();
+                }
+                let shown = if google.is_some() { &name[..name.len() - ef_cloud::drive::LINK_SUFFIX.len()] } else { name };
+                let full = String::from_utf8_lossy(shown);
+                let (mut stem, mut ext, cut) = fit_name(&full, l.is_dir(i), max_cells);
+                if !name.is_ascii() {
+                    stem.push_str(&ext);
+                    ext.clear();
+                }
+                let stem_cells = str_cols(&stem);
+                let mut size = String::with_capacity(16);
+                if l.is_folderish(i) || l.kind[i] == Kind::Symlink || google.is_some() {
+                    size.push('—');
+                } else if stated {
+                    fmt::size(l.size[i], &mut size);
+                }
+                let mut kind = String::with_capacity(20);
+                if let Some(g) = google {
+                    kind.push_str(g.label());
+                } else if l.is_broken_link(i) {
+                    kind.push_str("Broken link");
+                } else if l.is_folderish(i) && l.kind[i] == Kind::Symlink {
+                    kind.push_str("Link to folder");
+                } else {
+                    kinds::label(name, l.kind[i], &mut kind);
+                }
+                let mut date = String::with_capacity(20);
+                if stated {
+                    self.dates.format(l.mtime[i], &mut date);
+                }
+                let entry = CachedRow { stem, ext, stem_cells, cut, size, kind, date, stated };
+                rc.entries.insert(i, entry.clone());
+                entry
+            }
+        };
+        if self.model.renaming != Some(pos) {
             let mut ink = if selected { color(p.ink_strong) } else { color(p.ink) };
             ink.a *= alpha;
             let mut ink_ext = color(p.ink_muted);
             ink_ext.a *= alpha;
             let name_clip = Rectangle { x: cols.name, y, width: cols.name_w, height: rh };
             let clip = name_clip.intersection(&body).unwrap_or(name_clip);
-            let stem_cells: usize = stem.chars().map(cols_of).sum();
+            let stem_cells = cached_row.stem_cells;
             // Mark where the search matched (ASCII names: one cell per byte, so the match
             // offset is its position on screen; a name cut short skips the mark).
             let q = self.model.highlight.as_bytes();
-            if !q.is_empty() && stem.is_ascii() && ext.is_ascii() {
-                let total_len = stem.len() + ext.len();
+            if !q.is_empty() && cached_row.stem.is_ascii() && cached_row.ext.is_ascii() {
+                let total_len = cached_row.stem.len() + cached_row.ext.len();
                 let mut joined_buf = [0u8; 256];
                 let shown_bytes: &[u8] = if total_len <= joined_buf.len() {
-                    joined_buf[..stem.len()].copy_from_slice(stem.as_bytes());
-                    joined_buf[stem.len()..total_len].copy_from_slice(ext.as_bytes());
+                    joined_buf[..cached_row.stem.len()].copy_from_slice(cached_row.stem.as_bytes());
+                    joined_buf[cached_row.stem.len()..total_len].copy_from_slice(cached_row.ext.as_bytes());
                     &joined_buf[..total_len]
                 } else {
-                    stem.as_bytes()
+                    cached_row.stem.as_bytes()
                 };
                 if let Some(at) = shown_bytes.windows(q.len()).position(|w| w.eq_ignore_ascii_case(q)) {
                     let mark = Rectangle {
@@ -1331,7 +1411,7 @@ impl<'a, Message> FileList<'a, Message> {
                     }
                 }
             }
-            for (content, x, c) in [(stem, cols.name, ink), (ext, cols.name + stem_cells as f32 * ADVANCE, ink_ext)] {
+            for (content, x, c) in [(cached_row.stem, cols.name, ink), (cached_row.ext, cols.name + stem_cells as f32 * ADVANCE, ink_ext)] {
                 if !content.is_empty() {
                     self.text(renderer, content, Point::new(x, cy), style::BODY, style::FONT, c, text::Alignment::Left, clip);
                 }
@@ -1348,7 +1428,6 @@ impl<'a, Message> FileList<'a, Message> {
             }
             return;
         }
-        let mut buf = String::with_capacity(32);
         let meta = |renderer: &mut iced::Renderer, s: String, x: f32, right: bool, w: f32| {
             let clip = Rectangle { x: if right { x - w } else { x }, y, width: w, height: rh };
             self.text(
@@ -1362,31 +1441,12 @@ impl<'a, Message> FileList<'a, Message> {
                 clip.intersection(&body).unwrap_or(clip),
             );
         };
-        let stated = l.flags[i] & flags::STATED != 0;
-        // A link's own size is the length of its target path: meaningless here.
-        if l.is_folderish(i) || l.kind[i] == Kind::Symlink || google.is_some() {
-            buf.push('—');
-        } else if stated {
-            fmt::size(l.size[i], &mut buf);
-        }
-        meta(renderer, buf.clone(), cols.size_right, true, style::COL_SIZE);
-        buf.clear();
-        if let Some(g) = google {
-            buf.push_str(g.label());
-        } else if l.is_broken_link(i) {
-            buf.push_str("Broken link");
-        } else if l.is_folderish(i) && l.kind[i] == Kind::Symlink {
-            buf.push_str("Link to folder");
-        } else {
-            kinds::label(name, l.kind[i], &mut buf);
-        }
+        meta(renderer, cached_row.size, cols.size_right, true, style::COL_SIZE);
         if cols.show_kind {
-            meta(renderer, buf.clone(), cols.kind, false, style::COL_KIND);
+            meta(renderer, cached_row.kind, cols.kind, false, style::COL_KIND);
         }
         if stated && cols.show_date {
-            buf.clear();
-            self.dates.format(l.mtime[i], &mut buf);
-            meta(renderer, buf, cols.date, false, style::COL_DATE);
+            meta(renderer, cached_row.date, cols.date, false, style::COL_DATE);
         }
     }
 
@@ -1430,9 +1490,26 @@ impl<'a, Message> FileList<'a, Message> {
         if self.model.renaming == Some(pos) {
             return;
         }
-        let full = String::from_utf8_lossy(name);
         let max = ((r.width - 8.0) / (style::META * 0.6)).floor() as usize;
-        let (a, b, _) = two_lines(&full, max);
+        let (a, b, _) = {
+            let mut tc = state.tile_cache.borrow_mut();
+            if tc.generation != self.model.generation || tc.max_cells != max {
+                tc.generation = self.model.generation;
+                tc.max_cells = max;
+                tc.entries.clear();
+            }
+            if let Some(hit) = tc.entries.get(&i) {
+                hit.clone()
+            } else {
+                if tc.entries.len() >= 512 {
+                    tc.entries.clear();
+                }
+                let full = String::from_utf8_lossy(name);
+                let pair = two_lines(&full, max);
+                tc.entries.insert(i, pair.clone());
+                pair
+            }
+        };
         let mut ink = if is_selected(self.model.selected, i) { color(p.ink_strong) } else { color(p.ink) };
         ink.a *= alpha;
         let clip = r.intersection(&body).unwrap_or(r);
@@ -1476,9 +1553,21 @@ impl<'a, Message> FileList<'a, Message> {
         let full = String::from_utf8_lossy(l.name_bytes(i)).into_owned();
         let cut = if self.model.grid {
             let r = self.item_rect(state, body, pos);
-            two_lines(&full, ((r.width - 8.0) / (style::META * 0.6)).floor() as usize).2
+            let max = ((r.width - 8.0) / (style::META * 0.6)).floor() as usize;
+            let tc = state.tile_cache.borrow();
+            if tc.generation == self.model.generation && tc.max_cells == max {
+                tc.entries.get(&i).map_or_else(|| two_lines(&full, max).2, |t| t.2)
+            } else {
+                two_lines(&full, max).2
+            }
         } else {
-            fit_name(&full, l.is_dir(i), (self.columns_for(bounds).name_w / ADVANCE).floor() as usize).2
+            let max = (self.columns_for(bounds).name_w / ADVANCE).floor() as usize;
+            let rc = state.row_cache.borrow();
+            if rc.generation == self.model.generation && rc.max_cells == max {
+                rc.entries.get(&i).map_or_else(|| fit_name(&full, l.is_dir(i), max).2, |row| row.cut)
+            } else {
+                fit_name(&full, l.is_dir(i), max).2
+            }
         };
         if !cut {
             return;

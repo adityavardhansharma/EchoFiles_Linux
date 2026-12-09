@@ -736,6 +736,10 @@ impl App {
                 self.settings.phone.auto_accept = on;
                 self.persist_settings()
             }
+            PhoneMsg::SetRemoteRelay(on) => {
+                self.settings.phone.remote_relay = on;
+                self.persist_settings()
+            }
             PhoneMsg::SetPicture(p) => {
                 self.settings.phone.picture = p;
                 self.persist_settings()

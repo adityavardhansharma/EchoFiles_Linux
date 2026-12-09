@@ -426,6 +426,54 @@ pub fn unmount(v: &Volume) -> Result<(), MountError> {
     call_unmount(&conn, &v.object)
 }
 
+/// Event-driven drive and mount watcher: listens to `/proc/self/mountinfo` via
+/// `poll(POLLPRI)` AND UDisks2 D-Bus hotplug signals (`InterfacesAdded`,
+/// `InterfacesRemoved`, `PropertiesChanged`), invoking `on_change` with zero
+/// periodic polling wakeups.
+pub fn watch_volumes(on_change: impl Fn() + Send + Sync + 'static) {
+    let cb = std::sync::Arc::new(on_change);
+    // 1. Kernel mountinfo POLLPRI watcher (zero CPU while mounts don't change).
+    let cb_mount = cb.clone();
+    let _ = std::thread::Builder::new().name("disks-mountinfo".into()).spawn(move || {
+        use std::os::unix::io::AsFd;
+        let Ok(file) = std::fs::File::open("/proc/self/mountinfo") else { return };
+        let fd = file.as_fd();
+        loop {
+            let mut fds = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::PRI | rustix::event::PollFlags::ERR)];
+            match rustix::event::poll(&mut fds, None) {
+                Ok(_) => cb_mount(),
+                Err(rustix::io::Errno::INTR) => continue,
+                Err(_) => break,
+            }
+        }
+    });
+    // 2. UDisks2 D-Bus hotplug signal watcher (USB attach/detach, LUKS unlock, mount changes).
+    let _ = std::thread::Builder::new().name("disks-udisks".into()).spawn(move || {
+        let Ok(conn) = Connection::system() else { return };
+        let rules = [
+            "type='signal',sender='org.freedesktop.UDisks2',interface='org.freedesktop.DBus.ObjectManager',member='InterfacesAdded'",
+            "type='signal',sender='org.freedesktop.UDisks2',interface='org.freedesktop.DBus.ObjectManager',member='InterfacesRemoved'",
+            "type='signal',sender='org.freedesktop.UDisks2',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='org.freedesktop.UDisks2.Filesystem'",
+        ];
+        for rule in rules {
+            let _ = conn.call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "AddMatch",
+                &(rule,),
+            );
+        }
+        let iter = zbus::blocking::MessageIterator::from(&conn);
+        for msg in iter {
+            let Ok(msg) = msg else { break };
+            if msg.message_type() == zbus::message::Type::Signal {
+                cb();
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

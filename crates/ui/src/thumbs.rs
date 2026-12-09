@@ -342,10 +342,47 @@ fn write_cached(file: &Path, px: &Pixels, uri: &str, mtime: i64) {
     }
 }
 
+/// Runtime-dispatched SIMD (AVX2 / SSE4.1 / NEON) aspect-preserving downscale to RGBA8.
+fn resize_simd(img: &image::DynamicImage, max_side: u32) -> (u32, u32, Vec<u8>) {
+    let (sw, sh) = (img.width(), img.height());
+    if sw == 0 || sh == 0 {
+        return (0, 0, Vec::new());
+    }
+    if sw <= max_side && sh <= max_side {
+        let rgba = img.to_rgba8();
+        return (rgba.width(), rgba.height(), rgba.into_raw());
+    }
+    let scale = (max_side as f64 / sw.max(sh) as f64).min(1.0);
+    let dw = ((sw as f64 * scale).round() as u32).max(1);
+    let dh = ((sh as f64 * scale).round() as u32).max(1);
+    let rgba = img.to_rgba8();
+    if let Ok(src) = fast_image_resize::images::Image::from_vec_u8(
+        sw,
+        sh,
+        rgba.into_raw(),
+        fast_image_resize::PixelType::U8x4,
+    ) {
+        let mut dst = fast_image_resize::images::Image::new(dw, dh, fast_image_resize::PixelType::U8x4);
+        thread_local! {
+            static RESIZER: std::cell::RefCell<fast_image_resize::Resizer> =
+                std::cell::RefCell::new(fast_image_resize::Resizer::new());
+        }
+        let opts = fast_image_resize::ResizeOptions::new()
+            .resize_alg(fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::Bilinear));
+        let ok = RESIZER.with(|r| r.borrow_mut().resize(&src, &mut dst, Some(&opts)).is_ok());
+        if ok {
+            return (dw, dh, dst.into_vec());
+        }
+    }
+    let t = img.thumbnail(max_side, max_side).to_rgba8();
+    (t.width(), t.height(), t.into_raw())
+}
+
 /// A small picture file (the phone's own thumbnail) as a grid thumbnail.
 pub(crate) fn small_image(file: &Path) -> Option<Pixels> {
-    let t = image::open(file).ok()?.thumbnail(SIZE, SIZE).to_rgba8();
-    Some(Pixels { width: t.width(), height: t.height(), rgba: std::sync::Arc::new(t.into_raw()) })
+    let img = image::open(file).ok()?;
+    let (width, height, rgba) = resize_simd(&img, SIZE);
+    Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) })
 }
 
 /// The camera's preview embedded in a JPEG, read from its first 128 KB only (a phone
@@ -357,9 +394,9 @@ pub(crate) fn head_preview(p: &Path) -> Option<Pixels> {
     }
     let mut data = Vec::with_capacity(128 << 10);
     std::fs::File::open(p).ok()?.take(128 << 10).read_to_end(&mut data).ok()?;
-    let t = image::load_from_memory_with_format(crate::jpeg::exif_thumbnail(&data)?, image::ImageFormat::Jpeg).ok()?;
-    let t = t.thumbnail(SIZE, SIZE).to_rgba8();
-    Some(Pixels { width: t.width(), height: t.height(), rgba: std::sync::Arc::new(t.into_raw()) })
+    let img = image::load_from_memory_with_format(crate::jpeg::exif_thumbnail(&data)?, image::ImageFormat::Jpeg).ok()?;
+    let (width, height, rgba) = resize_simd(&img, SIZE);
+    Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) })
 }
 
 fn decode(p: &Path) -> Option<Pixels> {
@@ -379,8 +416,8 @@ fn decode(p: &Path) -> Option<Pixels> {
                 && img.width().max(img.height()) >= SIZE
                 && ((img.width() as f64 / img.height().max(1) as f64) - (w as f64 / h.max(1) as f64)).abs() < 0.02
             {
-                let t = img.thumbnail(SIZE, SIZE).to_rgba8();
-                let (width, height, rgba) = crate::jpeg::apply_orientation(t.width(), t.height(), t.into_raw(), orient);
+                let (rw, rh, raw) = resize_simd(&img, SIZE);
+                let (width, height, rgba) = crate::jpeg::apply_orientation(rw, rh, raw, orient);
                 return Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) });
             }
             // Read the remainder of the JPEG into `head` without reopening the file.
@@ -393,8 +430,8 @@ fn decode(p: &Path) -> Option<Pixels> {
                     return Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) });
                 }
                 if let Ok(img) = image::load_from_memory_with_format(&head, image::ImageFormat::Jpeg) {
-                    let t = img.thumbnail(SIZE, SIZE).to_rgba8();
-                    let (width, height, rgba) = crate::jpeg::apply_orientation(t.width(), t.height(), t.into_raw(), orient);
+                    let (rw, rh, raw) = resize_simd(&img, SIZE);
+                    let (width, height, rgba) = crate::jpeg::apply_orientation(rw, rh, raw, orient);
                     return Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) });
                 }
             }
@@ -405,8 +442,8 @@ fn decode(p: &Path) -> Option<Pixels> {
     limits.max_alloc = Some(128 << 20);
     reader.limits(limits);
     let img = reader.decode().ok()?;
-    let t = img.thumbnail(SIZE, SIZE).to_rgba8();
-    Some(Pixels { width: t.width(), height: t.height(), rgba: std::sync::Arc::new(t.into_raw()) })
+    let (width, height, rgba) = resize_simd(&img, SIZE);
+    Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) })
 }
 
 /// `bwrap`, when bubblewrap is installed.

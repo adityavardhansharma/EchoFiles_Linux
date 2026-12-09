@@ -84,6 +84,17 @@ impl Rcd {
             .arg(&log)
             .arg("--log-level")
             .arg("NOTICE")
+            // Bound rclone's resident memory and transfer concurrency so background Drive
+            // mounts stay lean on 4 GB machines and return freed buffers via mmap.
+            .arg("--use-mmap")
+            .arg("--buffer-size")
+            .arg("16M")
+            .arg("--vfs-read-ahead")
+            .arg("32M")
+            .arg("--transfers")
+            .arg("4")
+            .arg("--checkers")
+            .arg("8")
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let child = cmd.spawn().map_err(|e| Error::new(Kind::NotRunning, format!("couldn't start rclone: {e}")))?;
@@ -153,7 +164,14 @@ fn rotate(log: &Path) {
 }
 
 fn last_log_line(log: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(log).ok()?;
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(log).ok()?;
+    let len = f.metadata().ok()?.len();
+    let tail = len.min(4096);
+    f.seek(SeekFrom::Start(len - tail)).ok()?;
+    let mut buf = Vec::with_capacity(tail as usize);
+    f.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
     text.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.chars().take(300).collect())
 }
 

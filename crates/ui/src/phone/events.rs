@@ -253,8 +253,11 @@ impl App {
                 self.phone.notifications.sort_by_key(|n| std::cmp::Reverse(n.time));
                 self.phone.notifications.truncate(200);
                 if self.phone.expanded.len() > 256 {
-                    let active: HashSet<&str> = self.phone.notifications.iter().map(|n| n.key.as_str()).collect();
-                    self.phone.expanded.retain(|k| active.contains(k.as_str()));
+                    let notifications = &self.phone.notifications;
+                    let active: HashSet<&str> = notifications.iter().map(|n| n.key.as_str()).collect();
+                    // Split borrow via Box::as_mut/deref if needed: copy only keys when >256.
+                    let active_owned: HashSet<String> = active.into_iter().map(str::to_owned).collect();
+                    self.phone.expanded.retain(|k| active_owned.contains(k));
                 }
                 Task::none()
             }

@@ -442,11 +442,11 @@ impl App {
             Some(pm(PhoneMsg::Select(id.to_string()))),
         );
         let body: Element<'a, Message> = if drop {
-            let pal = p.clone();
+            let (bg, edge) = (color(p.accent_soft), color(p.accent));
             container(body)
                 .style(move |_| container::Style {
-                    background: Some(Background::Color(color(pal.accent_soft))),
-                    border: Border { color: color(pal.accent), width: 1.0, radius: 2.0.into() },
+                    background: Some(Background::Color(bg)),
+                    border: Border { color: edge, width: 1.0, radius: 2.0.into() },
                     ..Default::default()
                 })
                 .into()
@@ -628,24 +628,21 @@ impl App {
             .padding(style::SPACE_4)
             .width(Length::Fill)
             .clip(true);
-        let pal = p.clone();
+        let (hover_bg, bg, line_strong, line, ink) =
+            (color(p.state_hover), color(p.bg), color(p.line_strong), color(p.line), color(p.ink));
         match msg {
             Some(m) => button(body)
                 .padding(0)
                 .width(Length::Fill)
                 .on_press(m)
                 .style(move |_, st| button::Style {
-                    background: Some(Background::Color(if matches!(st, button::Status::Hovered) {
-                        color(pal.state_hover)
-                    } else {
-                        color(pal.bg)
-                    })),
+                    background: Some(Background::Color(if matches!(st, button::Status::Hovered) { hover_bg } else { bg })),
                     border: Border {
-                        color: if matches!(st, button::Status::Hovered) { color(pal.line_strong) } else { color(pal.line) },
+                        color: if matches!(st, button::Status::Hovered) { line_strong } else { line },
                         width: 1.0,
                         radius: 4.0.into(),
                     },
-                    text_color: color(pal.ink),
+                    text_color: ink,
                     ..Default::default()
                 })
                 .into(),
@@ -689,23 +686,20 @@ impl App {
         ]
         .spacing(style::SPACE_4)
         .align_y(Alignment::Center);
-        let pal = p.clone();
+        let (hover_bg, bg_raised, world_phone, line, ink) =
+            (color(p.state_hover), color(p.bg_raised), color(p.world_phone), color(p.line), color(p.ink));
         button(container(body).padding(style::SPACE_4).width(Length::Fill).clip(true))
             .padding(0)
             .width(Length::Fill)
             .on_press(msg)
             .style(move |_, st| button::Style {
-                background: Some(Background::Color(if matches!(st, button::Status::Hovered) {
-                    color(pal.state_hover)
-                } else {
-                    color(pal.bg_raised)
-                })),
+                background: Some(Background::Color(if matches!(st, button::Status::Hovered) { hover_bg } else { bg_raised })),
                 border: Border {
-                    color: if matches!(st, button::Status::Hovered) { color(pal.world_phone) } else { color(pal.line) },
+                    color: if matches!(st, button::Status::Hovered) { world_phone } else { line },
                     width: 1.0,
                     radius: 4.0.into(),
                 },
-                text_color: color(pal.ink),
+                text_color: ink,
                 ..Default::default()
             })
             .into()
@@ -1450,15 +1444,15 @@ impl App {
                 .into(),
             );
         }
-        let pal = p.clone();
+        let (bg_deep, accent, line_strong) = (color(p.bg_deep), color(p.accent), color(p.line_strong));
         let tile = button(stack(layers).width(size).height(size)).padding(0).on_press(pm(PhoneMsg::PhotoToggle(ph.path.clone()))).style(
             move |_, st| button::Style {
-                background: Some(Background::Color(color(pal.bg_deep))),
+                background: Some(Background::Color(bg_deep)),
                 border: Border {
                     color: if sel {
-                        color(pal.accent)
+                        accent
                     } else if matches!(st, button::Status::Hovered) {
-                        color(pal.line_strong)
+                        line_strong
                     } else {
                         Color::TRANSPARENT
                     },

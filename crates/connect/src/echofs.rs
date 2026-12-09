@@ -8,6 +8,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use ef_echoproto::fs::{EchoAttr, EchoDirEntry, EchoStatFs, FsRequest, FsResponse};
 use ef_echoproto::mux::FrameMux;
+use ef_echoproto::quic::{self, QuicIdentity};
 use ef_echoproto::{Frame, FrameKind};
 use tokio::sync::mpsc;
 
@@ -23,7 +24,7 @@ fn safe_path(roots: &[PathBuf], rel: &str) -> Result<PathBuf, FsResponse> {
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                 return Err(FsResponse::Err {
-                    errno: rustix::io::Errno::ACCES.raw_os_error(),
+                    errno: rustix::io::Errno::ACCESS.raw_os_error(),
                     message: "invalid path".into(),
                 });
             }
@@ -34,18 +35,18 @@ fn safe_path(roots: &[PathBuf], rel: &str) -> Result<PathBuf, FsResponse> {
     while !anc.exists() {
         if std::fs::symlink_metadata(anc).is_ok() {
             return Err(FsResponse::Err {
-                errno: rustix::io::Errno::ACCES.raw_os_error(),
+                errno: rustix::io::Errno::ACCESS.raw_os_error(),
                 message: "dangling symlink".into(),
             });
         }
         anc = anc.parent().ok_or_else(|| FsResponse::Err {
-            errno: rustix::io::Errno::ACCES.raw_os_error(),
+            errno: rustix::io::Errno::ACCESS.raw_os_error(),
             message: "escape".into(),
         })?;
     }
     let resolved = std::fs::canonicalize(anc).map_err(io_err)?;
     let rest = out.strip_prefix(anc).map_err(|_| FsResponse::Err {
-        errno: rustix::io::Errno::ACCES.raw_os_error(),
+        errno: rustix::io::Errno::ACCESS.raw_os_error(),
         message: "escape".into(),
     })?;
     let target = if rest.as_os_str().is_empty() { resolved } else { resolved.join(rest) };
@@ -53,7 +54,7 @@ fn safe_path(roots: &[PathBuf], rel: &str) -> Result<PathBuf, FsResponse> {
         Ok(target)
     } else {
         Err(FsResponse::Err {
-            errno: rustix::io::Errno::ACCES.raw_os_error(),
+            errno: rustix::io::Errno::ACCESS.raw_os_error(),
             message: "outside shared roots".into(),
         })
     }
@@ -286,5 +287,154 @@ pub async fn serve(roots: Arc<Vec<PathBuf>>, mux: FrameMux, mut incoming: mpsc::
                 let _ = mux.send(reply).await;
             }
         });
+    }
+}
+
+/// Persistent `EchoFS` server over `quinn` QUIC (replaces `russh` + `russh-sftp`).
+///
+/// Serves every `FsRequest` on its own 0-RTT-capable QUIC bidi stream so concurrent reads,
+/// directory listings, and writes never head-of-line block each other.
+pub struct QuicFsServer {
+    port: u16,
+    user: String,
+    password: String,
+    fingerprint: String,
+    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    rt: Option<tokio::runtime::Runtime>,
+}
+
+fn load_or_create_quic_id(dir: &Path) -> Result<QuicIdentity, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let cert_path = dir.join("echofs-cert.der");
+    let key_path = dir.join("echofs-key.der");
+    if let (Ok(cert), Ok(key)) = (std::fs::read(&cert_path), std::fs::read(&key_path))
+        && !cert.is_empty()
+        && !key.is_empty()
+    {
+        return Ok(QuicIdentity::from_der(cert, key));
+    }
+    let id = QuicIdentity::generate("echoconnect-fs").map_err(|e| e.to_string())?;
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(&cert_path, id.cert_der.as_ref());
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&key_path) {
+        use std::io::Write;
+        let _ = f.write_all(&id.key_der);
+    }
+    Ok(id)
+}
+
+fn random_token() -> String {
+    let mut b = [0u8; 16];
+    let _ = getrandom::fill(&mut b);
+    let mut s = String::with_capacity(32);
+    for x in b {
+        use std::fmt::Write;
+        let _ = write!(&mut s, "{x:02x}");
+    }
+    s
+}
+
+impl QuicFsServer {
+    pub fn start(roots: Vec<String>, state_dir: &Path) -> Result<Self, String> {
+        let canonical_roots: Vec<PathBuf> = roots
+            .into_iter()
+            .filter_map(|r| std::fs::canonicalize(&r).ok().or_else(|| Some(PathBuf::from(r))))
+            .collect();
+        if canonical_roots.is_empty() {
+            return Err("no roots to serve".into());
+        }
+        let id = load_or_create_quic_id(state_dir)?;
+        let fingerprint = id.fingerprint.clone();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("echofs-quic")
+            .build()
+            .map_err(|e| e.to_string())?;
+        let endpoint = rt
+            .block_on(async { quic::bind_server("[::]:0".parse().unwrap(), &id).or_else(|_| quic::bind_server("0.0.0.0:0".parse().unwrap(), &id)) })
+            .map_err(|e| format!("couldn't bind EchoFS QUIC endpoint: {e}"))?;
+        let port = endpoint.local_addr().map_err(|e| e.to_string())?.port();
+        let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
+        let roots_arc = Arc::new(canonical_roots);
+        rt.spawn(async move {
+            let sem = Arc::new(tokio::sync::Semaphore::new(64));
+            loop {
+                tokio::select! {
+                    _ = &mut rx => break,
+                    incoming = endpoint.accept() => {
+                        let Some(incoming) = incoming else { break };
+                        let roots = roots_arc.clone();
+                        let sem = sem.clone();
+                        tokio::spawn(async move {
+                            let Ok(conn) = incoming.await else { return };
+                            while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+                                let Ok(permit) = sem.clone().acquire_owned().await else { break };
+                                let roots = roots.clone();
+                                tokio::spawn(async move {
+                                    let _permit = permit;
+                                    let Ok(frame) = quic::read_frame(&mut recv).await else { return };
+                                    if frame.kind != FrameKind::FsReq {
+                                        return;
+                                    }
+                                    let resp = match frame.decode_value::<FsRequest>() {
+                                        Ok(req) => tokio::task::spawn_blocking(move || handle_request(&roots, req))
+                                            .await
+                                            .unwrap_or_else(|_| FsResponse::Err {
+                                                errno: rustix::io::Errno::IO.raw_os_error(),
+                                                message: "worker failed".into(),
+                                            }),
+                                        Err(e) => FsResponse::Err {
+                                            errno: rustix::io::Errno::INVAL.raw_os_error(),
+                                            message: e.to_string(),
+                                        },
+                                    };
+                                    if let Ok(reply) = Frame::encode_value(FrameKind::FsResp, frame.stream_id, &resp) {
+                                        let _ = quic::write_frame(&mut send, &reply).await;
+                                        let _ = send.finish();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                }
+            }
+            endpoint.close(0u32.into(), b"shutdown");
+        });
+        Ok(Self {
+            port,
+            user: "echofs".into(),
+            password: random_token(),
+            fingerprint,
+            shutdown: Some(tx),
+            rt: Some(rt),
+        })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn user(&self) -> &str {
+        &self.user
+    }
+
+    pub fn password(&self) -> &str {
+        &self.password
+    }
+
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+}
+
+impl Drop for QuicFsServer {
+    fn drop(&mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(rt) = self.rt.take() {
+            rt.shutdown_background();
+        }
     }
 }

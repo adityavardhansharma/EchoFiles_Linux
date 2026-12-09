@@ -9,7 +9,10 @@ name = "ef_disks"
 
 [dependencies]
 futures-channel = "0.3.34"
+libc = "0.2"
+memmap2.workspace = true
 nt-hive = "0.3.0"
+rustix = { workspace = true, features = ["event"] }
 zbus.workspace = true
 
 [[example]]

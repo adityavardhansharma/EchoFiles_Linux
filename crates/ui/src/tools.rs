@@ -164,7 +164,7 @@ fn run_counted(mut cmd: Command, done: &AtomicU64, cancel: &AtomicBool) -> Resul
         if let Some(out) = stderr {
             for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
                 let line = String::from_utf8_lossy(&line).into_owned();
-                if line.starts_with("x ") || line.starts_with("a ") {
+                if (line.starts_with("x ") || line.starts_with("a ")) && !password_error(&line) {
                     done.fetch_add(1, Ordering::Relaxed);
                 } else if !line.trim().is_empty() {
                     notes.push(line);
@@ -208,9 +208,10 @@ fn has_fast_toc(p: &Path) -> bool {
 fn extract(archive: &Path, password: Option<&str>, done: &AtomicU64, total: &AtomicU64, cancel: &AtomicBool) -> Result<PathBuf, Problem> {
     let parent = archive.parent().ok_or_else(|| Problem::Other("The archive has no folder.".into()))?;
     let with_password = |cmd: &mut Command| {
-        if let Some(p) = password {
-            cmd.arg("--passphrase").arg(p);
-        }
+        // Always pass a non-empty `--passphrase` sentinel when no password was given:
+        // plain archives ignore it cleanly, while encrypted archives fail immediately
+        // with "Incorrect passphrase" instead of hanging on `/dev/tty` or looping 10k prompts.
+        cmd.arg("--passphrase").arg(password.unwrap_or("\x1b__ef_nopw__"));
     };
     if has_fast_toc(archive) {
         // How many entries, for the bar. Archives with encrypted names fail here already.
