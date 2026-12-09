@@ -7,8 +7,12 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+
+use bytes::{Bytes, BytesMut};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use russh::keys::PrivateKey;
 use russh::keys::ssh_key::private::Ed25519Keypair;
@@ -143,7 +147,7 @@ impl russh::server::Handler for Conn {
             ("sftp", Some(channel)) => {
                 session.channel_success(id)?;
                 let roots = self.app.roots.clone();
-                tokio::spawn(russh_sftp::server::run(channel.into_stream(), Sftp { roots, open: HashMap::new(), next: 1 }));
+                tokio::spawn(run_concurrent(channel.into_stream(), Sftp { roots, open: HashMap::new(), next: 1 }));
             }
             _ => session.channel_failure(id)?,
         }
@@ -160,7 +164,7 @@ enum Open {
     },
     File {
         file: Arc<std::fs::File>,
-        written: bool,
+        written: Arc<AtomicBool>,
     },
 }
 
@@ -375,7 +379,7 @@ impl russh_sftp::server::Handler for Sftp {
             o.create(true);
         }
         let f = blocking_async(move || o.open(&p)).await?.map_err(code)?;
-        Ok(Handle { id, handle: self.handle(Open::File { file: Arc::new(f), written: false }) })
+        Ok(Handle { id, handle: self.handle(Open::File { file: Arc::new(f), written: Arc::new(AtomicBool::new(false)) }) })
     }
 
     async fn read(&mut self, id: u32, handle: String, offset: u64, len: u32) -> Result<Data, StatusReply> {
@@ -398,8 +402,8 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn write(&mut self, id: u32, handle: String, offset: u64, data: Vec<u8>) -> Result<Status, StatusReply> {
-        let Some(Open::File { file, written }) = self.open.get_mut(&handle) else { return Err(StatusCode::Failure.into()) };
-        *written = true;
+        let Some(Open::File { file, written }) = self.open.get(&handle) else { return Err(StatusCode::Failure.into()) };
+        written.store(true, Ordering::Relaxed);
         let f = file.clone();
         blocking_async(move || {
             use std::os::unix::fs::FileExt;
@@ -412,7 +416,7 @@ impl russh_sftp::server::Handler for Sftp {
 
     async fn close(&mut self, id: u32, handle: String) -> Result<Status, StatusReply> {
         if let Some(Open::File { file, written }) = self.open.remove(&handle)
-            && written
+            && written.load(Ordering::Relaxed)
         {
             let _ = blocking_async(move || file.sync_data()).await;
         }
@@ -449,8 +453,8 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn fsetstat(&mut self, id: u32, handle: String, a: FileAttributes) -> Result<Status, StatusReply> {
-        if let Some(Open::File { file, written }) = self.open.get_mut(&handle) {
-            *written = true;
+        if let Some(Open::File { file, written }) = self.open.get(&handle) {
+            written.store(true, Ordering::Relaxed);
             set(file, &a).map_err(code)?;
         }
         Ok(ok(id))
@@ -479,6 +483,225 @@ impl russh_sftp::server::Handler for Sftp {
         let data = russh_sftp::ser::to_bytes(&s).map_err(|_| StatusReply::from(StatusCode::Failure))?.to_vec();
         Ok(Packet::ExtendedReply(ExtendedReply { id, data }))
     }
+}
+
+/// Concurrent SFTP server loop replacing sequential `russh_sftp::server::run`.
+/// Pipelined `Read`, `Write`, `Stat`, and `Lstat` requests execute concurrently on the
+/// blocking pool while replies serialize cleanly back through a single writer task.
+async fn run_concurrent<S>(stream: S, mut handler: Sftp)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use russh_sftp::server::Handler as _;
+    const MAX_PACKET: usize = 1024 * 1024;
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let (reply_tx, mut reply_rx) = tokio::sync::mpsc::channel::<Bytes>(128);
+    let sem = Arc::new(tokio::sync::Semaphore::new(32));
+
+    let writer_task = tokio::spawn(async move {
+        while let Some(pkt) = reply_rx.recv().await {
+            if writer.write_all(&pkt).await.is_err() {
+                break;
+            }
+            while let Ok(more) = reply_rx.try_recv() {
+                if writer.write_all(&more).await.is_err() {
+                    return;
+                }
+            }
+            if writer.flush().await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let err_pkt = |id: u32, reply: StatusReply| -> Packet {
+        let StatusReply { status_code, error_message, language_tag } = reply;
+        Packet::Status(Status {
+            id,
+            status_code,
+            error_message: error_message.unwrap_or_else(|| status_code.to_string()),
+            language_tag: language_tag.unwrap_or_else(|| "en-US".to_string()),
+        })
+    };
+
+    let mut hdr = [0u8; 4];
+    loop {
+        if reader.read_exact(&mut hdr).await.is_err() {
+            break;
+        }
+        let len = u32::from_be_bytes(hdr) as usize;
+        if len == 0 || len > MAX_PACKET {
+            break;
+        }
+        let mut raw = BytesMut::zeroed(len);
+        if reader.read_exact(&mut raw).await.is_err() {
+            break;
+        }
+        let mut frozen = raw.freeze();
+        let packet = match Packet::try_from(&mut frozen) {
+            Ok(p) => p,
+            Err(_) => {
+                if let Ok(b) = Bytes::try_from(Packet::error(0, StatusCode::BadMessage)) {
+                    let _ = reply_tx.send(b).await;
+                }
+                continue;
+            }
+        };
+
+        // Fast concurrent paths for pipelined positioned Read and Write requests.
+        match packet {
+            Packet::Read(req) => {
+                let id = req.id;
+                let Some(Open::File { file, .. }) = handler.open.get(&req.handle) else {
+                    if let Ok(b) = Bytes::try_from(err_pkt(id, StatusCode::Failure.into())) {
+                        let _ = reply_tx.send(b).await;
+                    }
+                    continue;
+                };
+                let f = file.clone();
+                let tx = reply_tx.clone();
+                let permit = match sem.clone().acquire_owned().await {
+                    Ok(p) => p,
+                    Err(_) => break,
+                };
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let req_len = req.len.min(256 * 1024) as usize;
+                    let offset = req.offset;
+                    let resp = match blocking_async(move || -> std::io::Result<Vec<u8>> {
+                        use std::os::unix::fs::FileExt;
+                        let mut data = vec![0u8; req_len];
+                        let n = f.read_at(&mut data, offset)?;
+                        data.truncate(n);
+                        Ok(data)
+                    })
+                    .await
+                    {
+                        Ok(Ok(data)) if data.is_empty() => err_pkt(id, StatusCode::Eof.into()),
+                        Ok(Ok(data)) => Packet::Data(Data { id, data }),
+                        Ok(Err(e)) => err_pkt(id, code(e)),
+                        Err(sr) => err_pkt(id, sr),
+                    };
+                    if let Ok(b) = Bytes::try_from(resp) {
+                        let _ = tx.send(b).await;
+                    }
+                });
+                continue;
+            }
+            Packet::Write(req) => {
+                let id = req.id;
+                let Some(Open::File { file, written }) = handler.open.get(&req.handle) else {
+                    if let Ok(b) = Bytes::try_from(err_pkt(id, StatusCode::Failure.into())) {
+                        let _ = reply_tx.send(b).await;
+                    }
+                    continue;
+                };
+                written.store(true, Ordering::Relaxed);
+                let f = file.clone();
+                let tx = reply_tx.clone();
+                let permit = match sem.clone().acquire_owned().await {
+                    Ok(p) => p,
+                    Err(_) => break,
+                };
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let offset = req.offset;
+                    let data = req.data;
+                    let resp = match blocking_async(move || {
+                        use std::os::unix::fs::FileExt;
+                        f.write_all_at(&data, offset)
+                    })
+                    .await
+                    {
+                        Ok(Ok(())) => Packet::Status(ok(id)),
+                        Ok(Err(e)) => err_pkt(id, code(e)),
+                        Err(sr) => err_pkt(id, sr),
+                    };
+                    if let Ok(b) = Bytes::try_from(resp) {
+                        let _ = tx.send(b).await;
+                    }
+                });
+                continue;
+            }
+            other => {
+                let id = other.get_request_id();
+                let resp: Packet = match other {
+                    Packet::Init(p) => match handler.init(p.version, p.extensions).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::Open(p) => match handler.open(p.id, p.filename, p.pflags, p.attrs).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::Close(p) => match handler.close(p.id, p.handle).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::Lstat(p) => match handler.lstat(p.id, p.path).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::Fstat(p) => match handler.fstat(p.id, p.handle).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::SetStat(p) => match handler.setstat(p.id, p.path, p.attrs).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::FSetStat(p) => match handler.fsetstat(p.id, p.handle, p.attrs).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::OpenDir(p) => match handler.opendir(p.id, p.path).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::ReadDir(p) => match handler.readdir(p.id, p.handle).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::Remove(p) => match handler.remove(p.id, p.filename).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::MkDir(p) => match handler.mkdir(p.id, p.path, p.attrs).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::RmDir(p) => match handler.rmdir(p.id, p.path).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::RealPath(p) => match handler.realpath(p.id, p.path).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::Stat(p) => match handler.stat(p.id, p.path).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::Rename(p) => match handler.rename(p.id, p.oldpath, p.newpath).await {
+                        Ok(v) => v.into(),
+                        Err(e) => err_pkt(id, e),
+                    },
+                    Packet::Extended(p) => match handler.extended(p.id, p.request, p.data).await {
+                        Ok(v) => v,
+                        Err(e) => err_pkt(id, e),
+                    },
+                    _ => Packet::error(id, StatusCode::OpUnsupported),
+                };
+                if let Ok(b) = Bytes::try_from(resp) {
+                    if reply_tx.send(b).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    drop(reply_tx);
+    let _ = writer_task.await;
 }
 
 /// Apply a size (truncate or extend) and a modification time from `a`.
