@@ -143,11 +143,20 @@ pub struct Model<'a> {
 const ADVANCE: f32 = style::BODY * 0.6;
 
 /// Terminal-style column width: East Asian wide characters and emoji take two cells.
+#[inline]
 fn cols_of(c: char) -> usize {
+    if c.is_ascii() {
+        return 1;
+    }
     let u = c as u32;
     let wide = matches!(u, 0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF
         | 0xFE30..=0xFE4F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFD);
     if wide { 2 } else { 1 }
+}
+
+#[inline]
+fn str_cols(s: &str) -> usize {
+    if s.is_ascii() { s.len() } else { s.chars().map(cols_of).sum() }
 }
 
 /// Split a name into (stem, extension) that fit in `max` cells: the extension always stays
@@ -157,12 +166,11 @@ fn fit_name(name: &str, is_dir: bool, max: usize) -> (String, String, bool) {
         Some(p) if p > 0 && !is_dir && name.len() - p <= 8 => (&name[..p], &name[p..]),
         _ => (name, ""),
     };
-    let width = |s: &str| s.chars().map(cols_of).sum::<usize>();
-    if width(stem) + width(ext) <= max {
+    if str_cols(stem) + str_cols(ext) <= max {
         return (stem.to_string(), ext.to_string(), false);
     }
-    let budget = max.saturating_sub(width(ext) + 1);
-    let mut out = String::new();
+    let budget = max.saturating_sub(str_cols(ext) + 1);
+    let mut out = String::with_capacity(budget + 3);
     let mut used = 0;
     for c in stem.chars() {
         let w = cols_of(c);
@@ -239,6 +247,7 @@ struct CachedRow {
     stem: String,
     ext: String,
     stem_cells: usize,
+    cut: bool,
     size: String,
     kind: String,
     date: String,
@@ -1332,12 +1341,12 @@ impl<'a, Message> FileList<'a, Message> {
                 }
                 let shown = if google.is_some() { &name[..name.len() - ef_cloud::drive::LINK_SUFFIX.len()] } else { name };
                 let full = String::from_utf8_lossy(shown);
-                let (mut stem, mut ext, _) = fit_name(&full, l.is_dir(i), max_cells);
+                let (mut stem, mut ext, cut) = fit_name(&full, l.is_dir(i), max_cells);
                 if !name.is_ascii() {
                     stem.push_str(&ext);
                     ext.clear();
                 }
-                let stem_cells: usize = stem.chars().map(cols_of).sum();
+                let stem_cells = str_cols(&stem);
                 let mut size = String::with_capacity(16);
                 if l.is_folderish(i) || l.kind[i] == Kind::Symlink || google.is_some() {
                     size.push('—');
@@ -1358,7 +1367,7 @@ impl<'a, Message> FileList<'a, Message> {
                 if stated {
                     self.dates.format(l.mtime[i], &mut date);
                 }
-                let entry = CachedRow { stem, ext, stem_cells, size, kind, date, stated };
+                let entry = CachedRow { stem, ext, stem_cells, cut, size, kind, date, stated };
                 rc.entries.insert(i, entry.clone());
                 entry
             }
@@ -1544,9 +1553,21 @@ impl<'a, Message> FileList<'a, Message> {
         let full = String::from_utf8_lossy(l.name_bytes(i)).into_owned();
         let cut = if self.model.grid {
             let r = self.item_rect(state, body, pos);
-            two_lines(&full, ((r.width - 8.0) / (style::META * 0.6)).floor() as usize).2
+            let max = ((r.width - 8.0) / (style::META * 0.6)).floor() as usize;
+            let tc = state.tile_cache.borrow();
+            if tc.generation == self.model.generation && tc.max_cells == max {
+                tc.entries.get(&i).map_or_else(|| two_lines(&full, max).2, |t| t.2)
+            } else {
+                two_lines(&full, max).2
+            }
         } else {
-            fit_name(&full, l.is_dir(i), (self.columns_for(bounds).name_w / ADVANCE).floor() as usize).2
+            let max = (self.columns_for(bounds).name_w / ADVANCE).floor() as usize;
+            let rc = state.row_cache.borrow();
+            if rc.generation == self.model.generation && rc.max_cells == max {
+                rc.entries.get(&i).map_or_else(|| fit_name(&full, l.is_dir(i), max).2, |row| row.cut)
+            } else {
+                fit_name(&full, l.is_dir(i), max).2
+            }
         };
         if !cut {
             return;
