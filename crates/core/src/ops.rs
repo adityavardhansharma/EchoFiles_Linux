@@ -1024,6 +1024,24 @@ fn copy_xattrs_fd(from: &fs::File, to: &fs::File, strict: bool) -> io::Result<()
     Ok(())
 }
 
+thread_local! {
+    static COPY_FALLBACK_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+static COPY_CAPS: std::sync::OnceLock<Mutex<HashMap<(u64, u64), (bool, bool)>>> = std::sync::OnceLock::new();
+
+fn copy_caps(src_dev: u64, dst_dev: u64) -> (bool, bool) {
+    let map = COPY_CAPS.get_or_init(|| Mutex::new(HashMap::new()));
+    map.lock().ok().and_then(|g| g.get(&(src_dev, dst_dev)).copied()).unwrap_or((src_dev == dst_dev, true))
+}
+
+fn update_copy_caps(src_dev: u64, dst_dev: u64, ficlone_ok: bool, cfr_ok: bool) {
+    let map = COPY_CAPS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut g) = map.lock() {
+        g.insert((src_dev, dst_dev), (ficlone_ok, cfr_ok));
+    }
+}
+
 fn copy_file(src: &Path, dst: &Path, m: &fs::Metadata, progress: &Progress, opts: CopyOpts) -> io::Result<()> {
     let mut from = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(src)?;
     let fm = from.metadata()?;
@@ -1031,18 +1049,28 @@ fn copy_file(src: &Path, dst: &Path, m: &fs::Metadata, progress: &Progress, opts
         return Err(io::Error::other("source changed while copying"));
     }
     let mut to = OpenOptions::new().write(true).create_new(true).mode(0o600).open(dst)?;
+    let dst_dev = to.metadata().map(|dm| dm.dev()).unwrap_or(u64::MAX);
+    let src_dev = fm.dev();
+    let (mut try_ficlone, mut kernel) = copy_caps(src_dev, dst_dev);
     let size = m.len();
     let result = (|| {
         // Reflink: instant on btrfs/xfs, shares extents until either copy changes.
-        if size > 0 && rustix::fs::ioctl_ficlone(&to, &from).is_ok() {
-            progress.bytes_done.fetch_add(size, Ordering::Relaxed);
-            return Ok(());
+        if size > 0 && try_ficlone {
+            match rustix::fs::ioctl_ficlone(&to, &from) {
+                Ok(()) => {
+                    progress.bytes_done.fetch_add(size, Ordering::Relaxed);
+                    return Ok(());
+                }
+                Err(rustix::io::Errno::XDEV | rustix::io::Errno::OPNOTSUPP | rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS) => {
+                    try_ficlone = false;
+                    update_copy_caps(src_dev, dst_dev, false, kernel);
+                }
+                Err(_) => {}
+            }
         }
         if size > 64 << 20 {
             let _ = rustix::fs::fadvise(&from, 0, None, rustix::fs::Advice::Sequential);
         }
-        let mut kernel = true;
-        let mut buf: Vec<u8> = Vec::new();
         loop {
             if !progress.proceed() {
                 return Err(cancelled_err());
@@ -1052,17 +1080,21 @@ fn copy_file(src: &Path, dst: &Path, m: &fs::Metadata, progress: &Progress, opts
                     Ok(n) => n,
                     Err(rustix::io::Errno::XDEV | rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP) => {
                         kernel = false;
+                        update_copy_caps(src_dev, dst_dev, try_ficlone, false);
                         continue;
                     }
                     Err(e) => return Err(e.into()),
                 }
             } else {
-                if buf.is_empty() {
-                    buf = vec![0; 1 << 20];
-                }
-                let n = from.read(&mut buf)?;
-                to.write_all(&buf[..n])?;
-                n
+                COPY_FALLBACK_BUF.with(|cell| -> io::Result<usize> {
+                    let mut buf = cell.borrow_mut();
+                    if buf.is_empty() {
+                        buf.resize(1 << 20, 0);
+                    }
+                    let n = from.read(&mut buf)?;
+                    to.write_all(&buf[..n])?;
+                    Ok(n)
+                })?
             };
             if n == 0 {
                 return Ok(());
