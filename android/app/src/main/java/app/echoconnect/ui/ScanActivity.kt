@@ -25,7 +25,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import app.echoconnect.*
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -35,7 +37,9 @@ import java.util.concurrent.Executors
 class ScanActivity : ComponentActivity() {
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var consumed = false
-    private val scanner = BarcodeScanning.getClient()
+    private val scanner = BarcodeScanning.getClient(
+        BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+    )
     private var status by mutableStateOf("Point at the code in EchoFiles → Connect phone")
     private var found by mutableStateOf(false)
     private var allowed by mutableStateOf<Boolean?>(null)
