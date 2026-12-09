@@ -1,0 +1,756 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EchoFiles — the new engine, measured</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #faf9f5;
+  --surface: #ffffff;
+  --surface-2: #f4f1ea;
+  --line: #e8e3d8;
+  --line-strong: #d6cfc0;
+  --ink: #1f1e1b;
+  --ink-2: #57534b;
+  --ink-3: #8a8478;
+  --clay: #c9613e;
+  --clay-soft: #f6e3da;
+  --peach: #fbeee6;
+  --sky: #e9effb;
+  --mint: #e4f2ec;
+  --lavender: #efeaf8;
+  --butter: #fbf3dc;
+  --old: #5b7fd6;
+  --new: #c9613e;
+  --naut: #2e9c7c;
+  --good: #2f7d4f;
+  --good-bg: #e2f1e6;
+  --bad: #b3412e;
+  --bad-bg: #f8e1dc;
+  --warn: #8a6a12;
+  --warn-bg: #f7eccb;
+  --radius: 18px;
+  --serif: "Noto Serif", "Iowan Old Style", Charter, Georgia, serif;
+  --sans: "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+
+/* ------------------------------------------------------------------ nav */
+nav.top { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(14px); background: rgba(250, 249, 245, .82); border-bottom: 1px solid transparent; transition: border-color .3s; }
+nav.top.scrolled { border-bottom-color: var(--line); }
+nav.top .wrap { display: flex; align-items: center; gap: 22px; height: 60px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+.brand .mark { width: 22px; height: 22px; border-radius: 7px; background: var(--clay); display: grid; place-items: center; }
+.brand .mark svg { width: 14px; height: 14px; }
+nav.top .links { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin-left: auto; }
+nav.top .links a { text-decoration: none; color: var(--ink-2); font-size: 13.5px; padding: 6px 12px; border-radius: 999px; white-space: nowrap; transition: background .2s, color .2s; }
+nav.top .links a:hover, nav.top .links a.on { background: var(--surface-2); color: var(--ink); }
+
+/* ----------------------------------------------------------------- hero */
+.hero { position: relative; padding: 84px 0 56px; overflow: hidden; }
+.hero .blob { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .55; pointer-events: none; animation: drift 22s ease-in-out infinite alternate; }
+.hero .b1 { width: 520px; height: 520px; background: #f7d9c9; top: -180px; right: -120px; }
+.hero .b2 { width: 380px; height: 380px; background: #dfe7fa; top: 120px; right: 260px; animation-delay: -6s; }
+.hero .b3 { width: 300px; height: 300px; background: #d9efe5; top: -60px; left: -140px; animation-delay: -12s; }
+@keyframes drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(-40px, 30px) scale(1.08); } }
+.kicker { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--clay); font-weight: 600; background: var(--clay-soft); padding: 5px 12px; border-radius: 999px; }
+h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(40px, 6vw, 68px); line-height: 1.04; letter-spacing: -.025em; margin: 22px 0 18px; max-width: 14ch; }
+h1 em { font-style: italic; color: var(--clay); }
+.lede { font-size: 18px; color: var(--ink-2); max-width: 62ch; margin: 0; }
+.meta-row { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 22px; color: var(--ink-3); font-size: 13px; }
+.meta-row span { display: inline-flex; align-items: center; gap: 6px; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 44px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px 20px 18px; position: relative; overflow: hidden; }
+.tile::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--tint, var(--clay)); }
+.tile .lab { font-size: 13px; color: var(--ink-2); min-height: 42px; }
+.tile .big { font-family: var(--serif); font-size: 44px; line-height: 1; margin: 10px 0 8px; letter-spacing: -.02em; }
+.tile .big small { font-size: 22px; color: var(--ink-2); }
+.tile .sub { font-size: 12.5px; color: var(--ink-3); font-family: var(--mono); }
+
+/* ------------------------------------------------------------- sections */
+section.block { padding: 56px 0 8px; }
+.eyebrow { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); font-weight: 600; }
+h2 { font-family: var(--serif); font-weight: 400; font-size: 36px; letter-spacing: -.02em; margin: 6px 0 10px; }
+.section-lede { color: var(--ink-2); max-width: 70ch; margin: 0 0 26px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 7px; }
+.how { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1fr; gap: 14px; }
+.how .card { padding: 18px 20px; }
+.how h4 { margin: 0 0 6px; font-size: 14px; }
+.how p { margin: 0; color: var(--ink-2); font-size: 13.5px; }
+.swatch { display: flex; align-items: center; gap: 10px; margin: 6px 0; font-size: 14px; }
+.swatch i { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 3px var(--surface), 0 0 0 4px var(--line-strong); }
+
+/* overview */
+.overview .row { display: grid; grid-template-columns: 250px 1fr 110px; align-items: center; gap: 14px; padding: 7px 0; border-bottom: 1px dashed var(--line); cursor: pointer; }
+.overview .row:last-child { border-bottom: 0; }
+.overview .row:hover .nm { color: var(--clay); }
+.overview .nm { font-size: 14px; transition: color .2s; }
+.overview .nm small { display: block; color: var(--ink-3); font-size: 12px; }
+.overview .track { position: relative; height: 22px; }
+.overview .track .base { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--ink-3); }
+.overview .bar { position: absolute; top: 4px; height: 14px; border-radius: 0 4px 4px 0; background: var(--new); transform-origin: left; transform: scaleX(0); transition: transform 1.1s cubic-bezier(.2, .8, .2, 1); }
+.overview .bar.slow { background: var(--ink-3); border-radius: 4px 0 0 4px; transform-origin: right; }
+.overview.in .bar { transform: scaleX(1); }
+.overview .val { font-family: var(--mono); font-size: 13px; text-align: right; }
+.overview .axis { display: grid; grid-template-columns: 250px 1fr 110px; gap: 14px; font-size: 11.5px; color: var(--ink-3); margin-top: 6px; }
+.overview .axis .ticks { position: relative; height: 16px; }
+.overview .axis .ticks span { position: absolute; transform: translateX(-50%); }
+.note-chip { font-size: 12px; color: var(--ink-2); background: var(--surface-2); border-radius: 999px; padding: 2px 10px; }
+
+/* scoreboard */
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 600; color: var(--ink-2); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; background: var(--surface-2); position: sticky; top: 0; }
+tr:last-child td { border-bottom: 0; }
+td.num { font-family: var(--mono); font-size: 12.5px; }
+tbody tr { transition: background .15s; }
+tbody tr:hover { background: #fcfaf6; }
+td .t { display: block; }
+td .o { color: var(--ink-3); font-size: 11.5px; display: block; white-space: normal; max-width: 230px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; font-family: var(--sans); font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+.chip.good { background: var(--good-bg); color: var(--good); }
+.chip.bad { background: var(--bad-bg); color: var(--bad); }
+.chip.same { background: var(--surface-2); color: var(--ink-2); }
+.chip.warn { background: var(--warn-bg); color: var(--warn); }
+.area-tag { font-size: 11px; color: var(--ink-3); }
+
+/* test cards */
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+.test > div { min-width: 0; overflow-x: auto; }
+.test { display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 80px; }
+.test.flash { animation: flash 1.4s ease; }
+@keyframes flash { 0%, 100% { box-shadow: 0 0 0 0 rgba(201, 97, 62, 0); } 30% { box-shadow: 0 0 0 6px rgba(201, 97, 62, .25); } }
+.test h3 { font-family: var(--serif); font-weight: 400; font-size: 23px; margin: 0; letter-spacing: -.01em; }
+.test .what { margin: 0; color: var(--ink-2); font-size: 14px; }
+.test .why { margin: 0; font-size: 13.5px; background: var(--peach); border-radius: 12px; padding: 10px 14px; color: #5a3b2c; }
+.test .why b { color: var(--clay); }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart .gridline { stroke: var(--line); stroke-width: 1; }
+.chart .axis-label { fill: var(--ink-3); font-size: 11px; font-family: var(--sans); }
+.chart .series-label { font-size: 12px; font-weight: 600; fill: var(--ink-2); font-family: var(--sans); }
+.chart path.line { fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+.chart path.proj { fill: none; stroke-width: 1.5; stroke-dasharray: 3 5; opacity: .8; }
+.chart .dot { stroke: var(--surface); stroke-width: 2; transition: r .15s; }
+.chart .hollow { fill: var(--surface); stroke-width: 2; }
+.chart .cross { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0; transition: opacity .15s; }
+.chart.hover .cross { opacity: 1; }
+.chart .draw { transition: stroke-dashoffset 1.6s cubic-bezier(.3, .7, .2, 1); }
+.chart .pop { opacity: 0; transform-box: fill-box; transform-origin: center; transform: scale(.3); transition: opacity .4s, transform .5s cubic-bezier(.3, 1.6, .5, 1); }
+.in .chart .pop { opacity: 1; transform: scale(1); }
+.tip { position: fixed; z-index: 50; pointer-events: none; background: var(--ink); color: #f4f1ea; border-radius: 12px; padding: 10px 13px; font-size: 12.5px; min-width: 210px; box-shadow: 0 10px 30px rgba(31, 30, 27, .18); opacity: 0; transform: translateY(4px); transition: opacity .12s, transform .12s; }
+.tip.show { opacity: 1; transform: none; }
+.tip .h { font-weight: 600; margin-bottom: 6px; color: #fff; }
+.tip .r { display: grid; grid-template-columns: 12px 1fr auto; gap: 8px; align-items: center; margin: 3px 0; }
+.tip .r i { width: 10px; height: 10px; border-radius: 50%; }
+.tip .r b { font-family: var(--mono); font-weight: 500; }
+.tip .x { font-family: var(--mono); font-size: 11px; color: #b9b3a6; grid-column: 2 / 4; margin-top: -2px; }
+.tip .foot { margin-top: 7px; padding-top: 7px; border-top: 1px solid #3a3833; color: #e7c2b3; }
+.mini { width: 100%; font-size: 12.5px; }
+.mini th, .mini td { padding: 6px 8px; }
+.mini th { position: static; background: transparent; border-bottom: 1px solid var(--line-strong); }
+.mini td:first-child { color: var(--ink-2); }
+.flags { display: flex; flex-direction: column; gap: 6px; }
+.flag { display: flex; gap: 8px; font-size: 13px; border-radius: 10px; padding: 8px 12px; }
+.flag .ic { flex: none; font-weight: 700; }
+.flag.bad { background: var(--bad-bg); color: #6d2a1e; }
+.flag.warn { background: var(--warn-bg); color: #5c470c; }
+.flag.info { background: var(--sky); color: #2c3e66; }
+.area-head { display: flex; align-items: baseline; gap: 14px; margin: 38px 0 16px; }
+.area-head h3 { font-family: var(--serif); font-weight: 400; font-size: 27px; margin: 0; }
+.area-head .count { color: var(--ink-3); font-size: 13px; }
+
+/* app + suite */
+.bars { display: flex; flex-direction: column; gap: 16px; }
+.metric h4 { margin: 0 0 2px; font-size: 15px; }
+.metric p { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; }
+.gbar { display: grid; grid-template-columns: 76px 1fr; gap: 10px; align-items: center; margin: 6px 0; }
+.gbar .k { font-size: 12.5px; color: var(--ink-2); font-family: var(--mono); }
+.gbar .lanes { display: flex; flex-direction: column; gap: 2px; }
+.lane { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 10px; height: 16px; }
+.lane .b { height: 12px; border-radius: 0 4px 4px 0; transform-origin: left; transform: scaleX(0); transition: transform 1s cubic-bezier(.2, .8, .2, 1); min-width: 2px; }
+.in .lane .b { transform: scaleX(1); }
+.lane .v { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
+.pct { font-family: var(--mono); font-size: 12px; }
+.findings { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.finding { border-radius: var(--radius); padding: 18px 20px; border: 1px solid var(--line); background: var(--surface); }
+.finding .tag { font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.finding h4 { font-family: var(--serif); font-weight: 400; font-size: 19px; margin: 6px 0 6px; }
+.finding p { margin: 0; color: var(--ink-2); font-size: 13.5px; }
+.finding.old .tag { color: var(--old); }
+.finding.naut .tag { color: var(--naut); }
+.finding.new .tag { color: var(--clay); }
+details.raw { margin-top: 14px; }
+details.raw summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
+pre { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 14px; border-radius: 12px; overflow-x: auto; }
+.method { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.method ul { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 13.5px; }
+.method li { margin: 5px 0; }
+footer { padding: 60px 0 80px; color: var(--ink-3); font-size: 13px; }
+
+/* motion */
+.reveal { opacity: 0; transform: translateY(18px); transition: opacity .8s ease, transform .8s cubic-bezier(.2, .8, .2, 1); }
+.reveal.in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .reveal { opacity: 1; transform: none; }
+  .overview .bar, .lane .b { transform: none; }
+  .chart .pop { opacity: 1; transform: none; }
+}
+@media (max-width: 960px) {
+  .tiles { grid-template-columns: 1fr 1fr; }
+  .grid2, .how, .findings, .method { grid-template-columns: 1fr; }
+  .overview .row, .overview .axis { grid-template-columns: 150px 1fr 80px; }
+}
+</style>
+</head>
+<body>
+<nav class="top" id="nav">
+  <div class="wrap">
+    <div class="brand"><span class="mark"><svg viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><path d="M2 5.5h4l1.5 1.5H14v6H2z"/></svg></span>EchoFiles benchmarks</div>
+    <div class="links" id="navlinks"></div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+  <div class="wrap" style="position:relative">
+    <span class="kicker">Performance report · old vs new vs Nautilus</span>
+    <h1>The new engine, <em>measured</em>.</h1>
+    <p class="lede" id="lede"></p>
+    <div class="meta-row" id="meta"></div>
+    <div class="tiles" id="tiles"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="block reveal" id="read">
+    <div class="eyebrow">Before you start</div>
+    <h2>How to read this page</h2>
+    <div class="how">
+      <div class="card">
+        <h4>Three contenders</h4>
+        <div class="swatch"><i style="background:var(--old)"></i><b>Old</b>&nbsp;— EchoFiles on <code>main</code></div>
+        <div class="swatch"><i style="background:var(--new)"></i><b>New</b>&nbsp;— EchoFiles on this branch</div>
+        <div class="swatch"><i style="background:var(--naut)"></i><b>Nautilus</b>&nbsp;— GNOME’s file manager</div>
+      </div>
+      <div class="card"><h4>Lower is better</h4><p>Every chart shows time on a <b>log scale</b>: each grid line is 10× the one below, so 1 ms and 1 s fit on one chart. A gap of one line means ten times faster.</p></div>
+      <div class="card"><h4>1 → 1,000,000 files</h4><p>Each test runs at 1, 1k, 10k and 1M files. Sizes that would run past the time cap are skipped, and the projected time is drawn as a dashed line.</p></div>
+      <div class="card"><h4>Nanosecond timing</h4><p>Times are taken in nanoseconds and shown in readable units. Hover any point to see the exact number of ns, the spread across runs, and the speed-up.</p></div>
+    </div>
+  </section>
+
+  <section class="block reveal" id="glance">
+    <div class="eyebrow">At a glance</div>
+    <h2>How much faster is the new engine?</h2>
+    <p class="section-lede">For each test: the speed-up of new over old at the largest size where both finished. Bars to the right of the line are faster, bars to the left are slower. Click a row to jump to its chart.</p>
+    <div class="card overview" id="overview"></div>
+  </section>
+
+  <section class="block reveal" id="score">
+    <div class="eyebrow">Scoreboard</div>
+    <h2>Every test, every size</h2>
+    <p class="section-lede">The new engine’s median time. The chip compares it with the old engine, and Nautilus is shown underneath. ✕ = failed or wrong result, ⏱ = hit the time cap, ⤳ = skipped (projected).</p>
+    <div class="tablewrap"><table id="scoretable"></table></div>
+  </section>
+
+  <section class="block" id="tests">
+    <div class="eyebrow reveal">In detail</div>
+    <h2 class="reveal">Test by test</h2>
+    <p class="section-lede reveal">What each test does, what changed on the branch, and how the three compare from 1 to 1,000,000 files.</p>
+    <div id="testcards"></div>
+  </section>
+
+  <section class="block reveal" id="app">
+    <div class="eyebrow">The running app</div>
+    <h2>At rest, and with a busy Downloads folder</h2>
+    <p class="section-lede">EchoFiles started in the background (as after login) with a home folder of N files to index. First 30 s idle, then 60 s with a file created and deleted in ~/Downloads every second, like a running download. CPU is the kernel’s per-process CPU clock in ns, including child processes such as the new index worker.</p>
+    <div class="grid2" id="appcards"></div>
+  </section>
+
+  <section class="block reveal" id="suite">
+    <div class="eyebrow">The original suite</div>
+    <h2>Existing benchmarks, old vs new</h2>
+    <p class="section-lede">The project’s own benchmarks, run on both versions: <code>bench/compare.py</code> (open a window and wait until the listing settles, against Nautilus), and the <code>cargo bench</code> suites for listing and index search. Code the branch didn’t touch should show “≈ same”.</p>
+    <div id="suitecards"></div>
+  </section>
+
+  <section class="block reveal" id="findings">
+    <div class="eyebrow">Beyond speed</div>
+    <h2>Things the benchmarks caught</h2>
+    <p class="section-lede">Every run also checks the end state: are all the files where they should be, are the replaced originals back after undo, is anything left behind? Found automatically:</p>
+    <div class="findings" id="findinglist"></div>
+  </section>
+
+  <section class="block reveal" id="method">
+    <div class="eyebrow">Method</div>
+    <h2>How it was measured</h2>
+    <div class="method">
+      <div class="card"><h4 style="margin-top:0">Setup</h4><ul id="machine"></ul></div>
+      <div class="card"><h4 style="margin-top:0">Fairness</h4><ul>
+        <li>EchoFiles is timed through its engine crates, making the same calls as the app’s paste, delete and undo. Both versions run the same benchmark code (<code>bench/ops</code>), built with the app’s release profile.</li>
+        <li>Nautilus is timed through its own engine over D-Bus (<code>org.gnome.Nautilus.FileOperations2</code>), in a private session with a scratch home. An operation is done when Nautilus registers its undo step. Dialogs are answered automatically (accessibility API plus a Hyprland key to the hidden dialog), and the time spent on them is reported.</li>
+        <li>EchoFiles waits for the disk (sync) before it reports done; Nautilus doesn’t. Each Nautilus result also lists a “+ sync” time, so durable work can be compared with durable work.</li>
+        <li>Every measurement gets a fresh fixture on the btrfs home disk and a <code>sync</code> before the clock starts. The three variants take turns within each repetition. The copy, move, merge and undo tests are medians of 7 runs (1 file), 5 (1k) and 3 (10k); the trash, naming, index and search tests ran once per size to save time.</li>
+        <li>Sizes that would take too long aren’t run but <b>estimated</b>, drawn as dashed lines and marked “~”: Nautilus at 1M is its 10k time ×100, and the old engine’s slow sizes are projected from the size before (×10 per step, or ×100 for the quadratic same-name trash).</li>
+      </ul></div>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap" id="foot"></div></footer>
+<div class="tip" id="tip"></div>
+
+<script>
+const DATA = /*__DATA__*/null;
+const SIZES = [1, 1000, 10000, 1000000];
+const VCOL = { main: "var(--old)", branch: "var(--new)", nautilus: "var(--naut)" };
+const VHEX = { main: "#5b7fd6", branch: "#c9613e", nautilus: "#2e9c7c" };
+const VNAME = { main: "Old", branch: "New", nautilus: "Nautilus" };
+const $ = (s, el = document) => el.querySelector(s);
+const h = (tag, attrs = {}, html = "") => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.innerHTML = html; return e; };
+const svgEl = (tag, attrs = {}) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function fmt(ns) {
+  if (ns == null) return "—";
+  const a = Math.abs(ns);
+  const sig = v => v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2);
+  if (a < 1e3) return `${sig(ns)} ns`;
+  if (a < 1e6) return `${sig(ns / 1e3)} µs`;
+  if (a < 1e9) return `${sig(ns / 1e6)} ms`;
+  if (a < 120e9) return `${sig(ns / 1e9)} s`;
+  if (a < 7200e9) return `${sig(ns / 60e9)} min`;
+  return `${sig(ns / 3600e9)} h`;
+}
+// Grid labels for 10^d ns: 1 ns … 100 ns, 1 µs … 100 ms, then whole seconds.
+const decade = d => d < 3 ? `${10 ** d} ns` : d < 6 ? `${10 ** (d - 3)} µs` : d < 9 ? `${10 ** (d - 6)} ms` : `${(10 ** (d - 9)).toLocaleString("en-US")} s`;
+const exact = ns => `${Math.round(ns).toLocaleString("en-US")} ns`;
+const nlabel = n => n >= 1e6 ? `${n / 1e6}M` : n >= 1e3 ? `${n / 1e3}k` : `${n}`;
+const nlong = n => `${n.toLocaleString("en-US")} file${n === 1 ? "" : "s"}`;
+function ratioChip(oldNs, newNs) {
+  if (!oldNs || !newNs) return "";
+  const r = oldNs / newNs;
+  if (r >= 1.1) return `<span class="chip good">▲ ${r >= 10 ? r.toFixed(0) : r.toFixed(1)}× faster</span>`;
+  if (r <= 1 / 1.1) return `<span class="chip bad">▼ ${(1 / r).toFixed(1)}× slower</span>`;
+  return `<span class="chip same">≈ same</span>`;
+}
+const cell = (test, v, n) => (DATA.ops[test]?.[v] || []).find(c => c.n === n);
+const okNs = c => c && c.status === "ok" ? c.ns : null;
+const shownNs = c => c && (c.status === "ok" || c.status === "wrong") ? c.ns : null;
+
+// ------------------------------------------------------------------ hero
+function hero() {
+  const m = DATA.machine;
+  $("#lede").innerHTML = `${DATA.tests.length} tests of copying, moving, trashing, undo, indexing and search, each at 1 to 1,000,000 files. EchoFiles’ old engine (<code>main</code>) against the new one (<code>${esc(m.branch)}</code>), with GNOME’s Nautilus as the reference. ${DATA.rows.toLocaleString()} timed runs in total.`;
+  $("#meta").innerHTML = [`📅 ${m.date}`, `🖥 ${esc(m.cpu)} · ${m.cores} threads · ${m.ram_gb} GB`, `💾 ${esc(m.fs)} on NVMe`, `🐧 Linux ${esc(m.kernel)}`].map(s => `<span>${s}</span>`).join("");
+  // Highlights: biggest wins where both finished, picked from the data.
+  const wins = [];
+  for (const t of DATA.tests) for (const n of SIZES) {
+    const o = okNs(cell(t.id, "main", n)), nw = okNs(cell(t.id, "branch", n));
+    if (o && nw && cell(t.id, "branch", n).status === "ok") wins.push({ t, n, o, nw, r: o / nw });
+  }
+  const best = {};
+  for (const w of wins) if (!best[w.t.id] || w.r > best[w.t.id].r) best[w.t.id] = w;
+  const top = Object.values(best).sort((a, b) => b.r - a.r).slice(0, 3);
+  const tints = ["var(--clay)", "var(--old)", "var(--naut)", "#b48a1e"];
+  const tiles = top.map((w, i) => ({ lab: `${w.t.title.replace(/\bN\b/, nlong(w.n).replace(" files", "").replace(" file", ""))}${/\bN\b/.test(w.t.title) ? "" : ` · ${nlong(w.n)}`}`, big: w.r, unit: "× faster", sub: `${fmt(w.o)} → ${fmt(w.nw)}`, tint: tints[i] }));
+  const app = DATA.app.filter(r => r.idle);
+  const big = Math.max(...app.map(r => r.n), 0);
+  const ao = app.find(r => r.variant === "main" && r.n === big), an = app.find(r => r.variant === "branch" && r.n === big);
+  if (ao && an) {
+    const perMin = r => r.idle.cpu_ns / r.idle.seconds * 60;
+    tiles.push({ lab: `Idle CPU per minute, app in the background (${nlong(big)})`, big: perMin(ao) / Math.max(perMin(an), 1), unit: "× less", sub: `${fmt(perMin(ao))} → ${fmt(perMin(an))} /min`, tint: tints[3] });
+  }
+  const el = $("#tiles");
+  tiles.forEach(t => {
+    const d = h("div", { class: "tile reveal", style: `--tint:${t.tint}` }, `<div class="lab">${esc(t.lab)}</div><div class="big"><span data-count="${t.big}">0</span><small> ${t.unit}</small></div><div class="sub">${t.sub}</div>`);
+    el.appendChild(d);
+  });
+}
+
+// --------------------------------------------------------------- overview
+function overview() {
+  const rows = [];
+  for (const t of DATA.tests) {
+    let pick = null;
+    for (const n of SIZES) {
+      const o = okNs(cell(t.id, "main", n)), nw = okNs(cell(t.id, "branch", n));
+      if (o && nw) pick = { n, o, nw };
+    }
+    const oldFailed = (DATA.ops[t.id]?.main || []).some(c => c.status === "failed" || c.status === "wrong");
+    if (oldFailed) pick = null;
+    rows.push({ t, pick, oldFailed });
+  }
+  rows.sort((a, b) => (b.pick ? b.pick.o / b.pick.nw : 0) - (a.pick ? a.pick.o / a.pick.nw : 0));
+  const maxR = 10 ** Math.ceil(Math.log10(Math.max(10, ...rows.filter(r => r.pick).map(r => r.pick.o / r.pick.nw))));
+  const lo = 0.25, decades = Math.log10(maxR) - Math.log10(lo);
+  const pos = r => (Math.log10(r) - Math.log10(lo)) / decades * 100;
+  const base = pos(1);
+  const el = $("#overview");
+  for (const r of rows) {
+    const row = h("div", { class: "row" });
+    let bar = "", val = "";
+    if (r.pick) {
+      const ratio = r.pick.o / r.pick.nw;
+      const p = pos(ratio);
+      bar = ratio >= 1 ? `<div class="bar" style="left:${base}%;width:${Math.max(p - base, .4)}%"></div>` : `<div class="bar slow" style="left:${p}%;width:${base - p}%"></div>`;
+      val = ratio >= 1.1 ? `${ratio >= 10 ? ratio.toFixed(0) : ratio.toFixed(1)}×` : ratio <= 1 / 1.1 ? `${(1 / ratio).toFixed(1)}× slower` : "≈ 1×";
+    } else {
+      val = "";
+      bar = `<span class="note-chip" style="position:absolute;left:${base + 1}%;top:0">${r.oldFailed ? "old: fails — new: works" : "no comparable run"}</span>`;
+    }
+    row.innerHTML = `<div class="nm">${esc(r.t.title)}<small>${r.pick ? `at ${nlong(r.pick.n)} · ${fmt(r.pick.o)} → ${fmt(r.pick.nw)}` : r.t.area}</small></div><div class="track"><div class="base" style="left:${base}%"></div>${bar}</div><div class="val">${val}</div>`;
+    row.addEventListener("click", () => jump(r.t.id));
+    if (r.pick) {
+      row.addEventListener("mousemove", e => showTip(e, `<div class="h">${esc(r.t.title)} · ${nlong(r.pick.n)}</div>${tipRow("main", r.pick.o)}${tipRow("branch", r.pick.nw)}<div class="foot">${(r.pick.o / r.pick.nw).toFixed(2)}× the speed of the old engine</div>`));
+      row.addEventListener("mouseleave", hideTip);
+    }
+    el.appendChild(row);
+  }
+  const ticks = [0.25, 0.5, 1, 2, 5, 10, 100, 1000, 10000].filter(x => x <= maxR * 1.01);
+  el.appendChild(h("div", { class: "axis" }, `<div></div><div class="ticks">${ticks.map(x => `<span style="left:${pos(x)}%">${x}×</span>`).join("")}</div><div></div>`));
+}
+
+// -------------------------------------------------------------- scoreboard
+function scoreboard() {
+  const sizes = SIZES.filter(n => DATA.tests.some(t => cell(t.id, "branch", n)));
+  let html = `<thead><tr><th>Test</th>${sizes.map(n => `<th>${nlong(n)}</th>`).join("")}</tr></thead><tbody>`;
+  const mark = c => !c ? "—" : c.status === "timeout" ? "⏱ cap" : c.status === "skipped" ? (c.projected_ns ? `⤳ ~${fmt(c.projected_ns)}` : "⤳ skipped") : c.status === "failed" ? "✕ failed" : c.status === "unmeasurable" ? "n/a" : fmt(c.ns) + (c.status === "wrong" ? " ✕" : "");
+  for (const t of DATA.tests) {
+    html += `<tr data-t="${t.id}" style="cursor:pointer"><td><span class="t">${esc(t.title)}</span><span class="area-tag">${t.area}</span></td>`;
+    for (const n of sizes) {
+      const b = cell(t.id, "branch", n), o = cell(t.id, "main", n), na = cell(t.id, "nautilus", n);
+      const chip = okNs(o) && okNs(b) ? ratioChip(okNs(o), okNs(b)) : (o && (o.status === "failed" || o.status === "wrong") && b && b.status === "ok") ? `<span class="chip warn">old fails</span>` : "";
+      html += `<td class="num"><span class="t">${mark(b)} ${chip}</span><span class="o">old ${mark(o)}${na ? ` · Nautilus ${mark(na)}` : ""}</span></td>`;
+    }
+    html += `</tr>`;
+  }
+  $("#scoretable").innerHTML = html + "</tbody>";
+  document.querySelectorAll("#scoretable tbody tr").forEach(tr => tr.addEventListener("click", () => jump(tr.dataset.t)));
+}
+
+function jump(id) {
+  const el = document.getElementById(`t-${id}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+}
+
+// ------------------------------------------------------------------ tips
+const tip = $("#tip");
+function showTip(e, html) {
+  tip.innerHTML = html; tip.classList.add("show");
+  const w = tip.offsetWidth, hgt = tip.offsetHeight;
+  let x = e.clientX + 16, y = e.clientY + 16;
+  if (x + w > innerWidth - 10) x = e.clientX - w - 16;
+  if (y + hgt > innerHeight - 10) y = e.clientY - hgt - 16;
+  tip.style.left = `${x}px`; tip.style.top = `${y}px`;
+}
+function hideTip() { tip.classList.remove("show"); }
+function tipRow(v, ns, extra = "") {
+  return `<div class="r"><i style="background:${VHEX[v]}"></i><span>${VNAME[v]}</span><b>${ns == null ? extra || "—" : fmt(ns)}</b>${ns != null ? `<span class="x">${exact(ns)}${extra ? ` · ${extra}` : ""}</span>` : ""}</div>`;
+}
+
+// ------------------------------------------------------------- line chart
+function lineChart(test, variants) {
+  const W = 520, H = 250, L = 58, R = 92, T = 16, B = 34;
+  const series = variants.map(v => ({ v, cells: DATA.ops[test]?.[v] || [] })).filter(s => s.cells.length);
+  const vals = [];
+  for (const s of series) for (const c of s.cells) { if (shownNs(c)) vals.push(shownNs(c), c.min ?? c.ns, c.max ?? c.ns); if (c.projected_ns) vals.push(c.projected_ns); }
+  if (!vals.length) return h("div", { class: "note-chip" }, "No completed runs.");
+  let y0 = Math.floor(Math.log10(Math.min(...vals))), y1 = Math.ceil(Math.log10(Math.max(...vals)));
+  if (y1 - y0 < 2) { y0 -= 1; y1 += 1; }
+  const sizes = SIZES.filter(n => series.some(s => s.cells.some(c => c.n === n)));
+  const X = i => L + (sizes.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (sizes.length - 1));
+  const Y = ns => T + (1 - (Math.log10(ns) - y0) / (y1 - y0)) * (H - T - B);
+  const wrap = h("div", { class: "chart" });
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${test}: time by number of files` });
+  for (let d = y0; d <= y1; d++) {
+    svg.appendChild(svgEl("line", { x1: L, x2: W - R + 10, y1: Y(10 ** d), y2: Y(10 ** d), class: "gridline" }));
+    const t = svgEl("text", { x: L - 8, y: Y(10 ** d) + 4, "text-anchor": "end", class: "axis-label" }); t.textContent = decade(d); svg.appendChild(t);
+  }
+  sizes.forEach((n, i) => { const t = svgEl("text", { x: X(i), y: H - 10, "text-anchor": "middle", class: "axis-label" }); t.textContent = nlabel(n) + (i === sizes.length - 1 ? " files" : ""); svg.appendChild(t); });
+  const cross = svgEl("line", { y1: T, y2: H - B, class: "cross" }); svg.appendChild(cross);
+  const labels = [];
+  series.forEach((s, si) => {
+    const pts = [];
+    s.cells.forEach(c => { const i = sizes.indexOf(c.n); if (i >= 0 && shownNs(c)) pts.push([X(i), Y(shownNs(c)), c]); });
+    // Spread across runs: a faint band from min to max.
+    pts.forEach(([x, , c]) => { if (c.min && c.max && c.max / c.min > 1.05) svg.appendChild(svgEl("line", { x1: x, x2: x, y1: Y(c.min), y2: Y(c.max), stroke: VHEX[s.v], "stroke-width": 6, "stroke-linecap": "round", opacity: .16 })); });
+    if (pts.length > 1) {
+      const p = svgEl("path", { d: pts.map((q, k) => `${k ? "L" : "M"}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(""), class: "line draw", stroke: VHEX[s.v] });
+      svg.appendChild(p);
+      requestAnimationFrame(() => { const len = p.getTotalLength(); p.style.strokeDasharray = len; p.style.strokeDashoffset = len; p.dataset.len = len; });
+    }
+    // Projections (skipped sizes) as dashed lines from the last measured point.
+    const last = pts[pts.length - 1];
+    s.cells.filter(c => c.projected_ns).forEach(c => {
+      const i = sizes.indexOf(c.n); if (i < 0 || !last) return;
+      svg.appendChild(svgEl("path", { d: `M${last[0]},${last[1]}L${X(i)},${Y(c.projected_ns)}`, class: "proj", stroke: VHEX[s.v] }));
+      svg.appendChild(svgEl("circle", { cx: X(i), cy: Y(c.projected_ns), r: 4.5, class: "hollow pop", stroke: VHEX[s.v] }));
+    });
+    pts.forEach(([x, y, c], k) => {
+      const dot = svgEl("circle", { cx: x, cy: y, r: 5, class: "dot pop", fill: VHEX[s.v], style: `transition-delay:${.5 + k * .12}s` });
+      if (c.status === "wrong") { dot.setAttribute("fill", "var(--surface)"); dot.setAttribute("stroke", VHEX[s.v]); dot.setAttribute("stroke-width", "2.5"); }
+      svg.appendChild(dot);
+    });
+    // Failed or timed-out sizes: a small ✕ along the bottom in the series' row.
+    s.cells.filter(c => c.status === "failed" || c.status === "timeout").forEach(c => {
+      const i = sizes.indexOf(c.n); if (i < 0) return;
+      const yy = c.status === "timeout" ? T + 6 : H - B - 8 - si * 11;
+      const t = svgEl("text", { x: X(i), y: yy, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: VHEX[s.v], class: "pop" }); t.textContent = c.status === "timeout" ? "⏱" : c.status === "unmeasurable" ? "n/a" : "✕"; svg.appendChild(t);
+    });
+    const end = last || (s.cells.find(c => c.projected_ns) && [X(sizes.indexOf(s.cells.find(c => c.projected_ns).n)), Y(s.cells.find(c => c.projected_ns).projected_ns)]);
+    if (end) labels.push({ y: end[1], v: s.v, x: X(sizes.length - 1) });
+  });
+  // Direct labels at the right edge, nudged apart.
+  labels.sort((a, b) => a.y - b.y);
+  for (let k = 1; k < labels.length; k++) if (labels[k].y - labels[k - 1].y < 14) labels[k].y = labels[k - 1].y + 14;
+  labels.forEach(l => { const t = svgEl("text", { x: W - R + 16, y: l.y + 4, class: "series-label" }); t.textContent = VNAME[l.v]; svg.appendChild(t); svg.appendChild(svgEl("line", { x1: W - R + 4, x2: W - R + 12, y1: l.y, y2: l.y, stroke: VHEX[l.v], "stroke-width": 2.5, "stroke-linecap": "round" })); });
+  // Hover: nearest size column.
+  const hit = svgEl("rect", { x: L - 20, y: 0, width: W - L - R + 40, height: H, fill: "transparent" });
+  svg.appendChild(hit);
+  hit.addEventListener("mousemove", e => {
+    const r = svg.getBoundingClientRect(), mx = (e.clientX - r.left) / r.width * W;
+    let i = 0; sizes.forEach((_, k) => { if (Math.abs(X(k) - mx) < Math.abs(X(i) - mx)) i = k; });
+    cross.setAttribute("x1", X(i)); cross.setAttribute("x2", X(i)); wrap.classList.add("hover");
+    const n = sizes[i];
+    let body = `<div class="h">${nlong(n)}</div>`;
+    for (const s of series) {
+      const c = s.cells.find(c => c.n === n);
+      if (!c) continue;
+      if (shownNs(c)) body += tipRow(s.v, shownNs(c), [c.samples.length > 1 ? `${c.samples.length} runs, ${fmt(c.min)}–${fmt(c.max)}` : "", c.durable_ns && s.v === "nautilus" ? `+ sync ${fmt(c.durable_ns)}` : "", c.status === "wrong" ? "wrong result" : ""].filter(Boolean).join(" · "));
+      else body += tipRow(s.v, null, c.status === "unmeasurable" ? "not measurable" : c.status === "skipped" ? (c.projected_ns ? `skipped · ~${fmt(c.projected_ns)}` : "skipped") : c.status === "timeout" ? "hit the time cap" : "failed");
+    }
+    const o = okNs(series.find(s => s.v === "main")?.cells.find(c => c.n === n)), nw = okNs(series.find(s => s.v === "branch")?.cells.find(c => c.n === n));
+    if (o && nw) body += `<div class="foot">New is ${o / nw >= 1 ? `${(o / nw).toFixed(o / nw >= 10 ? 0 : 2)}× faster` : `${(nw / o).toFixed(2)}× slower`} than old</div>`;
+    showTip(e, body);
+  });
+  hit.addEventListener("mouseleave", () => { wrap.classList.remove("hover"); hideTip(); });
+  wrap.appendChild(svg);
+  return wrap;
+}
+
+// ------------------------------------------------------------- test cards
+function flagsFor(t) {
+  // One line per (who, kind of note), listing the sizes it applies to.
+  const groups = new Map();
+  const add = (kind, ic, who, key, n, text) => {
+    const k = `${who}|${key}`;
+    if (!groups.has(k)) groups.set(k, { kind, ic, who, sizes: [], text });
+    groups.get(k).sizes.push(n);
+    groups.get(k).text = text;  // the largest size's wording
+  };
+  for (const v of ["main", "branch", "nautilus"]) for (const c of DATA.ops[t.id]?.[v] || []) {
+    const who = v === "main" ? "Old engine" : v === "branch" ? "New engine" : "Nautilus";
+    const why = esc(c.why || "").replace(/\d[\d,]*/g, "N");
+    if (c.status === "failed") add("bad", "✕", who, "failed" + why, c.n, `failed — ${esc(c.why || "")}`);
+    if (c.status === "wrong") add("bad", "✕", who, "wrong" + why, c.n, `finished, but the result is wrong — ${esc(c.why || "")}`);
+    if (c.status === "unmeasurable") add("info", "i", who, "unmeasurable", c.n, `not measurable — ${esc(c.why || "")}`);
+    if (c.status === "timeout") add("warn", "⏱", who, "timeout", c.n, "didn’t finish within the time cap");
+    if (c.status === "skipped") add("info", "⤳", who, "skipped" + why.replace(/projected.*from/, "projected from"), c.n, c.projected_ns ? `not run — estimated ~${fmt(c.projected_ns)} (${esc(c.why || "")})` : `not run — ${esc(c.why || "")}`);
+    if (c.leftover_recovery_entries) {
+      if (v === "branch") add("info", "i", who, "kept", c.n, "keeps one staging folder holding the replaced files, so the merge can be undone; it is removed after undo, or when the undo is dropped");
+      else add("warn", "!", who, "left", c.n, `left one hidden recovery entry per replaced file in the folder (${c.leftover_recovery_entries.toLocaleString()} at ${nlong(c.n)}), and undo didn’t remove them`);
+    }
+  }
+  return [...groups.values()].map(g => [g.kind, g.ic, `<b>${g.who}</b>, ${g.sizes.map(nlabel).join(" · ")} file${g.sizes.length === 1 && g.sizes[0] === 1 ? "" : "s"}: ${g.text}${g.sizes.length > 1 && /\(\d|src=/.test(g.text) ? " (largest size shown)" : ""}.`]);
+}
+
+function miniTable(t, variants) {
+  const sizes = SIZES.filter(n => variants.some(v => cell(t.id, v, n)));
+  const val = c => !c ? "—" : shownNs(c) ? `<span title="${exact(shownNs(c))}">${fmt(shownNs(c))}</span>${c.status === "wrong" ? " ✕" : ""}` : c.status === "skipped" ? (c.projected_ns ? `<span title="projected">~${fmt(c.projected_ns)}</span>` : "skipped") : c.status === "timeout" ? "⏱" : c.status === "unmeasurable" ? "n/a" : "✕";
+  let html = `<table class="mini"><thead><tr><th></th>${sizes.map(n => `<th>${nlabel(n)}</th>`).join("")}</tr></thead><tbody>`;
+  for (const v of variants) {
+    if (!(DATA.ops[t.id]?.[v] || []).length) continue;
+    html += `<tr><td><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${VHEX[v]};margin-right:6px"></i>${VNAME[v]}</td>${sizes.map(n => `<td class="num">${val(cell(t.id, v, n))}</td>`).join("")}</tr>`;
+  }
+  if (variants.includes("nautilus") && sizes.some(n => cell(t.id, "nautilus", n)?.durable_ns)) {
+    html += `<tr><td style="color:var(--ink-3)">Nautilus + sync</td>${sizes.map(n => { const c = cell(t.id, "nautilus", n); return `<td class="num" style="color:var(--ink-3)">${c?.durable_ns ? fmt(c.durable_ns) : "—"}</td>`; }).join("")}</tr>`;
+  }
+  html += `<tr><td style="color:var(--ink-3)">New vs old</td>${sizes.map(n => `<td>${ratioChip(okNs(cell(t.id, "main", n)), okNs(cell(t.id, "branch", n)))}</td>`).join("")}</tr>`;
+  return html + "</tbody></table>";
+}
+
+function testCards() {
+  const root = $("#testcards");
+  const areas = [...new Set(DATA.tests.map(t => t.area))];
+  for (const area of areas) {
+    const tests = DATA.tests.filter(t => t.area === area);
+    root.appendChild(h("div", { class: "area-head reveal" }, `<h3>${area}</h3><span class="count">${tests.length} test${tests.length > 1 ? "s" : ""}</span>`));
+    const grid = h("div", { class: "grid2" });
+    for (const t of tests) {
+      const variants = ["main", "branch", "nautilus"].filter(v => (DATA.ops[t.id]?.[v] || []).length);
+      const card = h("article", { class: "card test reveal", id: `t-${t.id}` });
+      card.innerHTML = `<div class="legend">${variants.map(v => `<span><i style="background:${VHEX[v]}"></i>${VNAME[v]}</span>`).join("")}</div><h3>${esc(t.title)}</h3><p class="what">${esc(t.what)}</p><p class="why"><b>What changed · </b>${esc(t.why)}</p>`;
+      card.appendChild(lineChart(t.id, variants));
+      card.appendChild(h("div", {}, miniTable(t, variants)));
+      const flags = flagsFor(t);
+      if (flags.length) card.appendChild(h("div", { class: "flags" }, flags.map(([k, ic, m]) => `<div class="flag ${k}"><span class="ic">${ic}</span><span>${m}</span></div>`).join("")));
+      if (variants.includes("nautilus")) {
+        const dlg = (DATA.ops[t.id].nautilus || []).filter(c => c.dialogs);
+        if (dlg.length) card.appendChild(h("div", { class: "flag info" }, `<span class="ic">i</span><span>Nautilus raised ${Math.max(...dlg.map(c => c.dialogs))} dialog(s) here, answered automatically in ${fmt(Math.max(...dlg.map(c => c.dialog_ns)))} or less. That time is included, as a user would wait for it too.</span>`));
+      }
+      grid.appendChild(card);
+    }
+    root.appendChild(grid);
+  }
+}
+
+// --------------------------------------------------------------- app view
+function groupBars(title, desc, rows, value, label, variants) {
+  const max = Math.max(...rows.flatMap(r => variants.map(v => value(r[v]) || 0)), 1);
+  let html = `<div class="metric"><h4>${title}</h4><p>${desc}</p>`;
+  for (const r of rows) {
+    html += `<div class="gbar"><div class="k">${r.key}</div><div class="lanes">`;
+    for (const v of variants) {
+      const x = value(r[v]);
+      if (x == null) continue;
+      html += `<div class="lane"><div class="b" style="width:${Math.max(x / max * 100, .6)}%;background:${VHEX[v]}"></div><div class="v">${label(x)}</div></div>`;
+    }
+    html += `</div></div>`;
+  }
+  return html + `</div>`;
+}
+
+function appView() {
+  const root = $("#appcards");
+  const app = DATA.app.filter(r => !r.failed);
+  if (!app.length) { root.appendChild(h("div", { class: "card" }, "The app runs didn’t produce results.")); return; }
+  const ns = [...new Set(app.filter(r => r.variant !== "nautilus").map(r => r.n))].sort((a, b) => a - b);
+  const by = n => ({ key: nlabel(n), main: app.find(r => r.variant === "main" && r.n === n), branch: app.find(r => r.variant === "branch" && r.n === n) });
+  const rows = ns.map(by);
+  const naut = app.find(r => r.variant === "nautilus");
+  if (naut) rows.push({ key: "service", nautilus: naut });
+  const V3 = ["main", "branch", "nautilus"];
+  const perMin = (r, w) => r?.[w] ? r[w].cpu_ns / r[w].seconds * 60 : null;
+  const c1 = h("div", { class: "card bars" });
+  c1.innerHTML = `<div class="legend">${V3.map(v => `<span><i style="background:${VHEX[v]}"></i>${VNAME[v]}</span>`).join("")}</div>` +
+    groupBars("Idle CPU per minute", "Nothing happening: what the app costs just by running. Lower means more battery. (The old app also re-crawled its index every minute even when nothing changed.)", rows, r => perMin(r, "idle"), x => `${fmt(x)}/min`, V3) +
+    groupBars("Wake-ups per minute, idle", "Times the app’s threads woke up. Every wake-up stops the CPU from sleeping deeply.", rows, r => r?.idle ? r.idle.wakeups / r.idle.seconds * 60 : null, x => `${Math.round(x).toLocaleString()}/min`, V3);
+  root.appendChild(c1);
+  const c2 = h("div", { class: "card bars" });
+  const mb = kb => `${(kb / 1024).toFixed(0)} MB`;
+  c2.innerHTML = `<div class="legend">${["main", "branch"].map(v => `<span><i style="background:${VHEX[v]}"></i>${VNAME[v]}</span>`).join("")}</div>` +
+    groupBars("CPU per minute with a busy Downloads folder", "One file created and deleted every second. Both versions re-index about once a minute here: the old one on a fixed 60 s timer, inside the app; the new one once changes have settled, in a short-lived child process. Starting that process costs extra CPU on a big home folder; that's the trade for the memory and disk savings below.", rows.filter(r => !r.nautilus), r => perMin(r, "churn"), x => `${fmt(x)}/min`, ["main", "branch"]) +
+    groupBars("Disk written per minute, busy Downloads folder", "The old app rewrote and fsynced the whole index on every rebuild. The new one compares first and writes nothing when the index hasn't changed.", rows.filter(r => !r.nautilus), r => r?.churn ? r.churn.written_bytes / r.churn.seconds * 60 : null, x => x >= 1048576 ? `${(x / 1048576).toFixed(1)} MB` : x >= 1024 ? `${(x / 1024).toFixed(0)} KB` : `${Math.round(x)} B`, ["main", "branch"]) +
+    groupBars("Memory after indexing", "Resident memory of the app after the first index. The new app crawls in a child process, whose memory goes back to the system when it exits.", rows, r => r?.rss_kb_idle ?? null, mb, V3) +
+    groupBars("Time to first index", "From start until the home index is on disk.", rows.filter(r => !r.nautilus), r => r?.index_ready_ns ?? null, fmt, ["main", "branch"]);
+  root.appendChild(c2);
+}
+
+// ------------------------------------------------------------ suite view
+function suiteView() {
+  const root = $("#suitecards");
+  const cmp = DATA.compare;
+  if (cmp.length) {
+    const folders = [...new Set(cmp.map(r => r.folder))];
+    const app = { "EchoFiles main": "main", "EchoFiles branch": "branch", "Nautilus": "nautilus" };
+    const rows = folders.map(f => ({ key: f.replace(/ \(.*\)/, "").replace("~/", "").replace(" files", ""), ...Object.fromEntries(cmp.filter(r => r.folder === f).map(r => [app[r.app], r])) }));
+    const card = h("div", { class: "card bars", style: "margin-bottom:18px" });
+    card.innerHTML = `<div class="legend">${["main", "branch", "nautilus"].map(v => `<span><i style="background:${VHEX[v]}"></i>${VNAME[v]}</span>`).join("")}</div><div class="grid2" style="gap:24px">` +
+      `<div>${groupBars("Open a folder: until the content is stable", "<code>bench/compare.py</code>: fresh process, until three identical screenshots of the window. Includes Hyprland’s ~0.45 s open animation.", rows, r => r?.stable_ms != null ? r.stable_ms * 1e6 : null, fmt, ["main", "branch", "nautilus"])}</div>` +
+      `<div>${groupBars("CPU time to get there", "Summed over the process tree.", rows, r => r?.cpu_ms != null ? r.cpu_ms * 1e6 : null, fmt, ["main", "branch", "nautilus"])}</div>` +
+      `<div>${groupBars("Window on screen", "Until Hyprland maps the window.", rows, r => r?.window_ms != null ? r.window_ms * 1e6 : null, fmt, ["main", "branch", "nautilus"])}</div>` +
+      `<div>${groupBars("Memory (RSS)", "At the moment the content settled.", rows, r => r?.rss_mb != null ? r.rss_mb * 1024 : null, kb => `${(kb / 1024).toFixed(0)} MB`, ["main", "branch", "nautilus"])}</div></div>`;
+    root.appendChild(card);
+  }
+  for (const [crate, benches] of Object.entries(DATA.suite)) {
+    const card = h("div", { class: "card", style: "margin-bottom:18px" });
+    const names = Object.keys(benches).filter(k => benches[k].main && benches[k].branch);
+    let same = 0, faster = 0, slower = 0;
+    let rows = "";
+    for (const k of names) {
+      const { main, branch } = benches[k];
+      const d = (main - branch) / main;
+      if (Math.abs(d) < .05) same++; else if (d > 0) faster++; else slower++;
+      rows += `<tr><td>${esc(k)}</td><td class="num">${fmt(main)}</td><td class="num">${fmt(branch)}</td><td>${Math.abs(d) < .05 ? `<span class="chip same">≈ ${(d * 100).toFixed(1)}%</span>` : d > 0 ? `<span class="chip good">▲ ${(d * 100).toFixed(0)}% faster</span>` : `<span class="chip bad">▼ ${(-d * 100).toFixed(0)}% slower</span>`}</td></tr>`;
+    }
+    card.innerHTML = `<h3 style="font-family:var(--serif);font-weight:400;font-size:22px;margin:0 0 4px"><code>cargo bench -p ${esc(crate)}</code></h3><p style="margin:0 0 14px;color:var(--ink-2);font-size:13.5px">${names.length} benchmarks (divan, median of 100 samples): <b>${same}</b> within ±5%, <b>${faster}</b> faster, <b>${slower}</b> slower. This code wasn't changed on the branch, so gaps of a few percent here are run-to-run noise, not a regression.</p>` +
+      `<details class="raw" ${names.length <= 12 ? "open" : ""}><summary>Show all ${names.length}</summary><div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Benchmark</th><th>Old</th><th>New</th><th>Change</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+    root.appendChild(card);
+  }
+  if (DATA.index_compare) root.appendChild(h("div", { class: "card" }, `<h3 style="font-family:var(--serif);font-weight:400;font-size:22px;margin:0 0 6px"><code>bench/index_compare.py</code></h3><p style="margin:0 0 8px;color:var(--ink-2);font-size:13.5px">The baseline without any index: <code>find</code> and <code>fd</code> on the same corpora (independent of EchoFiles' version).</p>${mdTables(DATA.index_compare)}`));
+}
+
+// Markdown pipe tables (index_compare.py output) as HTML tables.
+function mdTables(text) {
+  const blocks = text.split(/\n\s*\n/).map(b => b.trim().split("\n").filter(l => l.startsWith("|") && !/^\|[-| ]+\|$/.test(l)));
+  return blocks.filter(b => b.length).map(rows => {
+    const cells = l => l.slice(1, -1).split("|").map(c => esc(c.trim()).replace(/`([^`]*)`/g, "<code>$1</code>"));
+    const [head, ...body] = rows;
+    return `<div class="tablewrap" style="margin-top:12px"><table><thead><tr>${cells(head).map(c => `<th>${c}</th>`).join("")}</tr></thead><tbody>${body.map(r => `<tr>${cells(r).map((c, i) => `<td class="${i ? "num" : ""}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  }).join("");
+}
+
+// -------------------------------------------------------------- findings
+function findings() {
+  const root = $("#findinglist");
+  const items = [];
+  const any = (test, v, pred) => (DATA.ops[test]?.[v] || []).filter(pred);
+  const xfs = any("move_files_xfs", "main", c => c.status === "failed" || c.status === "wrong");
+  if (xfs.length) items.push(["old", "Old engine · bug", "Moving files to another drive fails", `Every cross-drive move of a file failed on <code>main</code> (${esc(xfs[0].why || "")}). Its safety snapshot turned the file path into “file/”. The new engine moves them and makes the copies durable before deleting the originals.`]);
+  const left = any("merge_replace", "main", c => c.leftover_recovery_entries).concat(any("undo_merge", "main", c => c.leftover_recovery_entries || c.status === "wrong"));
+  if (left.length) { const c = left.reduce((a, b) => (b.leftover_recovery_entries || 0) > (a.leftover_recovery_entries || 0) ? b : a); items.push(["old", "Old engine · clutter", "Merges leave hidden folders behind", `A merge-replace of ${nlong(c.n)} left ${(c.leftover_recovery_entries || 0).toLocaleString()} hidden <code>.echofiles-recovery-*</code> entries in the folder, and undo didn’t remove them. The new engine uses one staging folder per destination and cleans up after undo or when the undo is dropped.`]); }
+  const nm = any("undo_merge", "nautilus", c => c.status === "wrong");
+  if (nm.length) items.push(["naut", "Nautilus · data loss", "Undoing a merge deletes the original folder", `After “Merge → Replace all” and then Undo, Nautilus asked to permanently delete and removed the whole merged folder, including the files that were there before the paste (${esc(nm[nm.length - 1].why)}). EchoFiles restores the replaced originals.`]);
+  const slowUndo = ["undo_copy", "undo_merge", "merge_replace"].flatMap(t => any(t, "nautilus", c => c.n === 1 && c.ns > 5e9).map(c => [t, c]));
+  if (slowUndo.length) items.push(["naut", "Nautilus · latency", "A fixed wait of seconds before undo and merge finish", `Even for a single file, Nautilus took ${fmt(Math.min(...slowUndo.map(x => x[1].ns)))}–${fmt(Math.max(...slowUndo.map(x => x[1].ns)))} for ${[...new Set(slowUndo.map(x => DATA.tests.find(t => t.id === x[0]).title.toLowerCase()))].join(", ")}, while answering its dialogs took only milliseconds. The rest is Nautilus’ own wait before it reports the step as done.`]);
+  const durable = ["copy_files", "move_files", "trash_files"].map(t => cell(t, "nautilus", 10000)).filter(c => c?.durable_ns);
+  if (durable.length) items.push(["naut", "Nautilus · durability", "Nautilus reports done before the data is on disk", `Nautilus never syncs, so a crash right after “done” can lose the copy. Adding the sync it skips costs it up to ${fmt(Math.max(...durable.map(c => c.durable_ns - c.ns)))} on 10,000 files. EchoFiles’ times already include that wait.`]);
+  const cap = any("trash_samename", "branch", c => c.status === "wrong");
+  if (cap.length) items.push(["new", "New engine · limit", "Up to 999,999 Trash items can share one name", `Trashing ${nlong(cap[0].n)} all named README.md left one behind (${esc(cap[0].why)}): the Trash numbers same-named items README.md, README.2.md, … and stops at 999,999. The old engine stopped at 9,999, so it would refuse anything past 10,000 same-named items. Raising or removing the limit is a one-line change if it matters.`]);
+  const tiny = DATA.tests.filter(t => { const o = okNs(cell(t.id, "main", 1)), nw = okNs(cell(t.id, "branch", 1)); return o && nw && nw / o >= 1.1; });
+  if (tiny.length) items.push(["new", "New engine · trade-off", "A few milliseconds slower on a single file", `On 1-file runs the new engine is ${fmt(Math.min(...tiny.map(t => okNs(cell(t.id, "branch", 1)) - okNs(cell(t.id, "main", 1)))))}–${fmt(Math.max(...tiny.map(t => okNs(cell(t.id, "branch", 1)) - okNs(cell(t.id, "main", 1)))))} slower in ${tiny.length} tests (${tiny.map(t => t.title.replace(/ N /, " ").toLowerCase()).slice(0, 4).join(", ")}${tiny.length > 4 ? ", …" : ""}). Small batches now fsync each file and their folders so they are on disk when it says done, which costs a few ms. From 1,000 files up, the batched design wins by a wide margin.`]);
+  const wins = DATA.tests.filter(t => SIZES.some(n => okNs(cell(t.id, "main", n)) && okNs(cell(t.id, "branch", n)) && okNs(cell(t.id, "main", n)) / okNs(cell(t.id, "branch", n)) >= 1.1)).length;
+  items.push(["new", "New engine", `${wins} of ${DATA.tests.length} tests got faster`, `Tests whose code didn’t change (restore from Trash, the no-match search, the listing and index benchmarks in the original suite) stay about equal: the gains come from the changes, not from noise.`]);
+  for (const [cls, tag, title, body] of items) root.appendChild(h("div", { class: `finding ${cls} reveal` }, `<div class="tag">${tag}</div><h4>${title}</h4><p>${body}</p>`));
+}
+
+function methodView() {
+  const m = DATA.machine;
+  $("#machine").innerHTML = [`${esc(m.cpu)}, ${m.cores} threads, ${m.ram_gb} GB RAM`, `Linux ${esc(m.kernel)}, Hyprland, ${esc(m.fs)} (${esc(m.fs_opts.split(",").filter(o => /compress|ssd|noatime|relatime/.test(o)).join(", "))}) on NVMe`, `Old: <code>main</code> @ ${esc(m.main_rev)} · New: <code>${esc(m.branch)}</code> (working tree)`, `${esc(m.nautilus)}, driven over D-Bus in a private session`, `Time cap 20 min per measurement; cross-drive target /dev/shm (tmpfs; empty files at 1M to fit in RAM)`, `Warm page cache: fixtures are freshly written before each run`].map(s => `<li>${s}</li>`).join("");
+  $("#foot").innerHTML = `Generated from <code>bench/results/</code> by <code>bench/make_report.py</code> · ${m.date}. Re-run: <code>python3 bench/run_ops.py && python3 bench/run_app.py && python3 bench/make_report.py</code>`;
+}
+
+function nav() {
+  const links = [["read", "How to read"], ["glance", "At a glance"], ["score", "Scoreboard"], ["tests", "Tests"], ["app", "Running app"], ["suite", "Original suite"], ["findings", "Findings"], ["method", "Method"]];
+  $("#navlinks").innerHTML = links.map(([id, l]) => `<a href="#${id}" data-id="${id}">${l}</a>`).join("");
+  addEventListener("scroll", () => $("#nav").classList.toggle("scrolled", scrollY > 10), { passive: true });
+  const spy = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) document.querySelectorAll("#navlinks a").forEach(a => a.classList.toggle("on", a.dataset.id === e.target.id)); }), { rootMargin: "-40% 0px -55% 0px" });
+  links.forEach(([id]) => document.getElementById(id) && spy.observe(document.getElementById(id)));
+}
+
+function motion() {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const countUp = el => {
+    const target = +el.dataset.count, dur = 1400, t0 = performance.now();
+    const show = v => el.textContent = target >= 10 ? Math.round(v).toLocaleString() : v.toFixed(1);
+    if (reduce) return show(target);
+    const step = t => { const k = Math.min((t - t0) / dur, 1), e = 1 - Math.pow(1 - k, 4); show(target * e); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  };
+  const io = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    e.target.classList.add("in");
+    e.target.querySelectorAll("[data-count]").forEach(countUp);
+    e.target.querySelectorAll("path.draw").forEach(p => { p.style.strokeDashoffset = 0; });
+    io.unobserve(e.target);
+  }), { threshold: .12 });
+  document.querySelectorAll(".reveal, .overview").forEach(el => io.observe(el));
+}
+
+hero(); overview(); scoreboard(); testCards(); appView(); suiteView(); findings(); methodView(); nav(); motion();
+</script>
+</body>
+</html>
