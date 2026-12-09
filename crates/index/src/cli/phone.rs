@@ -1068,6 +1068,97 @@ fn get_cmd(args: &[String], ctx: &Ctx) -> u8 {
     if failed > 0 { 1 } else { 0 }
 }
 
+fn ls_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_files {
+        return fail(ctx, 3, OFF_FILES);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    let dir = match c.positional.first().map(|s| s.trim_matches('/')) {
+        None | Some("") => String::new(),
+        Some(raw) => match clean_path(raw) {
+            Some(p) => p,
+            None => return fail(ctx, 2, format!("invalid phone folder {raw:?}")),
+        },
+    };
+    let link = crate::phone::link();
+    let phones = link.map(|l| l.phones()).unwrap_or_default();
+    let (id, name, reachable) = match pick(&phones, c.phone.as_deref()) {
+        Ok(p) => p,
+        Err(e) => return fail(ctx, 1, e),
+    };
+    let mut entries: Vec<(String, bool, u64, i64)> = Vec::new();
+    if reachable
+        && let Some(l) = link
+    {
+        let mut offset = 0i64;
+        for _ in 0..20 {
+            let reply = match l.ask(&id, "echofiles.files.list", json!({"path": dir, "offset": offset}), Duration::from_secs(15)) {
+                Ok(v) => v,
+                Err(e) => return fail(ctx, 1, format!("{name}: {e}")),
+            };
+            if let Some(err) = reply["error"].as_str() {
+                return fail(ctx, 1, format!("{name}: {err}"));
+            }
+            if let Some(arr) = reply["entries"].as_array() {
+                for e in arr {
+                    let Some(p) = e["path"].as_str().and_then(clean_path) else { continue };
+                    let leaf = p.rsplit('/').next().unwrap_or(&p);
+                    if !c.all && leaf.starts_with('.') {
+                        continue;
+                    }
+                    entries.push((
+                        p,
+                        e["directory"].as_bool().unwrap_or(false),
+                        e["size"].as_u64().unwrap_or(0),
+                        e["modified"].as_i64().unwrap_or(0) / 1000,
+                    ));
+                }
+            }
+            match reply["next"].as_i64().filter(|&n| n > offset) {
+                Some(next) if entries.len() < 2000 => offset = next,
+                _ => break,
+            }
+        }
+    } else {
+        // Offline fallback from phone-index snapshot.
+        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+        for (p, size, modified, is_dir) in crate::phone::indexed_files(&id) {
+            let Some(rest) = p.strip_prefix(&prefix) else { continue };
+            if rest.is_empty() || rest.contains('/') {
+                continue;
+            }
+            if !c.all && rest.starts_with('.') {
+                continue;
+            }
+            entries.push((p, is_dir, size, modified));
+        }
+        errln!(ctx, "ef: {name} isn't nearby; listing from saved phone index");
+    }
+    entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    if let Some(lim) = c.limit {
+        entries.truncate(lim);
+    }
+    if c.json {
+        let arr: Vec<Value> = entries
+            .iter()
+            .map(|(p, is_dir, size, m)| json!({"phone": name, "phone_id": id, "path": p, "directory": is_dir, "size": size, "modified": m}))
+            .collect();
+        outln!(ctx, "{}", serde_json::to_string_pretty(&arr).unwrap_or_default());
+    } else {
+        for (p, is_dir, size, _) in &entries {
+            if *is_dir {
+                outln!(ctx, "dir   {:>9}  {p}/", "-");
+            } else {
+                outln!(ctx, "file  {:>9}  {p}", units::human_size(*size));
+            }
+        }
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
