@@ -1711,6 +1711,7 @@ fn download(inner: &Arc<Inner>, transfer: u64, o: Offer, dir: &Path) {
         }
         std::fs::create_dir_all(dir)?;
         let mut sock = TcpStream::connect_timeout(&SocketAddr::new(o.ip, o.port), Duration::from_secs(10))?;
+        let _ = sock.set_nodelay(true);
         sock.set_read_timeout(Some(Duration::from_secs(30)))?;
         let mut conn = ClientConnection::new(inner.tls.client.clone(), ServerName::IpAddress(o.ip.into())).map_err(io::Error::other)?;
         while conn.is_handshaking() {
@@ -1914,15 +1915,22 @@ fn upload(
         match listener.accept() {
             Ok((s, _)) => break s,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                if Instant::now() > deadline {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
                     return Err("The other device didn't pick up the file.".into());
                 }
-                std::thread::sleep(Duration::from_millis(50));
+                let mut pfd = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                let wait_ms = rem.as_millis().min(200) as libc::c_int;
+                // SAFETY: valid single pollfd pointer.
+                unsafe {
+                    let _ = libc::poll(&mut pfd, 1, wait_ms);
+                }
             }
             Err(e) => return Err(e.to_string()),
         }
     };
     sock.set_nonblocking(false).map_err(|e| e.to_string())?;
+    let _ = sock.set_nodelay(true);
     sock.set_read_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
     sock.set_write_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
     let mut conn = ServerConnection::new(inner.tls.server.clone()).map_err(|e| e.to_string())?;
