@@ -692,10 +692,39 @@ impl App {
                     });
                 }
                 if let Some(remote) = self.phone.remote_thumb.remove(&transfer) {
-                    self.phone.photo_jobs = self.phone.photo_jobs.saturating_sub(1);
-                    self.phone.photo_thumbs.insert(remote.clone(), result.as_ref().ok().map(iced::advanced::image::Handle::from_path));
-                    let screen = result.as_ref().map_or_else(|_| Task::none(), |file| self.thumb_arrived(&remote, file));
-                    return Task::batch([self.pump_photo_thumbs(), screen]);
+                    match result {
+                        Ok(file) => {
+                            let mtime = self
+                                .phone
+                                .photos
+                                .as_ref()
+                                .and_then(|r| r.as_ref().ok())
+                                .and_then(|list| list.iter().find(|p| p.path == remote).map(|p| p.mtime))
+                                .unwrap_or(0);
+                            let cache_path = thumb_cache(&remote, mtime, "grid").with_extension("jpg");
+                            let generation = self.phone.generation;
+                            let r2 = remote.clone();
+                            let decode = background(
+                                move || {
+                                    if let Some(dir) = cache_path.parent() {
+                                        let _ = std::fs::create_dir_all(dir);
+                                        if let Ok(bytes) = std::fs::read(&file) {
+                                            let _ = config::atomic_write(&cache_path, &bytes);
+                                        }
+                                    }
+                                    let px = crate::thumbs::small_image(&file);
+                                    (file, px)
+                                },
+                                move |(file, px)| scoped(generation, PhoneMsg::PhotoThumbReady(r2.clone(), Some(file), px)),
+                            );
+                            return decode;
+                        }
+                        Err(_) => {
+                            self.phone.photo_jobs = self.phone.photo_jobs.saturating_sub(1);
+                            self.phone.insert_photo_thumb(remote, None, None);
+                            return self.pump_photo_thumbs();
+                        }
+                    }
                 }
                 if let Some(kind) = self.phone.payloads.remove(&transfer) {
                     if result.is_err() && kind == "photo-copy" {

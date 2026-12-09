@@ -443,6 +443,16 @@ impl App {
                 self.want_photo_thumbs()
             }
             PhoneMsg::PhotoQueue => self.pump_photo_thumbs(),
+            PhoneMsg::PhotoThumbReady(remote, file, px) => {
+                self.phone.photo_jobs = self.phone.photo_jobs.saturating_sub(1);
+                let handle = px.map(|p| {
+                    let rgba = Arc::try_unwrap(p.rgba).unwrap_or_else(|a| (*a).clone());
+                    iced::advanced::image::Handle::from_rgba(p.width, p.height, rgba)
+                });
+                let screen = file.as_deref().map_or_else(Task::none, |f| self.thumb_arrived(&remote, f));
+                self.phone.insert_photo_thumb(remote, file, handle);
+                Task::batch([self.pump_photo_thumbs(), screen])
+            }
             PhoneMsg::PhotosMore => {
                 if self.phone.photo_more
                     && let (Some(s), Some(id), Some((before, before_id))) = (service(), self.phone_id(), self.phone.photo_before)
