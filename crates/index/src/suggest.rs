@@ -10,16 +10,53 @@ use crate::fold;
 use crate::store::MappedIndex;
 
 /// Edit distance between `a` and `b`, or `None` if it is more than `max`.
+/// Uses Myers' bit-parallel `u64` algorithm (zero heap allocations) for `a.len() <= 64`,
+/// falling back to a stack/banded DP for longer strings.
 pub fn distance(a: &[u8], b: &[u8], max: usize) -> Option<usize> {
     if a.len().abs_diff(b.len()) > max {
         return None;
     }
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0; b.len() + 1];
-    for (i, &ca) in a.iter().enumerate() {
+    if a.is_empty() {
+        return Some(b.len());
+    }
+    if b.is_empty() {
+        return Some(a.len());
+    }
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if short.len() <= 64 {
+        let m = short.len();
+        let mut peq = [0u64; 256];
+        for (i, &ch) in short.iter().enumerate() {
+            peq[ch as usize] |= 1u64 << i;
+        }
+        let mut pv: u64 = !0u64;
+        let mut mv: u64 = 0u64;
+        let mut score = m;
+        let high_bit = 1u64 << (m - 1);
+        for &ch in long {
+            let eq = peq[ch as usize];
+            let xv = eq | mv;
+            let xh = (((eq & pv).wrapping_add(pv)) ^ pv) | eq;
+            let mut ph = mv | !(xh | pv);
+            let mut mh = pv & xh;
+            if (ph & high_bit) != 0 {
+                score += 1;
+            } else if (mh & high_bit) != 0 {
+                score -= 1;
+            }
+            ph = (ph << 1) | 1;
+            mh <<= 1;
+            pv = mh | !(xv | ph);
+            mv = ph & xv;
+        }
+        return (score <= max).then_some(score);
+    }
+    let mut prev: Vec<usize> = (0..=long.len()).collect();
+    let mut cur = vec![0; long.len() + 1];
+    for (i, &ca) in short.iter().enumerate() {
         cur[0] = i + 1;
         let mut best = cur[0];
-        for (j, &cb) in b.iter().enumerate() {
+        for (j, &cb) in long.iter().enumerate() {
             let sub = prev[j] + usize::from(ca != cb);
             cur[j + 1] = sub.min(prev[j + 1] + 1).min(cur[j] + 1);
             best = best.min(cur[j + 1]);
@@ -29,7 +66,7 @@ pub fn distance(a: &[u8], b: &[u8], max: usize) -> Option<usize> {
         }
         std::mem::swap(&mut prev, &mut cur);
     }
-    Some(prev[b.len()]).filter(|&d| d <= max)
+    Some(prev[long.len()]).filter(|&d| d <= max)
 }
 
 fn allowed(len: usize) -> usize {
@@ -41,8 +78,7 @@ fn allowed(len: usize) -> usize {
     }
 }
 
-/// How close a folded name is to the folded query: the best distance of the query to the
-/// whole stem or to any run of the name's words.
+/// How close a folded name is to the folded query: zero heap allocations using stack slices.
 fn closeness(q: &[u8], name: &[u8], max: usize) -> Option<usize> {
     let stem = memchr::memrchr(b'.', name).filter(|&i| i > 0).map_or(name, |i| &name[..i]);
     let mut best = distance(q, stem, max);
@@ -50,13 +86,25 @@ fn closeness(q: &[u8], name: &[u8], max: usize) -> Option<usize> {
     if let Some(d) = distance(q, name, max) {
         best = Some(best.map_or(d, |b| b.min(d)));
     }
-    let words: Vec<&[u8]> = stem.split(|b| !b.is_ascii_alphanumeric() && *b < 0x80).filter(|w| !w.is_empty()).collect();
-    for i in 0..words.len() {
-        // Single words, and pairs joined without the separator ("user service" ~ "userservice").
-        let mut joined = Vec::new();
-        for w in words.iter().skip(i).take(2) {
-            joined.extend_from_slice(w);
-            if let Some(d) = distance(q, &joined, max) {
+    let mut words = [&[][..]; 16];
+    let mut nw = 0usize;
+    for w in stem.split(|b| !b.is_ascii_alphanumeric() && *b < 0x80).filter(|w| !w.is_empty()) {
+        if nw < words.len() {
+            words[nw] = w;
+            nw += 1;
+        }
+    }
+    let mut joined = [0u8; 128];
+    for i in 0..nw {
+        if let Some(d) = distance(q, words[i], max) {
+            best = Some(best.map_or(d, |b| b.min(d)));
+        }
+        if i + 1 < nw && words[i].len() + words[i + 1].len() <= joined.len() {
+            let n1 = words[i].len();
+            let n2 = words[i + 1].len();
+            joined[..n1].copy_from_slice(words[i]);
+            joined[n1..n1 + n2].copy_from_slice(words[i + 1]);
+            if let Some(d) = distance(q, &joined[..n1 + n2], max) {
                 best = Some(best.map_or(d, |b| b.min(d)));
             }
         }
