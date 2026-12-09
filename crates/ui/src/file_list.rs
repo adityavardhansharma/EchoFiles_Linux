@@ -253,6 +253,13 @@ struct RowCache {
 }
 
 #[derive(Default)]
+struct TileCache {
+    generation: u64,
+    max_cells: usize,
+    entries: HashMap<usize, (String, String, bool)>,
+}
+
+#[derive(Default)]
 struct State {
     offset: f32,
     generation: u64,
@@ -281,6 +288,8 @@ struct State {
     header_hover: Option<SortBy>,
     /// Cached formatted row strings (cleared when navigation generation or column width changes).
     row_cache: RefCell<RowCache>,
+    /// Cached two-line wrapped tile labels (cleared when navigation generation or tile width changes).
+    tile_cache: RefCell<TileCache>,
 }
 
 /// Anchor and endpoint are content coordinates, so wheel scrolling keeps the anchor fixed.
@@ -1472,9 +1481,26 @@ impl<'a, Message> FileList<'a, Message> {
         if self.model.renaming == Some(pos) {
             return;
         }
-        let full = String::from_utf8_lossy(name);
         let max = ((r.width - 8.0) / (style::META * 0.6)).floor() as usize;
-        let (a, b, _) = two_lines(&full, max);
+        let (a, b, _) = {
+            let mut tc = state.tile_cache.borrow_mut();
+            if tc.generation != self.model.generation || tc.max_cells != max {
+                tc.generation = self.model.generation;
+                tc.max_cells = max;
+                tc.entries.clear();
+            }
+            if let Some(hit) = tc.entries.get(&i) {
+                hit.clone()
+            } else {
+                if tc.entries.len() >= 512 {
+                    tc.entries.clear();
+                }
+                let full = String::from_utf8_lossy(name);
+                let pair = two_lines(&full, max);
+                tc.entries.insert(i, pair.clone());
+                pair
+            }
+        };
         let mut ink = if is_selected(self.model.selected, i) { color(p.ink_strong) } else { color(p.ink) };
         ink.a *= alpha;
         let clip = r.intersection(&body).unwrap_or(r);
