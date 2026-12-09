@@ -222,6 +222,11 @@ impl Folders {
         self.map.values().any(|p| p.color.is_some() || p.icon.is_some())
     }
 
+    /// True only if at least one direct child of `parent` has a custom colour or icon.
+    pub fn has_decor_in(&self, parent: &Path) -> bool {
+        self.map.iter().any(|(k, p)| (p.color.is_some() || p.icon.is_some()) && k.parent() == Some(parent))
+    }
+
     /// Keep preferences with a folder that was renamed (and with what's inside it).
     pub fn moved(&mut self, from: &Path, to: &Path) {
         if self.rebase(from, to) {

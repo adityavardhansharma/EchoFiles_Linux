@@ -32,9 +32,13 @@ pub enum Slot {
 
 #[derive(Default)]
 pub struct Thumbs {
-    /// Path → (the file's mtime when made, thumbnail).
-    map: HashMap<PathBuf, (i64, Slot)>,
-    lru: VecDeque<PathBuf>,
+    /// Path → (the file's mtime when made, LRU generation, thumbnail).
+    map: HashMap<PathBuf, (i64, u64, Slot)>,
+    /// Secondary directory-grouped view of ready handles for zero-alloc per-tile lookup in `draw()`.
+    by_dir: HashMap<PathBuf, HashMap<std::ffi::OsString, Handle>>,
+    /// O(1) lazy LRU queue of `(gen, path)`; stale generations are skipped on pop.
+    lru: VecDeque<(u64, PathBuf)>,
+    lru_clock: u64,
     queue: VecDeque<(PathBuf, i64)>,
     running: usize,
     cancels: HashMap<PathBuf, Arc<AtomicBool>>,
@@ -57,12 +61,35 @@ impl Thumbs {
         self.cancels.clear();
         self.queue.clear();
         self.map.clear();
+        self.by_dir.clear();
         self.lru.clear();
+    }
+
+    /// Borrow the per-directory ready thumbnail table once per frame (zero `PathBuf` allocs per tile).
+    pub fn dir_map(&self, dir: &Path) -> Option<&HashMap<std::ffi::OsString, Handle>> {
+        self.by_dir.get(dir)
+    }
+
+    fn insert_by_dir(&mut self, path: &Path, handle: Handle) {
+        if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+            self.by_dir.entry(dir.to_path_buf()).or_default().insert(name.to_os_string(), handle);
+        }
+    }
+
+    fn remove_by_dir(&mut self, path: &Path) {
+        if let (Some(dir), Some(name)) = (path.parent(), path.file_name())
+            && let Some(m) = self.by_dir.get_mut(dir)
+        {
+            m.remove(name);
+            if m.is_empty() {
+                self.by_dir.remove(dir);
+            }
+        }
     }
 
     pub fn get(&self, path: &Path) -> Option<Handle> {
         match self.map.get(path) {
-            Some((_, Slot::Ready(h))) => Some(h.clone()),
+            Some((_, _, Slot::Ready(h))) => Some(h.clone()),
             _ => None,
         }
     }
@@ -72,16 +99,24 @@ impl Thumbs {
         // What's on screen now matters more than what was on screen before.
         self.queue.clear();
         for (path, cancel) in &self.cancels {
-            if !items.iter().any(|(p, m)| p == path && self.map.get(path).is_some_and(|(old, _)| old == m)) {
+            if !items.iter().any(|(p, m)| p == path && self.map.get(path).is_some_and(|(old, _, _)| old == m)) {
                 cancel.store(true, Ordering::Relaxed);
             }
         }
         for (p, m) in items {
             // A changed file (new mtime) gets a new thumbnail.
-            let fresh = self.map.get(&p).is_some_and(|(t, _)| *t == m);
+            if let Some((t, g, _)) = self.map.get_mut(&p)
+                && *t == m
+            {
+                // Touch recency in O(1) for true LRU behavior.
+                self.lru_clock = self.lru_clock.wrapping_add(1);
+                *g = self.lru_clock;
+                self.lru.push_back((self.lru_clock, p));
+                continue;
+            }
             // Like Nautilus: no thumbnails for network or Drive files (each one reads the
             // whole file).
-            if !fresh && thumbnailable(&p) && !crate::remote::is_remote(&p) {
+            if thumbnailable(&p) && !crate::remote::is_remote(&p) {
                 self.queue.push_back((p, m));
             }
         }
@@ -90,9 +125,11 @@ impl Thumbs {
 
     fn start(&mut self) -> Vec<Job> {
         let mut jobs = Vec::new();
-        while self.running < MAX_JOBS {
+        let max_jobs = ef_core::hw::logical_cpus().clamp(2, 6).max(MAX_JOBS);
+        while self.running < max_jobs {
             let Some((p, m)) = self.queue.pop_front() else { break };
-            self.map.insert(p.clone(), (m, Slot::Pending));
+            self.lru_clock = self.lru_clock.wrapping_add(1);
+            self.map.insert(p.clone(), (m, self.lru_clock, Slot::Pending));
             self.running += 1;
             let cancel = Arc::new(AtomicBool::new(false));
             self.cancels.insert(p.clone(), cancel.clone());
@@ -113,15 +150,27 @@ impl Thumbs {
             return self.start();
         }
         let slot = match px {
-            Some(px) => Slot::Ready(Handle::from_rgba(px.width, px.height, (*px.rgba).clone())),
-            None => Slot::Failed,
+            Some(px) => {
+                // Zero-copy transfer out of Arc when uniquely owned (eliminates 64 KiB UI-thread clone).
+                let rgba = Arc::try_unwrap(px.rgba).unwrap_or_else(|a| (*a).clone());
+                let h = Handle::from_rgba(px.width, px.height, rgba);
+                self.insert_by_dir(&path, h.clone());
+                Slot::Ready(h)
+            }
+            None => {
+                self.remove_by_dir(&path);
+                Slot::Failed
+            }
         };
-        self.map.insert(path.clone(), (mtime, slot));
-        self.lru.retain(|p| p != &path);
-        self.lru.push_back(path);
+        self.lru_clock = self.lru_clock.wrapping_add(1);
+        let stamp = self.lru_clock;
+        self.map.insert(path.clone(), (mtime, stamp, slot));
+        self.lru.push_back((stamp, path));
         let keep = ef_core::hw::thumb_cache_entries().min(KEEP);
-        while self.lru.len() > keep {
-            if let Some(old) = self.lru.pop_front() {
+        while self.map.len() > keep {
+            let Some((old_gen, old)) = self.lru.pop_front() else { break };
+            if self.map.get(&old).is_some_and(|(_, cur_gen, _)| *cur_gen == old_gen) {
+                self.remove_by_dir(&old);
                 self.map.remove(&old);
             }
         }
@@ -129,7 +178,7 @@ impl Thumbs {
     }
 }
 
-const DECODE: [&str; 7] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "jfif"];
+const DECODE: [&str; 9] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "jfif", "tif", "tiff"];
 
 fn ext(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
@@ -270,13 +319,22 @@ fn write_cached(file: &Path, px: &Pixels, uri: &str, mtime: i64) {
     let _ = std::fs::create_dir_all(dir);
     let Ok(tmp) = tempfile::NamedTempFile::new_in(dir) else { return };
     let Ok(f) = tmp.reopen() else { return };
+    let opaque = px.rgba.chunks_exact(4).all(|p| p[3] == 255);
     let mut enc = png::Encoder::new(BufWriter::new(f), px.width, px.height);
-    enc.set_color(png::ColorType::Rgba);
+    enc.set_color(if opaque { png::ColorType::Rgb } else { png::ColorType::Rgba });
     enc.set_depth(png::BitDepth::Eight);
     enc.set_compression(png::Compression::Fast);
     let _ = enc.add_text_chunk("Thumb::URI".into(), uri.into());
     let _ = enc.add_text_chunk("Thumb::MTime".into(), mtime.to_string());
-    let ok = enc.write_header().and_then(|mut w| w.write_image_data(&px.rgba)).is_ok();
+    let ok = if opaque {
+        let mut rgb = Vec::with_capacity((px.rgba.len() / 4) * 3);
+        for p in px.rgba.chunks_exact(4) {
+            rgb.extend_from_slice(&p[..3]);
+        }
+        enc.write_header().and_then(|mut w| w.write_image_data(&rgb)).is_ok()
+    } else {
+        enc.write_header().and_then(|mut w| w.write_image_data(&px.rgba)).is_ok()
+    };
     if ok {
         let _ = tmp.persist(file);
     } else {
@@ -305,27 +363,41 @@ pub(crate) fn head_preview(p: &Path) -> Option<Pixels> {
 }
 
 fn decode(p: &Path) -> Option<Pixels> {
-    // Big JPEGs (photos): their 1/8-scale DC image is enough for a thumbnail and many
-    // times faster to get than a full decode.
+    use std::io::Read;
+    // Big JPEGs (photos): inspect the first 128 KiB head first for an embedded EXIF
+    // thumbnail + orientation before reading the whole file into RAM.
     if matches!(ext(p).as_str(), "jpg" | "jpeg" | "jfif")
-        && std::fs::metadata(p).is_ok_and(|m| m.len() <= 64 << 20)
-        && let Ok(data) = std::fs::read(p)
+        && let Ok(mut file) = std::fs::File::open(p)
+        && let Ok(meta) = file.metadata()
+        && meta.len() <= 64 << 20
     {
-        // The camera's own preview, when it is big enough and has the photo's shape (an
-        // edited photo can keep a stale one; then the shapes usually differ).
-        if let (Some(t), Some((w, h))) = (crate::jpeg::exif_thumbnail(&data), crate::jpeg::dimensions(&data))
-            && let Ok(img) = image::load_from_memory_with_format(t, image::ImageFormat::Jpeg)
-            && img.width().max(img.height()) >= SIZE
-            && ((img.width() as f64 / img.height().max(1) as f64) - (w as f64 / h.max(1) as f64)).abs() < 0.02
-        {
-            let t = img.thumbnail(SIZE, SIZE).to_rgba8();
-            return Some(Pixels { width: t.width(), height: t.height(), rgba: std::sync::Arc::new(t.into_raw()) });
-        }
-        if let Some(small) = crate::jpeg::decode_eighth(&data)
-            && small.width.max(small.height) >= SIZE
-        {
-            let (width, height, rgba) = crate::jpeg::shrink(&small, SIZE);
-            return Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) });
+        let mut head = Vec::with_capacity((meta.len() as usize).min(128 << 10));
+        if (&mut file).take(128 << 10).read_to_end(&mut head).is_ok() {
+            let orient = crate::jpeg::exif_orientation(&head);
+            if let (Some(t), Some((w, h))) = (crate::jpeg::exif_thumbnail(&head), crate::jpeg::dimensions(&head))
+                && let Ok(img) = image::load_from_memory_with_format(t, image::ImageFormat::Jpeg)
+                && img.width().max(img.height()) >= SIZE
+                && ((img.width() as f64 / img.height().max(1) as f64) - (w as f64 / h.max(1) as f64)).abs() < 0.02
+            {
+                let t = img.thumbnail(SIZE, SIZE).to_rgba8();
+                let (width, height, rgba) = crate::jpeg::apply_orientation(t.width(), t.height(), t.into_raw(), orient);
+                return Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) });
+            }
+            // Read the remainder of the JPEG into `head` without reopening the file.
+            if file.read_to_end(&mut head).is_ok() {
+                if let Some(small) = crate::jpeg::decode_eighth(&head)
+                    && small.width.max(small.height) >= SIZE
+                {
+                    let (w, h, rgba) = crate::jpeg::shrink(&small, SIZE);
+                    let (width, height, rgba) = crate::jpeg::apply_orientation(w, h, rgba, orient);
+                    return Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) });
+                }
+                if let Ok(img) = image::load_from_memory_with_format(&head, image::ImageFormat::Jpeg) {
+                    let t = img.thumbnail(SIZE, SIZE).to_rgba8();
+                    let (width, height, rgba) = crate::jpeg::apply_orientation(t.width(), t.height(), t.into_raw(), orient);
+                    return Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) });
+                }
+            }
         }
     }
     let mut reader = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?;
@@ -388,7 +460,7 @@ fn run_thumbnailer(p: &Path, uri: &str, cancel: &AtomicBool) -> Option<Pixels> {
             let _ = child.wait();
             return None;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 

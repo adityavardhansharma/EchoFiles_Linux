@@ -168,6 +168,7 @@ pub struct Tab {
 /// Files being dragged inside the window.
 pub struct Drag {
     pub paths: Vec<PathBuf>,
+    pub is_dir: bool,
     pub from: u64,
     pub at: Point,
 }
@@ -189,6 +190,8 @@ pub struct App {
     pub(crate) tab: usize,
     pub(crate) show_hidden: bool,
     pub(crate) volumes: Vec<Volume>,
+    /// Cached Linux sidebar places (checked on boot & `$HOME` changes, never `is_dir()` in `view()`).
+    pub(crate) places: Vec<(&'static str, &'static str, PathBuf)>,
     /// The `files/` folders of other drives' trashes that hold something (sidebar entries).
     pub(crate) trashes: Vec<PathBuf>,
     /// The `files/` folders of every other drive's trash, empty or not (watched for changes).
@@ -215,6 +218,7 @@ pub struct App {
     /// Watched folders whose names changed since the last index update.
     pub(crate) index_changed: Vec<PathBuf>,
     pub(crate) last_index_build: Option<Instant>,
+    pub(crate) last_bulk_reload: Option<Instant>,
     watcher: Option<Arc<Watcher>>,
     // files
     pub(crate) clip: Option<Clip>,
@@ -292,6 +296,20 @@ impl App {
     pub fn theme(&self, _window: window::Id) -> iced::Theme {
         self.iced_theme.clone()
     }
+}
+
+fn scan_places() -> Vec<(&'static str, &'static str, PathBuf)> {
+    let home = config::home();
+    let candidates = [
+        ("home", "Home", home.clone()),
+        ("file", "Documents", home.join("Documents")),
+        ("download", "Downloads", home.join("Downloads")),
+        ("image", "Pictures", home.join("Pictures")),
+        ("music", "Music", home.join("Music")),
+        ("video", "Videos", home.join("Videos")),
+        ("trash", "Trash", ef_core::trash::home_trash().join("files")),
+    ];
+    candidates.into_iter().filter(|(_, label, path)| *label == "Trash" || path.is_dir()).collect()
 }
 
 fn theme_stamp() -> Option<SystemTime> {
@@ -489,6 +507,7 @@ impl App {
             tab: 0,
             show_hidden: settings.general.show_hidden,
             volumes: Vec::new(),
+            places: scan_places(),
             trashes: Vec::new(),
             drive_trashes: Vec::new(),
             root_fs: None,
@@ -508,6 +527,7 @@ impl App {
             index_stale: None,
             index_changed: Vec::new(),
             last_index_build: None,
+            last_bulk_reload: None,
             watcher,
             clip: None,
             undo: Vec::new(),
@@ -945,18 +965,25 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let skip_sync = matches!(
+            message,
+            Message::MouseMove(_) | Message::Frame(_) | Message::Thumb(..) | Message::Tick | Message::Resized(_)
+        );
         let t = self.handle(message);
         if self.dialog.is_none() {
             self.dialog = self.pending_dialogs.pop_front();
         }
-        let p = self.sync_preview();
-        let c = if self.mode == Mode::Files { self.sync_columns() } else { Task::none() };
-        self.sync_selection_size();
         for tr in &mut self.transfers {
             if tr.running() {
                 tr.sample();
             }
         }
+        if skip_sync {
+            return t;
+        }
+        let p = self.sync_preview();
+        let c = if self.mode == Mode::Files { self.sync_columns() } else { Task::none() };
+        self.sync_selection_size();
         Task::batch([t, p, c])
     }
 
@@ -996,7 +1023,7 @@ impl App {
         let size = Arc::new(ef_core::ops::DirSize::default());
         let cancel = Arc::new(AtomicBool::new(false));
         let (s2, c2, d2) = (size.clone(), cancel.clone(), dirs.clone());
-        std::thread::spawn(move || ef_core::ops::measure(&d2, &s2, &c2));
+        io_pool().spawn(move || ef_core::ops::measure(&d2, &s2, &c2));
         self.sel_size = Some((dirs, size, cancel));
     }
 
@@ -1059,7 +1086,8 @@ impl App {
                 let dir = loaded.listing.dir.clone();
                 pane.apply_loaded(loaded, order);
                 let id = pane.id;
-                let t = pane.reorder(hidden);
+                let needs_filter = pane.scope == Scope::Folder && !pane.query.is_empty();
+                let t = if needs_filter { pane.reorder(hidden) } else { Task::none() };
                 self.auto_grid_by_content(generation);
                 self.refresh_cut();
                 let r = self.resume_rename(id);
@@ -1616,7 +1644,8 @@ impl App {
                 let Some(pane) = self.pane_by_id(id) else { return Task::none() };
                 let paths = pane.targets();
                 if !paths.is_empty() {
-                    self.drag = Some(Drag { paths, from: id, at: self.mouse });
+                    let is_dir = paths.len() == 1 && self.visible_dir(&paths[0]);
+                    self.drag = Some(Drag { paths, is_dir, from: id, at: self.mouse });
                 }
                 Task::none()
             }
@@ -1935,23 +1964,26 @@ impl App {
         Task::none()
     }
 
-    /// Anything moving on screen: menus, dialogs, toasts entering, transfers running.
+    /// Smooth UI transitions that genuinely need display refresh rate (140–240 ms popups).
     fn animating(&self) -> bool {
-        let fresh = |t: Instant| t.elapsed() < Duration::from_millis(400);
+        let fresh = |t: Instant, ms: u64| t.elapsed() < Duration::from_millis(ms);
+        self.animations
+            && (self.menu.as_ref().is_some_and(|m| fresh(m.opened, 150))
+                || self.dialog.as_ref().is_some_and(|d| fresh(d.opened(), 190))
+                || self.toasts.iter().any(|t| fresh(t.at, 250))
+                || self.command.as_ref().is_some_and(|c| fresh(c.opened, 190))
+                || self.net.form.as_ref().is_some_and(|f| fresh(f.opened, 190))
+                || self.cloud.dialog.as_ref().is_some_and(|d| fresh(d.opened, 190)))
+    }
+
+    /// Background progress bars & counters: 8 Hz (125 ms) is smooth without 240fps CPU burn.
+    fn progress_polling(&self) -> bool {
         self.transfers.iter().any(|t| t.running())
             || !self.jobs.is_empty()
             || self.preview_counting()
             || self.props_counting()
             || self.sel_size.as_ref().is_some_and(|s| !s.1.done.load(Ordering::Relaxed))
-            || self.drag.is_some()
             || self.phone_animating()
-            || (self.animations
-                && (self.menu.as_ref().is_some_and(|m| fresh(m.opened))
-                    || self.dialog.as_ref().is_some_and(|d| fresh(d.opened()))
-                    || self.toasts.iter().any(|t| fresh(t.at))
-                    || self.command.as_ref().is_some_and(|c| fresh(c.opened))
-                    || self.net.form.as_ref().is_some_and(|f| fresh(f.opened))
-                    || self.cloud.dialog.as_ref().is_some_and(|d| fresh(d.opened))))
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -1995,6 +2027,8 @@ impl App {
         }
         if self.bench.is_some() || !self.first_frame_logged || self.animating() {
             subs.push(window::frames().map(Message::Frame));
+        } else if self.window.is_some() && self.progress_polling() {
+            subs.push(iced::time::every(Duration::from_millis(125)).map(|_| Message::Frame(Instant::now())));
         }
         Subscription::batch(subs)
     }

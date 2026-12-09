@@ -257,6 +257,8 @@ struct State {
     visible: (usize, usize, bool),
     /// The folder a peek was reported for.
     peeked: Option<usize>,
+    /// Column header currently hovered (prevents 1 px mouse moves from forcing redraws).
+    header_hover: Option<SortBy>,
 }
 
 /// Anchor and endpoint are content coordinates, so wheel scrolling keeps the anchor fixed.
@@ -797,14 +799,19 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for FileList<'a, 
                 } else if state.drop_hover.is_some() {
                     state.drop_hover = None;
                 }
-                if hit != state.hover.map(|h| h.0) {
-                    state.hover = hit.map(|pos| (pos, Instant::now()));
-                    if state.peeked.is_some() && state.peeked != hit {
-                        unpeek(state, shell);
+                let header_hit = if !self.headless() && header.contains(*position) {
+                    Some(header_column(&self.columns_for(bounds), position.x))
+                } else {
+                    None
+                };
+                if hit != state.hover.map(|h| h.0) || header_hit != state.header_hover {
+                    if hit != state.hover.map(|h| h.0) {
+                        state.hover = hit.map(|pos| (pos, Instant::now()));
+                        if state.peeked.is_some() && state.peeked != hit {
+                            unpeek(state, shell);
+                        }
                     }
-                    shell.request_redraw();
-                } else if over {
-                    // Header hover follows the pointer too.
+                    state.header_hover = header_hit;
                     shell.request_redraw();
                 }
             }
@@ -1296,25 +1303,32 @@ impl<'a, Message> FileList<'a, Message> {
             // Mark where the search matched (ASCII names: one cell per byte, so the match
             // offset is its position on screen; a name cut short skips the mark).
             let q = self.model.highlight.as_bytes();
-            let shown = format!("{stem}{ext}");
-            if !q.is_empty()
-                && shown.is_ascii()
-                && let Some(at) = shown.as_bytes().windows(q.len()).position(|w| w.eq_ignore_ascii_case(q))
-            {
-                let mark = Rectangle {
-                    x: cols.name + at as f32 * ADVANCE - 1.0,
-                    y: cy - 9.0,
-                    width: q.len() as f32 * ADVANCE + 2.0,
-                    height: 18.0,
+            if !q.is_empty() && stem.is_ascii() && ext.is_ascii() {
+                let total_len = stem.len() + ext.len();
+                let mut joined_buf = [0u8; 256];
+                let shown_bytes: &[u8] = if total_len <= joined_buf.len() {
+                    joined_buf[..stem.len()].copy_from_slice(stem.as_bytes());
+                    joined_buf[stem.len()..total_len].copy_from_slice(ext.as_bytes());
+                    &joined_buf[..total_len]
+                } else {
+                    stem.as_bytes()
                 };
-                if let Some(m) = mark.intersection(&clip) {
-                    let mut c = color(p.accent);
-                    c.a = 0.28 * alpha;
-                    iced::advanced::Renderer::fill_quad(
-                        renderer,
-                        Quad { bounds: m, border: Border { radius: 2.0.into(), ..Border::default() }, ..Quad::default() },
-                        c,
-                    );
+                if let Some(at) = shown_bytes.windows(q.len()).position(|w| w.eq_ignore_ascii_case(q)) {
+                    let mark = Rectangle {
+                        x: cols.name + at as f32 * ADVANCE - 1.0,
+                        y: cy - 9.0,
+                        width: q.len() as f32 * ADVANCE + 2.0,
+                        height: 18.0,
+                    };
+                    if let Some(m) = mark.intersection(&clip) {
+                        let mut c = color(p.accent);
+                        c.a = 0.28 * alpha;
+                        iced::advanced::Renderer::fill_quad(
+                            renderer,
+                            Quad { bounds: m, border: Border { radius: 2.0.into(), ..Border::default() }, ..Quad::default() },
+                            c,
+                        );
+                    }
                 }
             }
             for (content, x, c) in [(stem, cols.name, ink), (ext, cols.name + stem_cells as f32 * ADVANCE, ink_ext)] {

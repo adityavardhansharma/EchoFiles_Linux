@@ -334,6 +334,15 @@ pub enum IndexState {
 // Watcher
 // ---------------------------------------------------------------------------------------
 
+/// One file-level inotify event inside a watched folder.
+#[derive(Debug, Clone)]
+pub enum FileEvent {
+    /// Entry was created, moved in, or closed after writing: stat and insert/update.
+    Upsert(std::ffi::OsString),
+    /// Entry was deleted or moved out: remove from listing.
+    Remove(std::ffi::OsString),
+}
+
 /// A change in a watched folder.
 #[derive(Debug, Clone)]
 pub struct Change {
@@ -342,6 +351,9 @@ pub struct Change {
     pub names_changed: bool,
     /// At least one changed entry isn't a dotfile.
     pub visible: bool,
+    /// Specific filenames changed (up to 64). When `overflow` is true, reload the whole folder.
+    pub events: Vec<FileEvent>,
+    pub overflow: bool,
 }
 
 /// inotify on a handful of folders (not recursive): where new files land, plus the folder
@@ -360,34 +372,90 @@ impl Watcher {
         std::thread::Builder::new()
             .name("ef-watch".into())
             .spawn(move || {
+                use std::os::fd::AsRawFd;
+                use std::os::unix::ffi::OsStringExt;
+                const MAX_BATCH_EVENTS: usize = 64;
                 let mut buf = vec![MaybeUninit::<u8>::uninit(); 16 * 1024];
                 loop {
-                    let mut reader = inotify::Reader::new(&*rfd, &mut buf);
                     let mut changed: Vec<Change> = Vec::new();
+                    let mut got_any = false;
+                    // Drain available events and coalesce rapid bursts over a 40 ms window
+                    // so bulk file ops don't flood the UI with hundreds of reloads/sec.
+                    let mut burst_start: Option<Instant> = None;
                     loop {
-                        match reader.next() {
-                            Ok(ev) => {
-                                if ev.events().contains(inotify::ReadFlags::QUEUE_OVERFLOW) {
-                                    changed.push(Change { folder: PathBuf::new(), names_changed: true, visible: true });
-                                }
-                                let wd = ev.wd();
-                                let names = !ev.events().contains(inotify::ReadFlags::CLOSE_WRITE);
-                                let visible = ev.file_name().is_some_and(|n| n.to_bytes().first() != Some(&b'.'));
-                                if let Some((_, p)) = rw.lock().unwrap().iter().find(|(w, _)| *w == wd) {
-                                    match changed.iter_mut().find(|c| &c.folder == p) {
-                                        Some(c) => {
-                                            c.names_changed |= names;
-                                            c.visible |= visible;
+                        if got_any {
+                            let elapsed = burst_start.map_or(0, |t| t.elapsed().as_millis() as i32);
+                            let wait_ms = (40 - elapsed).max(0);
+                            if wait_ms == 0 {
+                                break;
+                            }
+                            let mut pfd = libc::pollfd { fd: rfd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                            // SAFETY: valid single pollfd pointer.
+                            let rc = unsafe { libc::poll(&mut pfd, 1, wait_ms) };
+                            if rc <= 0 {
+                                break;
+                            }
+                        }
+                        let mut reader = inotify::Reader::new(&*rfd, &mut buf);
+                        loop {
+                            match reader.next() {
+                                Ok(ev) => {
+                                    got_any = true;
+                                    burst_start.get_or_insert_with(Instant::now);
+                                    let flags = ev.events();
+                                    if flags.contains(inotify::ReadFlags::QUEUE_OVERFLOW) {
+                                        changed.push(Change {
+                                            folder: PathBuf::new(),
+                                            names_changed: true,
+                                            visible: true,
+                                            events: Vec::new(),
+                                            overflow: true,
+                                        });
+                                    }
+                                    let wd = ev.wd();
+                                    let names = !flags.contains(inotify::ReadFlags::CLOSE_WRITE);
+                                    let raw_name = ev.file_name().map(|n| n.to_bytes());
+                                    let visible = raw_name.is_some_and(|n| n.first() != Some(&b'.'));
+                                    let file_ev = raw_name.map(|n| {
+                                        let os = std::ffi::OsString::from_vec(n.to_vec());
+                                        if flags.intersects(inotify::ReadFlags::DELETE | inotify::ReadFlags::MOVED_FROM) {
+                                            FileEvent::Remove(os)
+                                        } else {
+                                            FileEvent::Upsert(os)
                                         }
-                                        None => changed.push(Change { folder: p.clone(), names_changed: names, visible }),
+                                    });
+                                    if let Some((_, p)) = rw.lock().unwrap().iter().find(|(w, _)| *w == wd) {
+                                        match changed.iter_mut().find(|c| &c.folder == p) {
+                                            Some(c) => {
+                                                c.names_changed |= names;
+                                                c.visible |= visible;
+                                                if !c.overflow {
+                                                    if c.events.len() < MAX_BATCH_EVENTS {
+                                                        if let Some(fe) = file_ev {
+                                                            c.events.push(fe);
+                                                        }
+                                                    } else {
+                                                        c.overflow = true;
+                                                        c.events.clear();
+                                                    }
+                                                }
+                                            }
+                                            None => changed.push(Change {
+                                                folder: p.clone(),
+                                                names_changed: names,
+                                                visible,
+                                                events: file_ev.into_iter().collect(),
+                                                overflow: false,
+                                            }),
+                                        }
+                                    }
+                                    if reader.is_buffer_empty() {
+                                        break;
                                     }
                                 }
-                                if reader.is_buffer_empty() {
-                                    break;
-                                }
+                                Err(rustix::io::Errno::INTR) => continue,
+                                Err(_) => return,
                             }
-                            Err(rustix::io::Errno::INTR) => continue,
-                            Err(_) => return,
                         }
                     }
                     for c in changed {

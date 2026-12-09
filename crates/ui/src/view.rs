@@ -219,7 +219,7 @@ impl App {
             ""
         };
         let mut r = row![
-            self.glyph(if d.paths.len() == 1 && d.paths[0].is_dir() { "folder" } else { "file" }, 14.0, color(p.accent_ink)),
+            self.glyph(if d.is_dir { "folder" } else { "file" }, 14.0, color(p.accent_ink)),
             text(label).size(style::META).font(style::FONT).color(color(p.ink_strong))
         ]
         .spacing(6)
@@ -564,21 +564,9 @@ impl App {
 
     fn sidebar(&self) -> Element<'_, Message> {
         let p = &self.palette;
-        let home = config::home();
-        let places = [
-            ("home", "Home", home.clone()),
-            ("file", "Documents", home.join("Documents")),
-            ("download", "Downloads", home.join("Downloads")),
-            ("image", "Pictures", home.join("Pictures")),
-            ("music", "Music", home.join("Music")),
-            ("video", "Videos", home.join("Videos")),
-            ("trash", "Trash", trash::home_trash().join("files")),
-        ];
         let mut col = column![self.section("Linux", Some(color(p.world_linux)), None)].spacing(1);
-        for (icon, label, path) in places {
-            if path.is_dir() || label == "Trash" {
-                col = col.push(self.side_item(icon, label.to_string(), path, false, 0.0));
-            }
+        for (icon, label, path) in &self.places {
+            col = col.push(self.side_item(icon, (*label).to_string(), path.clone(), false, 0.0));
         }
         // Files trashed on another drive stay in that drive's own trash.
         for t in &self.trashes {
@@ -941,10 +929,10 @@ impl App {
                 .into()
         });
         let l = &loaded.listing;
-        let thumbs = &self.thumbs;
         let grid = pane.grid();
+        let dir_thumbs = if grid { self.thumbs.dir_map(&l.dir) } else { None };
         let thumb: Box<dyn Fn(usize) -> Option<iced::advanced::image::Handle> + 'a> =
-            Box::new(move |i: usize| if grid { thumbs.get(&l.path(i)) } else { None });
+            Box::new(move |i: usize| dir_thumbs.and_then(|m| m.get(l.name(i)).cloned()));
         let id = pane.id;
         FileList::new(
             file_list::Model {
