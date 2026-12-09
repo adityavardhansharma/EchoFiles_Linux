@@ -452,7 +452,9 @@ impl Sink for Streamer {
             None => n,
         };
         if self.count_only || keep == 0 || self.broken.load(Ordering::Relaxed) {
-            std::mem::forget(hits);
+            if !self.served {
+                std::mem::forget(hits);
+            }
             return;
         }
         let mut buf = Vec::with_capacity(keep * 64);
