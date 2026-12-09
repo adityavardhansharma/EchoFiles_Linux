@@ -65,6 +65,16 @@ impl Device {
     pub fn echoconnect(&self) -> bool {
         self.sends.iter().any(|t| t.starts_with("echofiles."))
     }
+
+    /// Whether this peer is another desktop/laptop running EchoFiles (P2P mode).
+    pub fn is_laptop(&self) -> bool {
+        matches!(self.kind.as_str(), "laptop" | "desktop")
+    }
+
+    /// Whether the active LAN link is running over a local USB tunnel (`127.0.0.1`).
+    pub fn is_usb(&self) -> bool {
+        self.lan && self.ip.is_loopback()
+    }
 }
 
 /// A notification shown on the phone.

@@ -129,8 +129,9 @@ impl Role {
     }
     fn accepts(self) -> Vec<&'static str> {
         match self {
-            Role::Laptop => Role::Phone.sends(),
-            Role::Phone => Role::Laptop.sends(),
+            // Laptops accept both Phone replies and peer Laptop/Desktop P2P sharing packets.
+            Role::Laptop => [BOTH_SEND, PHONE_ONLY].concat(),
+            Role::Phone => [BOTH_SEND, LAPTOP_ONLY].concat(),
         }
     }
 }
@@ -492,7 +493,8 @@ impl Inner {
         let link = ls
             .iter()
             .filter(allowed)
-            .find(|l| l.via == Via::Lan)
+            .find(|l| l.via == Via::Lan && l.device.ip.is_loopback())
+            .or_else(|| ls.iter().filter(allowed).find(|l| l.via == Via::Lan))
             .or_else(|| ls.iter().filter(allowed).find(|l| l.via == Via::Bluetooth && bluetooth_ok(kind)));
         let ok = link.is_some_and(|l| {
             let sent = l.tx.try_send(bytes).is_ok();
@@ -1190,7 +1192,7 @@ fn run_link<S: Sock>(
             generation,
             via,
         });
-        ls.sort_by_key(|l| l.via != Via::Lan);
+        ls.sort_by_key(|l| (l.via != Via::Lan, !l.device.ip.is_loopback()));
         drop(links);
         trace(&format!("link {} {:?} {} paired={}", short(&d.id), via, d.name, d.paired));
         if let Some(full) = inner.device(&d.id) {
