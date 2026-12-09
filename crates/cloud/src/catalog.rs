@@ -315,19 +315,44 @@ pub fn write_base(account: &str, c: &Catalog) -> io::Result<()> {
     write_base_to(&base, &paths::delta(account), c)
 }
 
+#[derive(serde::Serialize)]
+struct WireEntry<'a> {
+    i: &'a str,
+    p: &'a str,
+    path: &'a str,
+    d: bool,
+    s: i64,
+    m: i64,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    t: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    h: &'a str,
+}
+
 pub fn write_base_to(base: &Path, delta: &Path, c: &Catalog) -> io::Result<()> {
     if let Some(dir) = base.parent() {
         paths::private_dir(dir)?;
     }
-    let tmp = base.with_extension("jsonl.tmp");
+    let tmp = base.with_extension(format!("jsonl.{}.tmp", std::process::id()));
     {
         let f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-        let mut w = io::BufWriter::new(f);
+        let mut w = io::BufWriter::with_capacity(64 * 1024, f);
         for e in c.entries() {
-            serde_json::to_writer(&mut w, &e.to_json())?;
+            let wire = WireEntry {
+                i: &e.id,
+                p: &e.parent,
+                path: &e.path,
+                d: e.dir,
+                s: e.size,
+                m: e.modified,
+                t: &e.mime,
+                h: &e.md5,
+            };
+            serde_json::to_writer(&mut w, &wire)?;
             w.write_all(b"\n")?;
         }
         w.flush()?;
+        w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     }
     std::fs::rename(&tmp, base)?;
     let _ = std::fs::remove_file(delta);
