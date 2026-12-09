@@ -1,0 +1,66 @@
+   Compiling rustix v1.1.5
+   Compiling bitflags v2.13.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling crossbeam-utils v0.8.23
+   Compiling quote v1.0.47
+   Compiling cfg-if v1.0.5
+   Compiling anstyle v1.0.14
+   Compiling clap_lex v1.1.1
+   Compiling libc v0.2.189
+   Compiling once_cell v1.21.4
+   Compiling either v1.18.0
+   Compiling fastrand v2.5.0
+   Compiling regex-lite v0.1.9
+   Compiling condtype v1.3.0
+   Compiling syn v2.0.119
+   Compiling crossbeam-epoch v0.9.21
+   Compiling crossbeam-deque v0.8.8
+   Compiling getrandom v0.4.3
+   Compiling rayon-core v1.13.0
+   Compiling rayon v1.12.0
+   Compiling tempfile v3.27.0
+   Compiling terminal_size v0.4.4
+   Compiling clap_builder v4.6.7
+   Compiling echofiles-core v0.1.0 (/tmp/ef-main/crates/core)
+   Compiling divan-macros v0.1.21
+   Compiling clap v4.6.7
+   Compiling divan v0.1.21
+    Finished `bench` profile [optimized] target(s) in 16.20s
+     Running unittests src/lib.rs (target/release/deps/ef_core-067af5f50f4c78d3)
+
+running 13 tests
+test fmt::tests::counts ... ignored
+test fmt::tests::sizes ... ignored
+test listing::tests::lists_names_kinds_and_sizes ... ignored
+test ops::tests::copy_with_conflicts_and_undo ... ignored
+test ops::tests::move_and_undo ... ignored
+test ops::tests::names ... ignored
+test ops::tests::rename_refuses_to_clobber ... ignored
+test ops::tests::unique_names ... ignored
+test sort::tests::leading_zeros_tie ... ignored
+test sort::tests::natural_order ... ignored
+test sort::tests::size_order_is_transitive_with_folders_mixed_in ... ignored
+test trash::tests::encodes_and_decodes_paths ... ignored
+test trash::tests::trashes_and_restores ... ignored
+
+test result: ok. 0 passed; 0 failed; 13 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/mkcorpus.rs (target/release/deps/mkcorpus-56e632bccf032d84)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running benches/listing.rs (target/release/deps/listing-994e2afae4ea2bf4)
+Timer precision: 838 ns
+listing          fastest       │ slowest       │ median        │ mean          │ samples │ iters
+├─ full_listing                │               │               │               │         │
+│  ├─ d10k       4.801 ms      │ 93.96 ms      │ 7.066 ms      │ 8.341 ms      │ 100     │ 100
+│  ╰─ d100k      35.3 ms       │ 183.6 ms      │ 39.27 ms      │ 41.46 ms      │ 100     │ 100
+├─ names_only                  │               │               │               │         │
+│  ├─ d10k       2.038 ms      │ 2.321 ms      │ 2.059 ms      │ 2.073 ms      │ 100     │ 100
+│  ╰─ d100k      23.48 ms      │ 66.53 ms      │ 23.82 ms      │ 25.69 ms      │ 100     │ 100
+╰─ sort_by_name                │               │               │               │         │
+   ├─ d10k       1.738 ms      │ 2.556 ms      │ 2.056 ms      │ 2.069 ms      │ 100     │ 100
+   ╰─ d100k      7.025 ms      │ 13.8 ms       │ 7.804 ms      │ 7.984 ms      │ 100     │ 100
+

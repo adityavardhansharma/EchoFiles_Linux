@@ -1,0 +1,12 @@
+{"test": "delete", "app": "EchoFiles", "n": 10000, "round": 0, "gone_ms": 345.6530109979212, "settled_ms": 361.70181399938883, "cpu_ms": 320.0}
+{"test": "delete", "app": "Strata", "n": 10000, "round": 0, "gone_ms": 508.060371997999, "settled_ms": 1021.2733019943698, "cpu_ms": 1200.0}
+{"test": "delete", "app": "Strata", "n": 10000, "round": 1, "gone_ms": 509.66382100159535, "settled_ms": 1085.863739004708, "cpu_ms": 1170.0}
+{"test": "delete", "app": "EchoFiles", "n": 10000, "round": 1, "gone_ms": 347.4279059955734, "settled_ms": 360.66676499467576, "cpu_ms": 320.0}
+{"test": "delete", "app": "EchoFiles", "n": 10000, "round": 2, "gone_ms": 366.72704399825307, "settled_ms": 381.39725499786437, "cpu_ms": 330.0}
+{"test": "delete", "app": "Strata", "n": 10000, "round": 2, "gone_ms": 512.9409990040585, "settled_ms": 1066.1098630007473, "cpu_ms": 1160.0}
+{"test": "delete", "app": "EchoFiles", "n": 100000, "round": 0, "gone_ms": 3064.0672049921704, "settled_ms": 3071.0302889929153, "cpu_ms": 2990.0}
+{"test": "delete", "app": "Strata", "n": 100000, "round": 0, "gone_ms": 2557.301014996483, "settled_ms": 7135.7343979907455, "cpu_ms": 10770.0}
+{"test": "delete", "app": "Strata", "n": 100000, "round": 1, "gone_ms": 2584.8599760065554, "settled_ms": 7508.227539001382, "cpu_ms": 10420.0}
+{"test": "delete", "app": "EchoFiles", "n": 100000, "round": 1, "gone_ms": 3086.3538069970673, "settled_ms": 3099.450577996322, "cpu_ms": 3030.0}
+{"test": "delete", "app": "EchoFiles", "n": 100000, "round": 2, "gone_ms": 3002.286057002493, "settled_ms": 3014.11764700606, "cpu_ms": 2930.0}
+{"test": "delete", "app": "Strata", "n": 100000, "round": 2, "gone_ms": 2605.4623599920888, "settled_ms": 7632.585447005113, "cpu_ms": 10500.0}

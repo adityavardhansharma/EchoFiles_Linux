@@ -1,0 +1,39 @@
+    Finished `bench` profile [optimized] target(s) in 0.15s
+     Running unittests src/lib.rs (target/release/deps/ef_core-067af5f50f4c78d3)
+
+running 13 tests
+test fmt::tests::counts ... ignored
+test fmt::tests::sizes ... ignored
+test listing::tests::lists_names_kinds_and_sizes ... ignored
+test ops::tests::copy_with_conflicts_and_undo ... ignored
+test ops::tests::move_and_undo ... ignored
+test ops::tests::names ... ignored
+test ops::tests::rename_refuses_to_clobber ... ignored
+test ops::tests::unique_names ... ignored
+test sort::tests::leading_zeros_tie ... ignored
+test sort::tests::natural_order ... ignored
+test sort::tests::size_order_is_transitive_with_folders_mixed_in ... ignored
+test trash::tests::encodes_and_decodes_paths ... ignored
+test trash::tests::trashes_and_restores ... ignored
+
+test result: ok. 0 passed; 0 failed; 13 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/mkcorpus.rs (target/release/deps/mkcorpus-56e632bccf032d84)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running benches/listing.rs (target/release/deps/listing-994e2afae4ea2bf4)
+Timer precision: 838 ns
+listing          fastest       │ slowest       │ median        │ mean          │ samples │ iters
+├─ full_listing                │               │               │               │         │
+│  ├─ d10k       5.431 ms      │ 11.45 ms      │ 7.168 ms      │ 7.383 ms      │ 100     │ 100
+│  ╰─ d100k      36.74 ms      │ 42.75 ms      │ 37.97 ms      │ 38.33 ms      │ 100     │ 100
+├─ names_only                  │               │               │               │         │
+│  ├─ d10k       2.032 ms      │ 2.684 ms      │ 2.046 ms      │ 2.055 ms      │ 100     │ 100
+│  ╰─ d100k      23.85 ms      │ 24.2 ms       │ 23.97 ms      │ 23.97 ms      │ 100     │ 100
+╰─ sort_by_name                │               │               │               │         │
+   ├─ d10k       1.508 ms      │ 2.205 ms      │ 1.743 ms      │ 1.753 ms      │ 100     │ 100
+   ╰─ d100k      5.864 ms      │ 11.39 ms      │ 6.633 ms      │ 6.922 ms      │ 100     │ 100
+

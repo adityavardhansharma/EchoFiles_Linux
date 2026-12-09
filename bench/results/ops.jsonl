@@ -1,0 +1,504 @@
+{"test": "copy_files", "variant": "main", "n": 1, "rep": 0, "ns": 32540586, "plan_ns": 83249, "execute_ns": 32457337, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1, "rep": 0, "ns": 12523190, "plan_ns": 114887, "execute_ns": 12408303, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1, "rep": 0, "ns": 85666439, "durable_ns": 104936754, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1, "rep": 1, "ns": 45882373, "plan_ns": 92957, "execute_ns": 45789416, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1, "rep": 1, "ns": 12856886, "plan_ns": 73541, "execute_ns": 12783345, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1, "rep": 1, "ns": 86779483, "durable_ns": 111065164, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1, "rep": 2, "ns": 33726684, "plan_ns": 138005, "execute_ns": 33588679, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1, "rep": 2, "ns": 13590209, "plan_ns": 110697, "execute_ns": 13479512, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1, "rep": 2, "ns": 83103792, "durable_ns": 109403805, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1, "rep": 3, "ns": 21863552, "plan_ns": 74310, "execute_ns": 21789242, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1, "rep": 3, "ns": 3963711, "plan_ns": 79827, "execute_ns": 3883884, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1, "rep": 3, "ns": 74115425, "durable_ns": 104969509, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1, "rep": 4, "ns": 18277815, "plan_ns": 73262, "execute_ns": 18204553, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1, "rep": 4, "ns": 4857178, "plan_ns": 83459, "execute_ns": 4773719, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1, "rep": 4, "ns": 69991639, "durable_ns": 85491908, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1, "rep": 5, "ns": 22149059, "plan_ns": 115376, "execute_ns": 22033683, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1, "rep": 5, "ns": 5026051, "plan_ns": 119636, "execute_ns": 4906415, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1, "rep": 5, "ns": 62304954, "durable_ns": 153849356, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1, "rep": 6, "ns": 32326038, "plan_ns": 102177, "execute_ns": 32223861, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1, "rep": 6, "ns": 4955024, "plan_ns": 111535, "execute_ns": 4843489, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1, "rep": 6, "ns": 73678225, "durable_ns": 97174572, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1000, "rep": 0, "ns": 12658292194, "plan_ns": 19401335, "execute_ns": 12638890859, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1000, "rep": 0, "ns": 162883957, "plan_ns": 16290652, "execute_ns": 146593305, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 206933724, "durable_ns": 248035954, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1000, "rep": 1, "ns": 12485316603, "plan_ns": 16299661, "execute_ns": 12469016942, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1000, "rep": 1, "ns": 166624529, "plan_ns": 15358354, "execute_ns": 151266175, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1000, "rep": 1, "ns": 217204148, "durable_ns": 255290258, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1000, "rep": 2, "ns": 12458936972, "plan_ns": 21065907, "execute_ns": 12437871065, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1000, "rep": 2, "ns": 156426181, "plan_ns": 15206033, "execute_ns": 141220148, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1000, "rep": 2, "ns": 221909284, "durable_ns": 246983043, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1000, "rep": 3, "ns": 12499368804, "plan_ns": 20418907, "execute_ns": 12478949897, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1000, "rep": 3, "ns": 163243634, "plan_ns": 15061812, "execute_ns": 148181822, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1000, "rep": 3, "ns": 226581456, "durable_ns": 265809454, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1000, "rep": 4, "ns": 12627165172, "plan_ns": 15928041, "execute_ns": 12611237131, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 1000, "rep": 4, "ns": 163918362, "plan_ns": 15243887, "execute_ns": 148674475, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1000, "rep": 4, "ns": 212139055, "durable_ns": 258618772, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 10000, "rep": 0, "ns": 132255897995, "plan_ns": 147968041, "execute_ns": 132107929954, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 10000, "rep": 0, "ns": 1494390995, "plan_ns": 149515631, "execute_ns": 1344875364, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 1526318942, "durable_ns": 1646994191, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 10000, "rep": 1, "ns": 132456922165, "plan_ns": 148587524, "execute_ns": 132308334641, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 10000, "rep": 1, "ns": 1444197103, "plan_ns": 150497583, "execute_ns": 1293699520, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 10000, "rep": 1, "ns": 1545611046, "durable_ns": 1610607153, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 10000, "rep": 2, "ns": 129832812226, "plan_ns": 150010029, "execute_ns": 129682802197, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "copy_files", "variant": "branch", "n": 10000, "rep": 2, "ns": 1578259117, "plan_ns": 153046752, "execute_ns": 1425212365, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 10000, "rep": 2, "ns": 1549495909, "durable_ns": 1656221271, "check": "ok"}
+{"test": "copy_files", "variant": "main", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 13225589799500, "why": "projected 13,226 s from 10,000 files (cap 1200 s)"}
+{"test": "copy_files", "variant": "branch", "n": 1000000, "rep": 0, "ns": 105739799056, "plan_ns": 11382633341, "execute_ns": 94357165715, "errors": 0, "synced": true, "done": 1000000, "check": "ok"}
+{"test": "copy_files", "variant": "nautilus", "n": 1000000, "rep": 0, "failed": true, "stderr": "Previewer'\nTraceback (most recent call last):\n  File \"/home/adityavardhansharma/Projects/EchoFiles_Linux/bench/nautilus_op.py\", line 219, in <module>\n    out[\"ns\"] = run(proxy, \"CopyURIs\" if OP.startswith(\"copy\") else \"MoveURIs\", \"(assa{sv})\", copy_args(sources, dest), 1)\n                ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/adityavardhansharma/Projects/EchoFiles_Linux/bench/nautilus_op.py\", line 157, in run\n    proxy.call_sync(method, GLib.Variant(sig, args), 0, FOREVER, None)\n    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ngi.repository.GLib.GError: g-io-error-quark: The connection is closed (18)\nA connection to the bus can't be made\n/bin/sh: line 1: kill: (229922) - No such process\n", "check": "src=1000000 dst=0, expected (1000000, 1000000)"}
+{"test": "copy_folder", "variant": "main", "n": 1, "rep": 0, "ns": 31726387, "plan_ns": 3065465, "execute_ns": 28660922, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1, "rep": 0, "ns": 9778045, "plan_ns": 1945468, "execute_ns": 7832577, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1, "rep": 0, "ns": 48338816, "durable_ns": 65937704, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1, "rep": 1, "ns": 28945033, "plan_ns": 1517821, "execute_ns": 27427212, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1, "rep": 1, "ns": 7634850, "plan_ns": 1832951, "execute_ns": 5801899, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1, "rep": 1, "ns": 67651204, "durable_ns": 88259467, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1, "rep": 2, "ns": 28143860, "plan_ns": 1800474, "execute_ns": 26343386, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1, "rep": 2, "ns": 8773772, "plan_ns": 2593746, "execute_ns": 6180026, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1, "rep": 2, "ns": 69189048, "durable_ns": 89066472, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1, "rep": 3, "ns": 31475064, "plan_ns": 2192709, "execute_ns": 29282355, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1, "rep": 3, "ns": 11314154, "plan_ns": 3036547, "execute_ns": 8277607, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1, "rep": 3, "ns": 73534075, "durable_ns": 99001346, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1, "rep": 4, "ns": 29315872, "plan_ns": 2248513, "execute_ns": 27067359, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1, "rep": 4, "ns": 13783158, "plan_ns": 2656603, "execute_ns": 11126555, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1, "rep": 4, "ns": 87131427, "durable_ns": 105838696, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1, "rep": 5, "ns": 33894878, "plan_ns": 3191735, "execute_ns": 30703143, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1, "rep": 5, "ns": 8155726, "plan_ns": 2262550, "execute_ns": 5893176, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1, "rep": 5, "ns": 88210538, "durable_ns": 113296731, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1, "rep": 6, "ns": 26101210, "plan_ns": 1692076, "execute_ns": 24409134, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1, "rep": 6, "ns": 9703574, "plan_ns": 2756615, "execute_ns": 6946959, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1, "rep": 6, "ns": 79738259, "durable_ns": 107044600, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1000, "rep": 0, "ns": 123192934, "plan_ns": 7774730, "execute_ns": 115418204, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1000, "rep": 0, "ns": 98938790, "plan_ns": 4277506, "execute_ns": 94661284, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 211619855, "durable_ns": 237266170, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1000, "rep": 1, "ns": 121981964, "plan_ns": 5992906, "execute_ns": 115989058, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1000, "rep": 1, "ns": 111850959, "plan_ns": 8126385, "execute_ns": 103724574, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1000, "rep": 1, "ns": 229090886, "durable_ns": 259807479, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1000, "rep": 2, "ns": 117618026, "plan_ns": 6250204, "execute_ns": 111367822, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1000, "rep": 2, "ns": 95428090, "plan_ns": 7658158, "execute_ns": 87769932, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1000, "rep": 2, "ns": 245766401, "durable_ns": 279828928, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1000, "rep": 3, "ns": 129712816, "plan_ns": 7235749, "execute_ns": 122477067, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1000, "rep": 3, "ns": 99054909, "plan_ns": 4466076, "execute_ns": 94588833, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1000, "rep": 3, "ns": 212918644, "durable_ns": 237166269, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1000, "rep": 4, "ns": 109794340, "plan_ns": 6891284, "execute_ns": 102903056, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1000, "rep": 4, "ns": 101016122, "plan_ns": 6643902, "execute_ns": 94372220, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1000, "rep": 4, "ns": 222623113, "durable_ns": 253336254, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 10000, "rep": 0, "ns": 850821701, "plan_ns": 13355057, "execute_ns": 837466644, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 10000, "rep": 0, "ns": 831362183, "plan_ns": 12506890, "execute_ns": 818855293, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 1477571992, "durable_ns": 1553628195, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 10000, "rep": 1, "ns": 855785720, "plan_ns": 12361820, "execute_ns": 843423900, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 10000, "rep": 1, "ns": 831158445, "plan_ns": 17647420, "execute_ns": 813511025, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 10000, "rep": 1, "ns": 1482495427, "durable_ns": 1556895062, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 10000, "rep": 2, "ns": 823271936, "plan_ns": 12943391, "execute_ns": 810328545, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 10000, "rep": 2, "ns": 837022900, "plan_ns": 12546266, "execute_ns": 824476634, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 10000, "rep": 2, "ns": 1497150835, "durable_ns": 1600680890, "check": "ok"}
+{"test": "copy_folder", "variant": "main", "n": 1000000, "rep": 0, "ns": 63250709063, "plan_ns": 761314802, "execute_ns": 62489394261, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "branch", "n": 1000000, "rep": 0, "ns": 61310334857, "plan_ns": 814202364, "execute_ns": 60496132493, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "copy_folder", "variant": "nautilus", "n": 1000000, "rep": 0, "ns": 97101529079, "durable_ns": 97438788906, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1, "rep": 0, "ns": 11206247, "plan_ns": 31708, "execute_ns": 11174539, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1, "rep": 0, "ns": 6158187, "plan_ns": 129276, "execute_ns": 6028911, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1, "rep": 0, "ns": 47652163, "durable_ns": 67009798, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1, "rep": 1, "ns": 7968124, "plan_ns": 33873, "execute_ns": 7934251, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1, "rep": 1, "ns": 4025722, "plan_ns": 81574, "execute_ns": 3944148, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1, "rep": 1, "ns": 45775523, "durable_ns": 55716943, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1, "rep": 2, "ns": 7739882, "plan_ns": 61949, "execute_ns": 7677933, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1, "rep": 2, "ns": 4372763, "plan_ns": 44698, "execute_ns": 4328065, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1, "rep": 2, "ns": 47879768, "durable_ns": 108928390, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1, "rep": 3, "ns": 11006429, "plan_ns": 64394, "execute_ns": 10942035, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1, "rep": 3, "ns": 5784046, "plan_ns": 113073, "execute_ns": 5670973, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1, "rep": 3, "ns": 49189637, "durable_ns": 57526312, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1, "rep": 4, "ns": 9621545, "plan_ns": 32756, "execute_ns": 9588789, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1, "rep": 4, "ns": 5268128, "plan_ns": 102178, "execute_ns": 5165950, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1, "rep": 4, "ns": 52341501, "durable_ns": 62680106, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1, "rep": 5, "ns": 9290635, "plan_ns": 34292, "execute_ns": 9256343, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1, "rep": 5, "ns": 6257149, "plan_ns": 99523, "execute_ns": 6157626, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1, "rep": 5, "ns": 58520145, "durable_ns": 75519232, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1, "rep": 6, "ns": 18087074, "plan_ns": 73613, "execute_ns": 18013461, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1, "rep": 6, "ns": 5251924, "plan_ns": 98616, "execute_ns": 5153308, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1, "rep": 6, "ns": 58482845, "durable_ns": 67141137, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1000, "rep": 0, "ns": 5991594961, "plan_ns": 9725746, "execute_ns": 5981869215, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1000, "rep": 0, "ns": 75266390, "plan_ns": 17352271, "execute_ns": 57914119, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 2776286836, "durable_ns": 2832531328, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1000, "rep": 1, "ns": 5926585675, "plan_ns": 9603032, "execute_ns": 5916982643, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1000, "rep": 1, "ns": 80134451, "plan_ns": 18848826, "execute_ns": 61285625, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1000, "rep": 1, "ns": 2446126643, "durable_ns": 2505718964, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1000, "rep": 2, "ns": 5973459966, "plan_ns": 9524389, "execute_ns": 5963935577, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1000, "rep": 2, "ns": 61055766, "plan_ns": 9604217, "execute_ns": 51451549, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1000, "rep": 2, "ns": 2965509272, "durable_ns": 3071934529, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1000, "rep": 3, "ns": 5866341463, "plan_ns": 9493937, "execute_ns": 5856847526, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1000, "rep": 3, "ns": 68498108, "plan_ns": 9544572, "execute_ns": 58953536, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1000, "rep": 3, "ns": 2492239081, "durable_ns": 2523387707, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1000, "rep": 4, "ns": 6049666121, "plan_ns": 9478291, "execute_ns": 6040187830, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 1000, "rep": 4, "ns": 67665447, "plan_ns": 9691026, "execute_ns": 57974421, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1000, "rep": 4, "ns": 2447866447, "durable_ns": 2507984013, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 10000, "rep": 0, "ns": 61421203027, "plan_ns": 93034141, "execute_ns": 61328168886, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 10000, "rep": 0, "ns": 628403368, "plan_ns": 93098265, "execute_ns": 535305103, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 29115732331, "durable_ns": 29285375058, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 10000, "rep": 1, "ns": 61007167047, "plan_ns": 94161563, "execute_ns": 60913005484, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 10000, "rep": 1, "ns": 618135680, "plan_ns": 93130588, "execute_ns": 525005092, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 10000, "rep": 1, "ns": 29947974263, "durable_ns": 30031311223, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 10000, "rep": 2, "ns": 61141327810, "plan_ns": 96065632, "execute_ns": 61045262178, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "move_files", "variant": "branch", "n": 10000, "rep": 2, "ns": 622654080, "plan_ns": 93192958, "execute_ns": 529461122, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 10000, "rep": 2, "ns": 32885538724, "durable_ns": 32929727842, "check": "ok"}
+{"test": "move_files", "variant": "main", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 6114132781000, "why": "projected 6,114 s from 10,000 files (cap 1200 s)"}
+{"test": "move_files", "variant": "branch", "n": 1000000, "rep": 0, "ns": 91032855052, "plan_ns": 11419239758, "execute_ns": 79613615294, "errors": 0, "synced": true, "done": 1000000, "check": "ok"}
+{"test": "move_files", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 2994797426300, "why": "projected 2,995 s from 10,000 files (cap 1200 s)"}
+{"test": "move_files_xfs", "variant": "main", "n": 1, "rep": 0, "ns": 486861, "plan_ns": 78152, "execute_ns": 408709, "errors": 1, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1-main-0/src/report_0000000.pdf: Not a directory (os error 20)", "check": "src=1 dst=0, expected (0, 1)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1, "rep": 0, "ns": 375395, "plan_ns": 53358, "execute_ns": 322037, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1, "rep": 0, "ns": 57245776, "durable_ns": 57288658, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1, "rep": 1, "ns": 129136, "plan_ns": 35689, "execute_ns": 93447, "errors": 1, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1-main-1/src/report_0000000.pdf: Not a directory (os error 20)", "check": "src=1 dst=0, expected (0, 1)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1, "rep": 1, "ns": 398163, "plan_ns": 48959, "execute_ns": 349204, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1, "rep": 1, "ns": 48381140, "durable_ns": 48424651, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1, "rep": 2, "ns": 134862, "plan_ns": 33803, "execute_ns": 101059, "errors": 1, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1-main-2/src/report_0000000.pdf: Not a directory (os error 20)", "check": "src=1 dst=0, expected (0, 1)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1, "rep": 2, "ns": 845075, "plan_ns": 100571, "execute_ns": 744504, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1, "rep": 2, "ns": 59611636, "durable_ns": 59649350, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1, "rep": 3, "ns": 313445, "plan_ns": 107345, "execute_ns": 206100, "errors": 1, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1-main-3/src/report_0000000.pdf: Not a directory (os error 20)", "check": "src=1 dst=0, expected (0, 1)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1, "rep": 3, "ns": 834180, "plan_ns": 108323, "execute_ns": 725857, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1, "rep": 3, "ns": 60735934, "durable_ns": 60775603, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1, "rep": 4, "ns": 137936, "plan_ns": 37784, "execute_ns": 100152, "errors": 1, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1-main-4/src/report_0000000.pdf: Not a directory (os error 20)", "check": "src=1 dst=0, expected (0, 1)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1, "rep": 4, "ns": 683323, "plan_ns": 82482, "execute_ns": 600841, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1, "rep": 4, "ns": 52255703, "durable_ns": 52312065, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1, "rep": 5, "ns": 153091, "plan_ns": 37574, "execute_ns": 115517, "errors": 1, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1-main-5/src/report_0000000.pdf: Not a directory (os error 20)", "check": "src=1 dst=0, expected (0, 1)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1, "rep": 5, "ns": 595255, "plan_ns": 89257, "execute_ns": 505998, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1, "rep": 5, "ns": 51793844, "durable_ns": 51904612, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1, "rep": 6, "ns": 146875, "plan_ns": 33943, "execute_ns": 112932, "errors": 1, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1-main-6/src/report_0000000.pdf: Not a directory (os error 20)", "check": "src=1 dst=0, expected (0, 1)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1, "rep": 6, "ns": 624867, "plan_ns": 86743, "execute_ns": 538124, "errors": 0, "synced": true, "done": 1, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1, "rep": 6, "ns": 52163860, "durable_ns": 52199619, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1000, "rep": 0, "ns": 40327494, "plan_ns": 9826203, "execute_ns": 30501291, "errors": 1000, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)", "check": "src=1000 dst=0, expected (0, 1000)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1000, "rep": 0, "ns": 183036586, "plan_ns": 18258939, "execute_ns": 164777647, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 2380282344, "durable_ns": 2380328509, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1000, "rep": 1, "ns": 48205622, "plan_ns": 17567793, "execute_ns": 30637829, "errors": 1000, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1000-main-1/src/backup_0000008.pdf: Not a directory (os error 20)", "check": "src=1000 dst=0, expected (0, 1000)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1000, "rep": 1, "ns": 172888341, "plan_ns": 9646921, "execute_ns": 163241420, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1000, "rep": 1, "ns": 2280136485, "durable_ns": 2280219456, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1000, "rep": 2, "ns": 39821213, "plan_ns": 9864684, "execute_ns": 29956529, "errors": 1000, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1000-main-2/src/backup_0000008.pdf: Not a directory (os error 20)", "check": "src=1000 dst=0, expected (0, 1000)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1000, "rep": 2, "ns": 175496337, "plan_ns": 9837517, "execute_ns": 165658820, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1000, "rep": 2, "ns": 2339891415, "durable_ns": 2339955249, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1000, "rep": 3, "ns": 47614065, "plan_ns": 16260020, "execute_ns": 31354045, "errors": 1000, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1000-main-3/src/backup_0000008.pdf: Not a directory (os error 20)", "check": "src=1000 dst=0, expected (0, 1000)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1000, "rep": 3, "ns": 169427152, "plan_ns": 9702444, "execute_ns": 159724708, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1000, "rep": 3, "ns": 2632856714, "durable_ns": 2632918663, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1000, "rep": 4, "ns": 43608266, "plan_ns": 9733942, "execute_ns": 33874324, "errors": 1000, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1000-main-4/src/backup_0000008.pdf: Not a directory (os error 20)", "check": "src=1000 dst=0, expected (0, 1000)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1000, "rep": 4, "ns": 174435999, "plan_ns": 9848132, "execute_ns": 164587867, "errors": 0, "synced": true, "done": 1000, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1000, "rep": 4, "ns": 2440921420, "durable_ns": 2441024575, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 10000, "rep": 0, "ns": 398159507, "plan_ns": 99374162, "execute_ns": 298785345, "errors": 10000, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-10000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)", "check": "src=10000 dst=0, expected (0, 10000)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 10000, "rep": 0, "ns": 1792447291, "plan_ns": 99257736, "execute_ns": 1693189555, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 25311952399, "durable_ns": 25312076576, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 10000, "rep": 1, "ns": 399492301, "plan_ns": 99006856, "execute_ns": 300485445, "errors": 10000, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-10000-main-1/src/backup_0000008.pdf: Not a directory (os error 20)", "check": "src=10000 dst=0, expected (0, 10000)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 10000, "rep": 1, "ns": 1755442823, "plan_ns": 99730687, "execute_ns": 1655712136, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 10000, "rep": 1, "ns": 24930338871, "durable_ns": 24930422890, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 10000, "rep": 2, "ns": 395625929, "plan_ns": 98023344, "execute_ns": 297602585, "errors": 10000, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-10000-main-2/src/backup_0000008.pdf: Not a directory (os error 20)", "check": "src=10000 dst=0, expected (0, 10000)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 10000, "rep": 2, "ns": 1741189969, "plan_ns": 98258009, "execute_ns": 1642931960, "errors": 0, "synced": true, "done": 10000, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 10000, "rep": 2, "ns": 25170897823, "durable_ns": 25170965499, "check": "ok"}
+{"test": "move_files_xfs", "variant": "main", "n": 1000000, "rep": 0, "ns": 40568925151, "plan_ns": 10118782779, "execute_ns": 30450142372, "errors": 1000000, "synced": true, "done": 0, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1000000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)", "check": "src=1000000 dst=0, expected (0, 1000000)"}
+{"test": "move_files_xfs", "variant": "branch", "n": 1000000, "rep": 0, "ns": 192057431700, "plan_ns": 10226343231, "execute_ns": 181831088469, "errors": 0, "synced": true, "done": 1000000, "check": "ok"}
+{"test": "move_files_xfs", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 2517089782300, "why": "projected 2,517 s from 10,000 files (cap 1200 s)"}
+{"test": "merge_replace", "variant": "main", "n": 1, "rep": 0, "ns": 14573298, "plan_ns": 1902687, "execute_ns": 12670611, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1, "rep": 0, "ns": 10953632, "plan_ns": 1238915, "execute_ns": 9714717, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1, "rep": 0, "ns": 13377986093, "durable_ns": 13507823311, "dialogs": 2, "dialog_ns": 257129180, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1, "rep": 1, "ns": 14758234, "plan_ns": 1789473, "execute_ns": 12968761, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1, "rep": 1, "ns": 7849813, "plan_ns": 2425658, "execute_ns": 5424155, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1, "rep": 1, "ns": 1692722857, "durable_ns": 1742215124, "dialogs": 2, "dialog_ns": 424051076, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1, "rep": 2, "ns": 22771474, "plan_ns": 2393461, "execute_ns": 20378013, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1, "rep": 2, "ns": 7937254, "plan_ns": 2637627, "execute_ns": 5299627, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1, "rep": 2, "ns": 1618761752, "durable_ns": 1671733926, "dialogs": 2, "dialog_ns": 368977476, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1, "rep": 3, "ns": 16007484, "plan_ns": 2816909, "execute_ns": 13190575, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1, "rep": 3, "ns": 7649366, "plan_ns": 1316787, "execute_ns": 6332579, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1, "rep": 3, "ns": 1558207882, "durable_ns": 1609190274, "dialogs": 2, "dialog_ns": 376609210, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1, "rep": 4, "ns": 15190129, "plan_ns": 2914267, "execute_ns": 12275862, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1, "rep": 4, "ns": 11904656, "plan_ns": 2523645, "execute_ns": 9381011, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1, "rep": 4, "ns": 15807540002, "durable_ns": 16026130526, "dialogs": 2, "dialog_ns": 404671991, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1, "rep": 5, "ns": 15273168, "plan_ns": 2714102, "execute_ns": 12559066, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1, "rep": 5, "ns": 8244902, "plan_ns": 2664794, "execute_ns": 5580108, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1, "rep": 5, "ns": 1676058056, "durable_ns": 1737041768, "dialogs": 2, "dialog_ns": 415973643, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1, "rep": 6, "ns": 14809419, "plan_ns": 2785548, "execute_ns": 12023871, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1, "rep": 6, "ns": 12868530, "plan_ns": 1848069, "execute_ns": 11020461, "errors": 0, "synced": true, "done": 1, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1, "rep": 6, "ns": 1689666481, "durable_ns": 1723707528, "dialogs": 2, "dialog_ns": 437371569, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1000, "rep": 0, "ns": 12549876183, "plan_ns": 7483211, "execute_ns": 12542392972, "errors": 0, "synced": true, "done": 1000, "leftover_recovery_entries": 1000, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1000, "rep": 0, "ns": 1474435742, "plan_ns": 5224125, "execute_ns": 1469211617, "errors": 0, "synced": true, "done": 1000, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 4451225177, "durable_ns": 4523833453, "dialogs": 2, "dialog_ns": 427671146, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1000, "rep": 1, "ns": 12544993009, "plan_ns": 7336123, "execute_ns": 12537656886, "errors": 0, "synced": true, "done": 1000, "leftover_recovery_entries": 1000, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1000, "rep": 1, "ns": 1475182314, "plan_ns": 5539037, "execute_ns": 1469643277, "errors": 0, "synced": true, "done": 1000, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1000, "rep": 1, "ns": 19736220592, "durable_ns": 19831794793, "dialogs": 2, "dialog_ns": 480448683, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1000, "rep": 2, "ns": 12578607578, "plan_ns": 6942564, "execute_ns": 12571665014, "errors": 0, "synced": true, "done": 1000, "leftover_recovery_entries": 1000, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1000, "rep": 2, "ns": 1478755164, "plan_ns": 3489057, "execute_ns": 1475266107, "errors": 0, "synced": true, "done": 1000, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1000, "rep": 2, "ns": 4370384833, "durable_ns": 4528918121, "dialogs": 2, "dialog_ns": 358026491, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1000, "rep": 3, "ns": 12677479941, "plan_ns": 6283612, "execute_ns": 12671196329, "errors": 0, "synced": true, "done": 1000, "leftover_recovery_entries": 1000, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1000, "rep": 3, "ns": 1473492081, "plan_ns": 5857161, "execute_ns": 1467634920, "errors": 0, "synced": true, "done": 1000, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1000, "rep": 3, "ns": 4376039928, "durable_ns": 4460612563, "dialogs": 2, "dialog_ns": 365861471, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1000, "rep": 4, "ns": 12323199389, "plan_ns": 5398304, "execute_ns": 12317801085, "errors": 0, "synced": true, "done": 1000, "leftover_recovery_entries": 1000, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 1000, "rep": 4, "ns": 1476005839, "plan_ns": 4318419, "execute_ns": 1471687420, "errors": 0, "synced": true, "done": 1000, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1000, "rep": 4, "ns": 18890639517, "durable_ns": 19060486564, "dialogs": 2, "dialog_ns": 413891970, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 10000, "rep": 0, "ns": 137075400789, "plan_ns": 20822231, "execute_ns": 137054578558, "errors": 0, "synced": true, "done": 10000, "leftover_recovery_entries": 10000, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 10000, "rep": 0, "ns": 10669394556, "plan_ns": 14833617, "execute_ns": 10654560939, "errors": 0, "synced": true, "done": 10000, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 44361095874, "durable_ns": 44457117622, "dialogs": 4, "dialog_ns": 3732450885, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 10000, "rep": 1, "ns": 135697157595, "plan_ns": 13927075, "execute_ns": 135683230520, "errors": 0, "synced": true, "done": 10000, "leftover_recovery_entries": 10000, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 10000, "rep": 1, "ns": 10723499837, "plan_ns": 14754891, "execute_ns": 10708744946, "errors": 0, "synced": true, "done": 10000, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 10000, "rep": 1, "ns": 34727446551, "durable_ns": 34793174263, "dialogs": 4, "dialog_ns": 3626692197, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 10000, "rep": 2, "ns": 138434889124, "plan_ns": 17640858, "execute_ns": 138417248266, "errors": 0, "synced": true, "done": 10000, "leftover_recovery_entries": 10000, "check": "ok"}
+{"test": "merge_replace", "variant": "branch", "n": 10000, "rep": 2, "ns": 10811013532, "plan_ns": 11978354, "execute_ns": 10799035178, "errors": 0, "synced": true, "done": 10000, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 10000, "rep": 2, "ns": 32029793436, "durable_ns": 32236286187, "dialogs": 2, "dialog_ns": 1346952314, "check": "ok"}
+{"test": "merge_replace", "variant": "main", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 13707540078900, "why": "projected 13,708 s from 10,000 files (cap 1200 s)"}
+{"test": "merge_replace", "variant": "branch", "n": 1000000, "rep": 0, "ns": 989635093808, "plan_ns": 1545555054, "execute_ns": 988089538754, "errors": 0, "synced": true, "done": 1000000, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "merge_replace", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 3472744655100, "why": "projected 3,473 s from 10,000 files (cap 1200 s)"}
+{"test": "undo_copy", "variant": "main", "n": 1, "rep": 0, "ns": 2317317, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1, "rep": 0, "ns": 4374128, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1, "rep": 0, "ns": 710442553, "durable_ns": 732036835, "dialogs": 1, "dialog_ns": 23474536, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1, "rep": 1, "ns": 2569721, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1, "rep": 1, "ns": 5160885, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1, "rep": 1, "ns": 870183461, "durable_ns": 896870464, "dialogs": 1, "dialog_ns": 40221589, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1, "rep": 2, "ns": 3322117, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1, "rep": 2, "ns": 4784024, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1, "rep": 2, "ns": 888372668, "durable_ns": 915478855, "dialogs": 1, "dialog_ns": 26732261, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1, "rep": 3, "ns": 2725886, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1, "rep": 3, "ns": 5470210, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1, "rep": 3, "ns": 12986132061, "durable_ns": 13106418018, "dialogs": 1, "dialog_ns": 44107671, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1, "rep": 4, "ns": 2643753, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1, "rep": 4, "ns": 5479568, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1, "rep": 4, "ns": 937193801, "durable_ns": 965109375, "dialogs": 1, "dialog_ns": 28022360, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1, "rep": 5, "ns": 2811092, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1, "rep": 5, "ns": 4325938, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1, "rep": 5, "ns": 885763402, "durable_ns": 922422974, "dialogs": 1, "dialog_ns": 28280353, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1, "rep": 6, "ns": 3488129, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1, "rep": 6, "ns": 4997039, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1, "rep": 6, "ns": 923974989, "durable_ns": 962736840, "dialogs": 1, "dialog_ns": 45766044, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1000, "rep": 0, "ns": 2402517326, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1000, "rep": 0, "ns": 175978345, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 1544154949, "durable_ns": 1590073388, "dialogs": 1, "dialog_ns": 20848665, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1000, "rep": 1, "ns": 2370387024, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1000, "rep": 1, "ns": 184848413, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1000, "rep": 1, "ns": 1450945131, "durable_ns": 1501462867, "dialogs": 1, "dialog_ns": 21672648, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1000, "rep": 2, "ns": 2400733998, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1000, "rep": 2, "ns": 179137188, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1000, "rep": 2, "ns": 1572303922, "durable_ns": 1634731124, "dialogs": 1, "dialog_ns": 23666464, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1000, "rep": 3, "ns": 2353667809, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1000, "rep": 3, "ns": 184043861, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1000, "rep": 3, "ns": 1540035082, "durable_ns": 1611652428, "dialogs": 1, "dialog_ns": 33554317, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1000, "rep": 4, "ns": 2419377057, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 1000, "rep": 4, "ns": 180374501, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1000, "rep": 4, "ns": 1611922909, "durable_ns": 1655872892, "dialogs": 1, "dialog_ns": 40414431, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 10000, "rep": 0, "ns": 24152556163, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 10000, "rep": 0, "ns": 1255300353, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 10660486664, "durable_ns": 10796551463, "dialogs": 1, "dialog_ns": 26072347, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 10000, "rep": 1, "ns": 24085411468, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 10000, "rep": 1, "ns": 1240145931, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 10000, "rep": 1, "ns": 9481908410, "durable_ns": 9604980530, "dialogs": 1, "dialog_ns": 37356255, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 10000, "rep": 2, "ns": 24042949696, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "branch", "n": 10000, "rep": 2, "ns": 1223315960, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 10000, "rep": 2, "ns": 9792173102, "durable_ns": 9925305948, "dialogs": 1, "dialog_ns": 29741862, "check": "ok"}
+{"test": "undo_copy", "variant": "main", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 2408541146800, "why": "projected 2,409 s from 10,000 files (cap 1200 s)"}
+{"test": "undo_copy", "variant": "branch", "n": 1000000, "rep": 0, "ns": 154795126563, "ok": true, "check": "ok"}
+{"test": "undo_copy", "variant": "nautilus", "n": 1000000, "rep": 0, "failed": true, "stderr": "ce 'org.gnome.NautilusPreviewer'\nTraceback (most recent call last):\n  File \"/home/adityavardhansharma/Projects/EchoFiles_Linux/bench/nautilus_op.py\", line 239, in <module>\n    run(proxy, \"CopyURIs\" if OP == \"undo_copy\" else \"MoveURIs\", \"(assa{sv})\", copy_args(entries(src), dest), 1)\n    ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/adityavardhansharma/Projects/EchoFiles_Linux/bench/nautilus_op.py\", line 157, in run\n    proxy.call_sync(method, GLib.Variant(sig, args), 0, FOREVER, None)\n    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ngi.repository.GLib.GError: g-io-error-quark: The connection is closed (18)\nA connection to the bus can't be made\n/bin/sh: line 1: kill: (277110) - No such process\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1, "rep": 0, "failed": true, "stderr": "\nthread 'main' (277451) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1-main-0/src/report_0000000.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1, "rep": 0, "ns": 3223714, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1, "rep": 0, "ns": 12883053, "durable_ns": 28245107, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1, "rep": 1, "failed": true, "stderr": "\nthread 'main' (277751) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1-main-1/src/report_0000000.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1, "rep": 1, "ns": 3737044, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1, "rep": 1, "ns": 17268919, "durable_ns": 28306637, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1, "rep": 2, "failed": true, "stderr": "\nthread 'main' (278043) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1-main-2/src/report_0000000.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1, "rep": 2, "ns": 5753629, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1, "rep": 2, "ns": 26317989, "durable_ns": 32955105, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1, "rep": 3, "failed": true, "stderr": "\nthread 'main' (278344) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1-main-3/src/report_0000000.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1, "rep": 3, "ns": 4716213, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1, "rep": 3, "ns": 18088152, "durable_ns": 28697885, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1, "rep": 4, "failed": true, "stderr": "\nthread 'main' (278652) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1-main-4/src/report_0000000.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1, "rep": 4, "ns": 6907470, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1, "rep": 4, "ns": 18391122, "durable_ns": 25551695, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1, "rep": 5, "failed": true, "stderr": "\nthread 'main' (278925) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1-main-5/src/report_0000000.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1, "rep": 5, "ns": 3671883, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1, "rep": 5, "ns": 17130565, "durable_ns": 23041406, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1, "rep": 6, "failed": true, "stderr": "\nthread 'main' (279192) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1-main-6/src/report_0000000.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1, "rep": 6, "ns": 4299542, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1, "rep": 6, "ns": 17251738, "durable_ns": 26449219, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1000, "rep": 0, "failed": true, "stderr": "\nthread 'main' (279460) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1000, "rep": 0, "ns": 320103747, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 4853751624, "durable_ns": 4947948846, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1000, "rep": 1, "failed": true, "stderr": "\nthread 'main' (279780) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1000-main-1/src/backup_0000008.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1000, "rep": 1, "ns": 301990942, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1000, "rep": 1, "ns": 4442881390, "durable_ns": 4532775438, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1000, "rep": 2, "failed": true, "stderr": "\nthread 'main' (280088) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1000-main-2/src/backup_0000008.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1000, "rep": 2, "ns": 320408254, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1000, "rep": 2, "ns": 5395871580, "durable_ns": 5488755725, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1000, "rep": 3, "failed": true, "stderr": "\nthread 'main' (280376) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1000-main-3/src/backup_0000008.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1000, "rep": 3, "ns": 288666984, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1000, "rep": 3, "ns": 5189595096, "durable_ns": 5290077856, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1000, "rep": 4, "failed": true, "stderr": "\nthread 'main' (280697) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1000-main-4/src/backup_0000008.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1000, "rep": 4, "ns": 320399875, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1000, "rep": 4, "ns": 3341920122, "durable_ns": 3433216994, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 10000, "rep": 0, "failed": true, "stderr": "\nthread 'main' (281789) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-10000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 10000, "rep": 0, "ns": 2704062004, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 47182426056, "durable_ns": 47344753802, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 10000, "rep": 1, "failed": true, "stderr": "\nthread 'main' (282353) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-10000-main-1/src/backup_0000008.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 10000, "rep": 1, "ns": 2677912782, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 10000, "rep": 1, "ns": 46625686680, "durable_ns": 46707962560, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 10000, "rep": 2, "failed": true, "stderr": "\nthread 'main' (282829) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-10000-main-2/src/backup_0000008.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 10000, "rep": 2, "ns": 2467088547, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 10000, "rep": 2, "ns": 46431264386, "durable_ns": 46570440450, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "main", "n": 1000000, "rep": 0, "failed": true, "stderr": "\nthread 'main' (284232) panicked at src/main.rs:189:13:\nSome(\"/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1000000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)\")\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "check": "ok"}
+{"test": "undo_move_xfs", "variant": "branch", "n": 1000000, "rep": 0, "ns": 169434635823, "ok": true, "check": "ok"}
+{"test": "undo_move_xfs", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 4662568668000, "why": "projected 4,663 s from 10,000 files (cap 1200 s)"}
+{"test": "undo_merge", "variant": "main", "n": 1, "rep": 0, "ns": 2724632, "ok": true, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1, "rep": 0, "ns": 4417436, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1, "rep": 0, "ns": 1155403040, "durable_ns": 1182129678, "dialogs": 1, "dialog_ns": 52250547, "check": "after undo dst/music holds 0 of the 1 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1, "rep": 1, "ns": 2671972, "ok": true, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1, "rep": 1, "ns": 4365893, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1, "rep": 1, "ns": 12418243458, "durable_ns": 12478601972, "dialogs": 1, "dialog_ns": 36424952, "check": "after undo dst/music holds 0 of the 1 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1, "rep": 2, "ns": 3101284, "ok": true, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1, "rep": 2, "ns": 4633942, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1, "rep": 2, "ns": 348129335, "durable_ns": 365159195, "dialogs": 1, "dialog_ns": 36389403, "check": "after undo dst/music holds 0 of the 1 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1, "rep": 3, "ns": 2833934, "ok": true, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1, "rep": 3, "ns": 5020441, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1, "rep": 3, "ns": 331777768, "durable_ns": 354271281, "dialogs": 1, "dialog_ns": 36309924, "check": "after undo dst/music holds 0 of the 1 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1, "rep": 4, "ns": 3055329, "ok": true, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1, "rep": 4, "ns": 4626609, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1, "rep": 4, "ns": 354218200, "durable_ns": 367707687, "dialogs": 1, "dialog_ns": 51955537, "check": "after undo dst/music holds 0 of the 1 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1, "rep": 5, "ns": 2513783, "ok": true, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1, "rep": 5, "ns": 4693376, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1, "rep": 5, "ns": 344100350, "durable_ns": 373293139, "dialogs": 1, "dialog_ns": 38258414, "check": "after undo dst/music holds 0 of the 1 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1, "rep": 6, "ns": 2375708, "ok": true, "leftover_recovery_entries": 1, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1, "rep": 6, "ns": 4759516, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1, "rep": 6, "ns": 344178571, "durable_ns": 364957210, "dialogs": 1, "dialog_ns": 46419530, "check": "after undo dst/music holds 0 of the 1 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1000, "rep": 0, "ns": 2505935941, "ok": true, "leftover_recovery_entries": 1000, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1000, "rep": 0, "ns": 229910721, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 1265386504, "durable_ns": 1279896156, "dialogs": 1, "dialog_ns": 35039028, "check": "after undo dst/music holds 0 of the 1000 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1000, "rep": 1, "ns": 2463733359, "ok": true, "leftover_recovery_entries": 1000, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1000, "rep": 1, "ns": 232766230, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1000, "rep": 1, "ns": 1211164054, "durable_ns": 1239934025, "dialogs": 1, "dialog_ns": 53247033, "check": "after undo dst/music holds 0 of the 1000 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1000, "rep": 2, "ns": 2465889308, "ok": true, "leftover_recovery_entries": 1000, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1000, "rep": 2, "ns": 235140398, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1000, "rep": 2, "ns": 1074872576, "durable_ns": 1093709568, "dialogs": 1, "dialog_ns": 35767537, "check": "after undo dst/music holds 0 of the 1000 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1000, "rep": 3, "ns": 2422145360, "ok": true, "leftover_recovery_entries": 1000, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1000, "rep": 3, "ns": 224844244, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1000, "rep": 3, "ns": 1268657100, "durable_ns": 1299548137, "dialogs": 1, "dialog_ns": 50971965, "check": "after undo dst/music holds 0 of the 1000 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1000, "rep": 4, "ns": 2428588636, "ok": true, "leftover_recovery_entries": 1000, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 1000, "rep": 4, "ns": 226143840, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1000, "rep": 4, "ns": 1106757632, "durable_ns": 1143885110, "dialogs": 1, "dialog_ns": 43588737, "check": "after undo dst/music holds 0 of the 1000 original files"}
+{"test": "undo_merge", "variant": "main", "n": 10000, "rep": 0, "ns": 25070112975, "ok": true, "leftover_recovery_entries": 10000, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 10000, "rep": 0, "ns": 1125726709, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 9522502709, "durable_ns": 9651562489, "dialogs": 1, "dialog_ns": 36063870, "check": "after undo dst/music holds 0 of the 10000 original files"}
+{"test": "undo_merge", "variant": "main", "n": 10000, "rep": 1, "ns": 24878879389, "ok": true, "leftover_recovery_entries": 10000, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 10000, "rep": 1, "ns": 1154741354, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 10000, "rep": 1, "ns": 9464811845, "durable_ns": 9553243373, "dialogs": 1, "dialog_ns": 39266701, "check": "after undo dst/music holds 0 of the 10000 original files"}
+{"test": "undo_merge", "variant": "main", "n": 10000, "rep": 2, "ns": 65726747479, "ok": true, "leftover_recovery_entries": 10000, "check": "ok"}
+{"test": "undo_merge", "variant": "branch", "n": 10000, "rep": 2, "ns": 23119360756, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 10000, "rep": 2, "ns": 76888714813, "durable_ns": 78207981062, "dialogs": 1, "dialog_ns": 403749822, "check": "after undo dst/music holds 0 of the 10000 original files"}
+{"test": "undo_merge", "variant": "main", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 2507011297500, "why": "projected 2,507 s from 10,000 files (cap 1200 s)"}
+{"test": "undo_merge", "variant": "branch", "n": 1000000, "rep": 0, "ns": 206367393067, "ok": true, "check": "ok"}
+{"test": "undo_merge", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 952250270900}
+{"test": "trash_files", "variant": "main", "n": 1, "rep": 0, "ns": 2675885, "trashed": 1, "errors": 0, "check": "ok"}
+{"test": "trash_files", "variant": "branch", "n": 1, "rep": 0, "ns": 4969950, "trashed": 1, "errors": 0, "check": "ok"}
+{"test": "trash_files", "variant": "nautilus", "n": 1, "rep": 0, "ns": 94335743, "durable_ns": 105862429, "check": "ok"}
+{"test": "trash_files", "variant": "main", "n": 1000, "rep": 0, "ns": 2399346348, "trashed": 1000, "errors": 0, "check": "ok"}
+{"test": "trash_files", "variant": "branch", "n": 1000, "rep": 0, "ns": 181273586, "trashed": 1000, "errors": 0, "check": "ok"}
+{"test": "trash_files", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 1282241386, "durable_ns": 1420248101, "check": "ok"}
+{"test": "trash_files", "variant": "main", "n": 10000, "rep": 0, "ns": 24011378644, "trashed": 10000, "errors": 0, "check": "ok"}
+{"test": "trash_files", "variant": "branch", "n": 10000, "rep": 0, "ns": 1394151283, "trashed": 10000, "errors": 0, "check": "ok"}
+{"test": "trash_files", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 14537083655, "durable_ns": 14784110241, "check": "ok"}
+{"test": "trash_files", "variant": "main", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 2401137864400, "why": "projected 2,401 s from 10,000 files (cap 1200 s)"}
+{"test": "trash_files", "variant": "branch", "n": 1000000, "rep": 0, "ns": 132590954421, "trashed": 1000000, "errors": 0, "check": "ok"}
+{"test": "trash_files", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 1453708365500, "why": "projected 1,454 s from 10,000 files (cap 1200 s)"}
+{"test": "restore_trash", "variant": "main", "n": 1, "rep": 0, "ns": 188221, "ok": true, "check": "ok"}
+{"test": "restore_trash", "variant": "branch", "n": 1, "rep": 0, "ns": 458854, "ok": true, "check": "ok"}
+{"test": "restore_trash", "variant": "nautilus", "n": 1, "rep": 0, "ns": 5767464, "durable_ns": 13037975, "check": "ok"}
+{"test": "restore_trash", "variant": "main", "n": 1000, "rep": 0, "ns": 97326128, "ok": true, "check": "ok"}
+{"test": "restore_trash", "variant": "branch", "n": 1000, "rep": 0, "ns": 100669693, "ok": true, "check": "ok"}
+{"test": "restore_trash", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 2996735350, "durable_ns": 3037391570, "check": "ok"}
+{"test": "restore_trash", "variant": "main", "n": 10000, "rep": 0, "ns": 1019772831, "ok": true, "check": "ok"}
+{"test": "restore_trash", "variant": "branch", "n": 10000, "rep": 0, "ns": 977318975, "ok": true, "check": "ok"}
+{"test": "restore_trash", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 30047416955, "durable_ns": 30096436557, "check": "ok"}
+{"test": "restore_trash", "variant": "main", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 101977283100, "why": "old engine not re-run: projected 102 s from 10,000 files (linear)"}
+{"test": "restore_trash", "variant": "branch", "n": 1000000, "rep": 0, "ns": 114070497202, "ok": true, "check": "ok"}
+{"test": "restore_trash", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 3004741695500, "why": "projected 3,005 s from 10,000 files (cap 1200 s)"}
+{"test": "trash_samename", "variant": "main", "n": 1, "rep": 0, "ns": 2470618, "trashed": 1, "errors": 0, "check": "ok"}
+{"test": "trash_samename", "variant": "branch", "n": 1, "rep": 0, "ns": 4219152, "trashed": 1, "errors": 0, "check": "ok"}
+{"test": "trash_samename", "variant": "nautilus", "n": 1, "rep": 0, "ns": 82154473, "durable_ns": 88458022, "check": "ok"}
+{"test": "trash_samename", "variant": "main", "n": 1000, "rep": 0, "ns": 4602625627, "trashed": 1000, "errors": 0, "check": "ok"}
+{"test": "trash_samename", "variant": "branch", "n": 1000, "rep": 0, "ns": 142839757, "trashed": 1000, "errors": 0, "check": "ok"}
+{"test": "trash_samename", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 2149363166, "durable_ns": 2261370176, "check": "ok"}
+{"test": "trash_samename", "variant": "main", "n": 10000, "rep": 0, "skipped": true, "projected_ns": 460262562700, "why": "old engine not re-run: projected 460 s from 1,000 files (quadratic)"}
+{"test": "trash_samename", "variant": "branch", "n": 10000, "rep": 0, "ns": 852787359, "trashed": 10000, "errors": 0, "check": "ok"}
+{"test": "trash_samename", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 127340027327, "durable_ns": 127494672127, "check": "ok"}
+{"test": "trash_samename", "variant": "main", "n": 1000000, "rep": 0, "skipped": true, "why": "10,000 files already timed out or was skipped"}
+{"test": "trash_samename", "variant": "branch", "n": 1000000, "rep": 0, "ns": 114419414935, "trashed": 999999, "errors": 1, "check": "1 not trashed"}
+{"test": "trash_samename", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "projected_ns": 12734002732700, "why": "projected 12,734 s from 10,000 files (cap 1200 s)"}
+{"test": "duplicate_name", "variant": "main", "n": 1, "rep": 0, "ns": 14749340, "plan_ns": 91352, "execute_ns": 14657988, "errors": 0, "synced": true, "done": 1, "made": "photo (copy 2).jpg", "check": "ok"}
+{"test": "duplicate_name", "variant": "branch", "n": 1, "rep": 0, "ns": 4679057, "plan_ns": 69561, "execute_ns": 4609496, "errors": 0, "synced": true, "done": 1, "made": "photo (copy 2).jpg", "check": "ok"}
+{"test": "duplicate_name", "variant": "nautilus", "n": 1, "rep": 0, "ns": 42058928, "durable_ns": 48586673, "made": "photo (Copy 2).jpg", "check": "ok"}
+{"test": "duplicate_name", "variant": "main", "n": 1000, "rep": 0, "ns": 16394092, "plan_ns": 1769488, "execute_ns": 14624604, "errors": 0, "synced": true, "done": 1, "made": "photo (copy 1001).jpg", "check": "ok"}
+{"test": "duplicate_name", "variant": "branch", "n": 1000, "rep": 0, "ns": 4066205, "plan_ns": 106228, "execute_ns": 3959977, "errors": 0, "synced": true, "done": 1, "made": "photo (copy 1001).jpg", "check": "ok"}
+{"test": "duplicate_name", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 60498799, "durable_ns": 70929949, "made": "photo (Copy 1001).jpg", "check": "ok"}
+{"test": "duplicate_name", "variant": "main", "n": 10000, "rep": 0, "ns": 29915492, "plan_ns": 16975937, "execute_ns": 12939555, "errors": 0, "synced": true, "done": 1, "made": "photo (copy 10001).jpg", "check": "ok"}
+{"test": "duplicate_name", "variant": "branch", "n": 10000, "rep": 0, "ns": 4207771, "plan_ns": 138494, "execute_ns": 4069277, "errors": 0, "synced": true, "done": 1, "made": "photo (copy 10001).jpg", "check": "ok"}
+{"test": "duplicate_name", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 241514833, "durable_ns": 260522230, "made": "photo (Copy 10001).jpg", "check": "ok"}
+{"test": "duplicate_name", "variant": "main", "n": 1000000, "rep": 0, "ns": 1714052016, "plan_ns": 1697853477, "execute_ns": 16198539, "errors": 0, "synced": true, "done": 1, "made": "photo (copy 1000001).jpg", "check": "ok"}
+{"test": "duplicate_name", "variant": "branch", "n": 1000000, "rep": 0, "ns": 16475460, "plan_ns": 188990, "execute_ns": 16286470, "errors": 0, "synced": true, "done": 1, "made": "photo (copy 1000001).jpg", "check": "ok"}
+{"test": "duplicate_name", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 24151483300}
+{"test": "index_build", "variant": "main", "n": 1, "rep": 0, "ns": 8031141, "crawl_ns": 1526163, "save_ns": 6504978, "save_bytes": 69632, "rebuild_ns": 4323010, "rebuild_crawl_ns": 137028, "rebuild_save_ns": 4185982, "rebuild_save_bytes": 69632, "entries": 5}
+{"test": "index_build", "variant": "branch", "n": 1, "rep": 0, "ns": 6641308, "crawl_ns": 2064077, "save_ns": 4577231, "save_bytes": 53248, "rebuild_ns": 198628, "rebuild_crawl_ns": 164336, "rebuild_save_ns": 34292, "rebuild_save_bytes": 0, "entries": 5}
+{"test": "index_build", "variant": "nautilus", "n": 1, "rep": 0, "ns": 611340955, "entries": 5}
+{"test": "index_build", "variant": "main", "n": 1000, "rep": 0, "ns": 13916280, "crawl_ns": 9771016, "save_ns": 4145264, "save_bytes": 102400, "rebuild_ns": 5881578, "rebuild_crawl_ns": 1435230, "rebuild_save_ns": 4446348, "rebuild_save_bytes": 102400, "entries": 1013}
+{"test": "index_build", "variant": "branch", "n": 1000, "rep": 0, "ns": 11481209, "crawl_ns": 7461379, "save_ns": 4019830, "save_bytes": 86016, "rebuild_ns": 705812, "rebuild_crawl_ns": 672917, "rebuild_save_ns": 32895, "rebuild_save_bytes": 0, "entries": 1013}
+{"test": "index_build", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 1362788921, "entries": 1892}
+{"test": "index_build", "variant": "main", "n": 10000, "rep": 0, "ns": 22008743, "crawl_ns": 16757827, "save_ns": 5250916, "save_bytes": 425984, "rebuild_ns": 8861967, "rebuild_crawl_ns": 1610879, "rebuild_save_ns": 7251088, "rebuild_save_bytes": 425984, "entries": 10103}
+{"test": "index_build", "variant": "branch", "n": 10000, "rep": 0, "ns": 24006890, "crawl_ns": 17381366, "save_ns": 6625524, "save_bytes": 409600, "rebuild_ns": 1650339, "rebuild_crawl_ns": 1270335, "rebuild_save_ns": 380004, "rebuild_save_bytes": 0, "entries": 10103}
+{"test": "index_build", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 7272432457, "entries": 18854}
+{"test": "index_build", "variant": "main", "n": 1000000, "rep": 0, "ns": 131979824, "crawl_ns": 85113250, "save_ns": 46866574, "save_bytes": 35872768, "rebuild_ns": 115461759, "rebuild_crawl_ns": 64691430, "rebuild_save_ns": 50770329, "rebuild_save_bytes": 35905536, "entries": 1010102}
+{"test": "index_build", "variant": "branch", "n": 1000000, "rep": 0, "ns": 184816326, "crawl_ns": 91891236, "save_ns": 92925090, "save_bytes": 35905536, "rebuild_ns": 82608826, "rebuild_crawl_ns": 57258756, "rebuild_save_ns": 25350070, "rebuild_save_bytes": 0, "entries": 1010102}
+{"test": "index_build", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 727243245700}
+{"test": "index_rebuild_unchanged", "variant": "main", "n": 1, "rep": 0, "ns": 4686741, "crawl_ns": 186196, "save_ns": 4500545, "save_bytes": 118784, "entries": 5}
+{"test": "index_rebuild_unchanged", "variant": "branch", "n": 1, "rep": 0, "ns": 226843, "crawl_ns": 167758, "save_ns": 59085, "save_bytes": 0, "entries": 5}
+{"test": "index_rebuild_unchanged", "variant": "main", "n": 1000, "rep": 0, "ns": 5938708, "crawl_ns": 643444, "save_ns": 5295264, "save_bytes": 151552, "entries": 1013}
+{"test": "index_rebuild_unchanged", "variant": "branch", "n": 1000, "rep": 0, "ns": 689050, "crawl_ns": 653920, "save_ns": 35130, "save_bytes": 0, "entries": 1013}
+{"test": "index_rebuild_unchanged", "variant": "main", "n": 10000, "rep": 0, "ns": 7851720, "crawl_ns": 2020217, "save_ns": 5831503, "save_bytes": 475136, "entries": 10103}
+{"test": "index_rebuild_unchanged", "variant": "branch", "n": 10000, "rep": 0, "ns": 1503535, "crawl_ns": 1105232, "save_ns": 398303, "save_bytes": 0, "entries": 10103}
+{"test": "index_rebuild_unchanged", "variant": "main", "n": 1000000, "rep": 0, "ns": 111284578, "crawl_ns": 60075368, "save_ns": 51209210, "save_bytes": 35971072, "entries": 1010102}
+{"test": "index_rebuild_unchanged", "variant": "branch", "n": 1000000, "rep": 0, "ns": 83399286, "crawl_ns": 56788588, "save_ns": 26610698, "save_bytes": 0, "entries": 1010102}
+{"test": "search_e", "variant": "main", "n": 1, "rep": 0, "ns": 3772, "total": 1, "shown": 1, "times_ns": "[4819, 3772, 3772, 3771, 3841]"}
+{"test": "search_e", "variant": "branch", "n": 1, "rep": 0, "ns": 3841, "total": 1, "shown": 1, "times_ns": "[4750, 4191, 3771, 3841, 3422]"}
+{"test": "search_e", "variant": "nautilus", "n": 1, "rep": 0, "ns": 413597, "shown": 0, "times_ns": [354024, 732491, 413597, 375115, 429661]}
+{"test": "search_e", "variant": "main", "n": 1000, "rep": 0, "ns": 3059798, "total": 501, "shown": 300, "times_ns": "[3091087, 3059798, 3293277, 2734899, 979029]"}
+{"test": "search_e", "variant": "branch", "n": 1000, "rep": 0, "ns": 1882771, "total": 501, "shown": 300, "times_ns": "[1884726, 1883468, 1872364, 1882771, 1882491]"}
+{"test": "search_e", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 1071848, "shown": 0, "times_ns": [572695, 1153841, 1049848, 1071848, 1104114]}
+{"test": "search_e", "variant": "main", "n": 10000, "rep": 0, "ns": 7603086, "total": 5000, "shown": 300, "times_ns": "[8269299, 7627601, 7603086, 7507055, 7471157]"}
+{"test": "search_e", "variant": "branch", "n": 10000, "rep": 0, "ns": 1079810, "total": 5000, "shown": 300, "times_ns": "[1082254, 1079810, 1081206, 1078623, 1077994]"}
+{"test": "search_e", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 830548, "shown": 0, "times_ns": [830548, 951372, 655596, 589737, 1073384]}
+{"test": "search_e", "variant": "main", "n": 1000000, "rep": 0, "ns": 973118328, "total": 500000, "shown": 300, "times_ns": "[973118328, 1026367522, 956911197]"}
+{"test": "search_e", "variant": "branch", "n": 1000000, "rep": 0, "ns": 7251857, "total": 500000, "shown": 300, "times_ns": "[7676349, 7251857, 5916709]"}
+{"test": "search_e", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 83054800}
+{"test": "search_report", "variant": "main", "n": 1, "rep": 0, "ns": 9079, "total": 1, "shown": 1, "times_ns": "[11524, 9359, 8520, 9079, 9079]"}
+{"test": "search_report", "variant": "branch", "n": 1, "rep": 0, "ns": 9499, "total": 1, "shown": 1, "times_ns": "[11733, 9917, 9079, 9358, 9499]"}
+{"test": "search_report", "variant": "nautilus", "n": 1, "rep": 0, "ns": 3600366, "shown": 1, "times_ns": [4800163, 3641503, 3600366, 3495465, 3288178]}
+{"test": "search_report", "variant": "main", "n": 1000, "rep": 0, "ns": 138285, "total": 63, "shown": 63, "times_ns": "[138913, 138285, 156792, 137447, 137446]"}
+{"test": "search_report", "variant": "branch", "n": 1000, "rep": 0, "ns": 399071, "total": 63, "shown": 63, "times_ns": "[399071, 404030, 395579, 415344, 395579]"}
+{"test": "search_report", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 6597099, "shown": 0, "times_ns": [9385356, 7469621, 6416910, 6188180, 6597099]}
+{"test": "search_report", "variant": "main", "n": 10000, "rep": 0, "ns": 2952383, "total": 625, "shown": 300, "times_ns": "[3000155, 2749775, 2952383, 2983392, 2418100]"}
+{"test": "search_report", "variant": "branch", "n": 10000, "rep": 0, "ns": 1960503, "total": 625, "shown": 300, "times_ns": "[1507096, 1958687, 1960503, 1965322, 1977824]"}
+{"test": "search_report", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 36762069, "shown": 625, "times_ns": [38013409, 36762069, 39683443, 36717371, 36282053]}
+{"test": "search_report", "variant": "main", "n": 1000000, "rep": 0, "ns": 62888353, "total": 62500, "shown": 300, "times_ns": "[64201570, 62888353, 62105367]"}
+{"test": "search_report", "variant": "branch", "n": 1000000, "rep": 0, "ns": 2395402, "total": 62500, "shown": 300, "times_ns": "[3131385, 2395402, 1960922]"}
+{"test": "search_report", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 3676206900}
+{"test": "search_none", "variant": "main", "n": 1, "rep": 0, "ns": 1397, "total": 0, "shown": 0, "times_ns": "[1397, 1466, 1397, 1396, 1886]"}
+{"test": "search_none", "variant": "branch", "n": 1, "rep": 0, "ns": 1397, "total": 0, "shown": 0, "times_ns": "[1397, 1466, 1467, 1397, 1397]"}
+{"test": "search_none", "variant": "nautilus", "n": 1, "rep": 0, "ns": 3294674, "shown": 0, "times_ns": [6470058, 4876708, 3294674, 3111690, 2835679]}
+{"test": "search_none", "variant": "main", "n": 1000, "rep": 0, "ns": 3353, "total": 0, "shown": 0, "times_ns": "[4261, 3283, 3353, 3423, 3353]"}
+{"test": "search_none", "variant": "branch", "n": 1000, "rep": 0, "ns": 3771, "total": 0, "shown": 0, "times_ns": "[4190, 3771, 3771, 3841, 3282]"}
+{"test": "search_none", "variant": "nautilus", "n": 1000, "rep": 0, "ns": 3227626, "shown": 0, "times_ns": [4395365, 4047000, 3227626, 2564697, 2752778]}
+{"test": "search_none", "variant": "main", "n": 10000, "rep": 0, "ns": 4260, "total": 0, "shown": 0, "times_ns": "[4260, 4330, 4191, 4190, 4260]"}
+{"test": "search_none", "variant": "branch", "n": 10000, "rep": 0, "ns": 4749, "total": 0, "shown": 0, "times_ns": "[4889, 4749, 4679, 4819, 4749]"}
+{"test": "search_none", "variant": "nautilus", "n": 10000, "rep": 0, "ns": 2729451, "shown": 0, "times_ns": [4998512, 4099939, 2729451, 2713318, 2536201]}
+{"test": "search_none", "variant": "main", "n": 1000000, "rep": 0, "ns": 502924, "total": 0, "shown": 0, "times_ns": "[502924, 487210, 530162]"}
+{"test": "search_none", "variant": "branch", "n": 1000000, "rep": 0, "ns": 470517, "total": 0, "shown": 0, "times_ns": "[453267, 502156, 470517]"}
+{"test": "search_none", "variant": "nautilus", "n": 1000000, "rep": 0, "skipped": true, "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 272945100}
+{"test": "phone_search", "variant": "main", "n": 1, "rep": 0, "ns": 146177, "first_ns": 78501, "later_mean_ns": 13535, "total": 1, "times_ns": "[78501, 15784, 13339, 12851, 12851, 12851]"}
+{"test": "phone_search", "variant": "branch", "n": 1, "rep": 0, "ns": 171737, "first_ns": 115097, "later_mean_ns": 11328, "total": 1, "times_ns": "[115097, 13759, 11104, 10756, 10406, 10615]"}
+{"test": "phone_search", "variant": "main", "n": 1000, "rep": 0, "ns": 15679415, "first_ns": 3959628, "later_mean_ns": 2343957, "total": 63, "times_ns": "[3959628, 2651718, 2266406, 2273041, 2258654, 2269968]"}
+{"test": "phone_search", "variant": "branch", "n": 1000, "rep": 0, "ns": 4661110, "first_ns": 3647510, "later_mean_ns": 202720, "total": 63, "times_ns": "[3647510, 315052, 184729, 174323, 170132, 169364]"}
+{"test": "phone_search", "variant": "main", "n": 10000, "rep": 0, "ns": 55759068, "first_ns": 15327767, "later_mean_ns": 8086260, "total": 625, "times_ns": "[15327767, 9116469, 7781321, 7833911, 7848438, 7851162]"}
+{"test": "phone_search", "variant": "branch", "n": 10000, "rep": 0, "ns": 12722072, "first_ns": 10128742, "later_mean_ns": 518666, "total": 625, "times_ns": "[10128742, 665443, 469261, 481902, 489794, 486930]"}
+{"test": "phone_search", "variant": "main", "n": 1000000, "rep": 0, "ns": 6933875202, "first_ns": 2218835403, "later_mean_ns": 943007959, "total": 62500, "times_ns": "[2218835403, 1128902085, 890183605, 899990103, 899618549, 896345457]"}
+{"test": "phone_search", "variant": "branch", "n": 1000000, "rep": 0, "ns": 1489161571, "first_ns": 1127150061, "later_mean_ns": 72402302, "total": 62500, "times_ns": "[1127150061, 107954156, 60511739, 64582415, 64208697, 64754503]"}
+{"test": "cli_find", "variant": "main", "n": 1, "rep": 0, "ns": 1130025, "times_ns": [1513452, 1293523, 994953, 1004381, 1130025], "shown": 1}
+{"test": "cli_find", "variant": "branch", "n": 1, "rep": 0, "ns": 1242888, "times_ns": [1854834, 1815024, 1145599, 1242888, 1125066], "shown": 1}
+{"test": "cli_find", "variant": "main", "n": 1000, "rep": 0, "ns": 1964624, "times_ns": [1579800, 1964624, 2596404, 2526075, 1597260], "shown": 50}
+{"test": "cli_find", "variant": "branch", "n": 1000, "rep": 0, "ns": 1827666, "times_ns": [1128977, 1204895, 2071550, 2413142, 1827666], "shown": 50}
+{"test": "cli_find", "variant": "main", "n": 10000, "rep": 0, "ns": 16659632, "times_ns": [20753704, 8570034, 16659632, 7846692, 20703839], "shown": 50}
+{"test": "cli_find", "variant": "branch", "n": 10000, "rep": 0, "ns": 2304469, "times_ns": [2544303, 1977335, 2357129, 2304469, 2179175], "shown": 50}
+{"test": "cli_find", "variant": "main", "n": 1000000, "rep": 0, "ns": 779318695, "times_ns": [779318695, 778265705, 780343332], "shown": 50}
+{"test": "cli_find", "variant": "branch", "n": 1000000, "rep": 0, "ns": 10923392, "times_ns": [10928770, 10923392, 10587806], "shown": 50}

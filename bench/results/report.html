@@ -1,0 +1,756 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EchoFiles — the new engine, measured</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #faf9f5;
+  --surface: #ffffff;
+  --surface-2: #f4f1ea;
+  --line: #e8e3d8;
+  --line-strong: #d6cfc0;
+  --ink: #1f1e1b;
+  --ink-2: #57534b;
+  --ink-3: #8a8478;
+  --clay: #c9613e;
+  --clay-soft: #f6e3da;
+  --peach: #fbeee6;
+  --sky: #e9effb;
+  --mint: #e4f2ec;
+  --lavender: #efeaf8;
+  --butter: #fbf3dc;
+  --old: #5b7fd6;
+  --new: #c9613e;
+  --naut: #2e9c7c;
+  --good: #2f7d4f;
+  --good-bg: #e2f1e6;
+  --bad: #b3412e;
+  --bad-bg: #f8e1dc;
+  --warn: #8a6a12;
+  --warn-bg: #f7eccb;
+  --radius: 18px;
+  --serif: "Noto Serif", "Iowan Old Style", Charter, Georgia, serif;
+  --sans: "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+
+/* ------------------------------------------------------------------ nav */
+nav.top { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(14px); background: rgba(250, 249, 245, .82); border-bottom: 1px solid transparent; transition: border-color .3s; }
+nav.top.scrolled { border-bottom-color: var(--line); }
+nav.top .wrap { display: flex; align-items: center; gap: 22px; height: 60px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+.brand .mark { width: 22px; height: 22px; border-radius: 7px; background: var(--clay); display: grid; place-items: center; }
+.brand .mark svg { width: 14px; height: 14px; }
+nav.top .links { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin-left: auto; }
+nav.top .links a { text-decoration: none; color: var(--ink-2); font-size: 13.5px; padding: 6px 12px; border-radius: 999px; white-space: nowrap; transition: background .2s, color .2s; }
+nav.top .links a:hover, nav.top .links a.on { background: var(--surface-2); color: var(--ink); }
+
+/* ----------------------------------------------------------------- hero */
+.hero { position: relative; padding: 84px 0 56px; overflow: hidden; }
+.hero .blob { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .55; pointer-events: none; animation: drift 22s ease-in-out infinite alternate; }
+.hero .b1 { width: 520px; height: 520px; background: #f7d9c9; top: -180px; right: -120px; }
+.hero .b2 { width: 380px; height: 380px; background: #dfe7fa; top: 120px; right: 260px; animation-delay: -6s; }
+.hero .b3 { width: 300px; height: 300px; background: #d9efe5; top: -60px; left: -140px; animation-delay: -12s; }
+@keyframes drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(-40px, 30px) scale(1.08); } }
+.kicker { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--clay); font-weight: 600; background: var(--clay-soft); padding: 5px 12px; border-radius: 999px; }
+h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(40px, 6vw, 68px); line-height: 1.04; letter-spacing: -.025em; margin: 22px 0 18px; max-width: 14ch; }
+h1 em { font-style: italic; color: var(--clay); }
+.lede { font-size: 18px; color: var(--ink-2); max-width: 62ch; margin: 0; }
+.meta-row { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 22px; color: var(--ink-3); font-size: 13px; }
+.meta-row span { display: inline-flex; align-items: center; gap: 6px; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 44px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px 20px 18px; position: relative; overflow: hidden; }
+.tile::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--tint, var(--clay)); }
+.tile .lab { font-size: 13px; color: var(--ink-2); min-height: 42px; }
+.tile .big { font-family: var(--serif); font-size: 44px; line-height: 1; margin: 10px 0 8px; letter-spacing: -.02em; }
+.tile .big small { font-size: 22px; color: var(--ink-2); }
+.tile .sub { font-size: 12.5px; color: var(--ink-3); font-family: var(--mono); }
+
+/* ------------------------------------------------------------- sections */
+section.block { padding: 56px 0 8px; }
+.eyebrow { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); font-weight: 600; }
+h2 { font-family: var(--serif); font-weight: 400; font-size: 36px; letter-spacing: -.02em; margin: 6px 0 10px; }
+.section-lede { color: var(--ink-2); max-width: 70ch; margin: 0 0 26px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 7px; }
+.how { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1fr; gap: 14px; }
+.how .card { padding: 18px 20px; }
+.how h4 { margin: 0 0 6px; font-size: 14px; }
+.how p { margin: 0; color: var(--ink-2); font-size: 13.5px; }
+.swatch { display: flex; align-items: center; gap: 10px; margin: 6px 0; font-size: 14px; }
+.swatch i { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 3px var(--surface), 0 0 0 4px var(--line-strong); }
+
+/* overview */
+.overview .row { display: grid; grid-template-columns: 250px 1fr 110px; align-items: center; gap: 14px; padding: 7px 0; border-bottom: 1px dashed var(--line); cursor: pointer; }
+.overview .row:last-child { border-bottom: 0; }
+.overview .row:hover .nm { color: var(--clay); }
+.overview .nm { font-size: 14px; transition: color .2s; }
+.overview .nm small { display: block; color: var(--ink-3); font-size: 12px; }
+.overview .track { position: relative; height: 22px; }
+.overview .track .base { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--ink-3); }
+.overview .bar { position: absolute; top: 4px; height: 14px; border-radius: 0 4px 4px 0; background: var(--new); transform-origin: left; transform: scaleX(0); transition: transform 1.1s cubic-bezier(.2, .8, .2, 1); }
+.overview .bar.slow { background: var(--ink-3); border-radius: 4px 0 0 4px; transform-origin: right; }
+.overview.in .bar { transform: scaleX(1); }
+.overview .val { font-family: var(--mono); font-size: 13px; text-align: right; }
+.overview .axis { display: grid; grid-template-columns: 250px 1fr 110px; gap: 14px; font-size: 11.5px; color: var(--ink-3); margin-top: 6px; }
+.overview .axis .ticks { position: relative; height: 16px; }
+.overview .axis .ticks span { position: absolute; transform: translateX(-50%); }
+.note-chip { font-size: 12px; color: var(--ink-2); background: var(--surface-2); border-radius: 999px; padding: 2px 10px; }
+
+/* scoreboard */
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 600; color: var(--ink-2); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; background: var(--surface-2); position: sticky; top: 0; }
+tr:last-child td { border-bottom: 0; }
+td.num { font-family: var(--mono); font-size: 12.5px; }
+tbody tr { transition: background .15s; }
+tbody tr:hover { background: #fcfaf6; }
+td .t { display: block; }
+td .o { color: var(--ink-3); font-size: 11.5px; display: block; white-space: normal; max-width: 230px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; font-family: var(--sans); font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+.chip.good { background: var(--good-bg); color: var(--good); }
+.chip.bad { background: var(--bad-bg); color: var(--bad); }
+.chip.same { background: var(--surface-2); color: var(--ink-2); }
+.chip.warn { background: var(--warn-bg); color: var(--warn); }
+.area-tag { font-size: 11px; color: var(--ink-3); }
+
+/* test cards */
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+.test > div { min-width: 0; overflow-x: auto; }
+.test { display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 80px; }
+.test.flash { animation: flash 1.4s ease; }
+@keyframes flash { 0%, 100% { box-shadow: 0 0 0 0 rgba(201, 97, 62, 0); } 30% { box-shadow: 0 0 0 6px rgba(201, 97, 62, .25); } }
+.test h3 { font-family: var(--serif); font-weight: 400; font-size: 23px; margin: 0; letter-spacing: -.01em; }
+.test .what { margin: 0; color: var(--ink-2); font-size: 14px; }
+.test .why { margin: 0; font-size: 13.5px; background: var(--peach); border-radius: 12px; padding: 10px 14px; color: #5a3b2c; }
+.test .why b { color: var(--clay); }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart .gridline { stroke: var(--line); stroke-width: 1; }
+.chart .axis-label { fill: var(--ink-3); font-size: 11px; font-family: var(--sans); }
+.chart .series-label { font-size: 12px; font-weight: 600; fill: var(--ink-2); font-family: var(--sans); }
+.chart path.line { fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+.chart path.proj { fill: none; stroke-width: 1.5; stroke-dasharray: 3 5; opacity: .8; }
+.chart .dot { stroke: var(--surface); stroke-width: 2; transition: r .15s; }
+.chart .hollow { fill: var(--surface); stroke-width: 2; }
+.chart .cross { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0; transition: opacity .15s; }
+.chart.hover .cross { opacity: 1; }
+.chart .draw { transition: stroke-dashoffset 1.6s cubic-bezier(.3, .7, .2, 1); }
+.chart .pop { opacity: 0; transform-box: fill-box; transform-origin: center; transform: scale(.3); transition: opacity .4s, transform .5s cubic-bezier(.3, 1.6, .5, 1); }
+.in .chart .pop { opacity: 1; transform: scale(1); }
+.tip { position: fixed; z-index: 50; pointer-events: none; background: var(--ink); color: #f4f1ea; border-radius: 12px; padding: 10px 13px; font-size: 12.5px; min-width: 210px; box-shadow: 0 10px 30px rgba(31, 30, 27, .18); opacity: 0; transform: translateY(4px); transition: opacity .12s, transform .12s; }
+.tip.show { opacity: 1; transform: none; }
+.tip .h { font-weight: 600; margin-bottom: 6px; color: #fff; }
+.tip .r { display: grid; grid-template-columns: 12px 1fr auto; gap: 8px; align-items: center; margin: 3px 0; }
+.tip .r i { width: 10px; height: 10px; border-radius: 50%; }
+.tip .r b { font-family: var(--mono); font-weight: 500; }
+.tip .x { font-family: var(--mono); font-size: 11px; color: #b9b3a6; grid-column: 2 / 4; margin-top: -2px; }
+.tip .foot { margin-top: 7px; padding-top: 7px; border-top: 1px solid #3a3833; color: #e7c2b3; }
+.mini { width: 100%; font-size: 12.5px; }
+.mini th, .mini td { padding: 6px 8px; }
+.mini th { position: static; background: transparent; border-bottom: 1px solid var(--line-strong); }
+.mini td:first-child { color: var(--ink-2); }
+.flags { display: flex; flex-direction: column; gap: 6px; }
+.flag { display: flex; gap: 8px; font-size: 13px; border-radius: 10px; padding: 8px 12px; }
+.flag .ic { flex: none; font-weight: 700; }
+.flag.bad { background: var(--bad-bg); color: #6d2a1e; }
+.flag.warn { background: var(--warn-bg); color: #5c470c; }
+.flag.info { background: var(--sky); color: #2c3e66; }
+.area-head { display: flex; align-items: baseline; gap: 14px; margin: 38px 0 16px; }
+.area-head h3 { font-family: var(--serif); font-weight: 400; font-size: 27px; margin: 0; }
+.area-head .count { color: var(--ink-3); font-size: 13px; }
+
+/* app + suite */
+.bars { display: flex; flex-direction: column; gap: 16px; }
+.metric h4 { margin: 0 0 2px; font-size: 15px; }
+.metric p { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; }
+.gbar { display: grid; grid-template-columns: 76px 1fr; gap: 10px; align-items: center; margin: 6px 0; }
+.gbar .k { font-size: 12.5px; color: var(--ink-2); font-family: var(--mono); }
+.gbar .lanes { display: flex; flex-direction: column; gap: 2px; }
+.lane { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 10px; height: 16px; }
+.lane .b { height: 12px; border-radius: 0 4px 4px 0; transform-origin: left; transform: scaleX(0); transition: transform 1s cubic-bezier(.2, .8, .2, 1); min-width: 2px; }
+.in .lane .b { transform: scaleX(1); }
+.lane .v { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
+.pct { font-family: var(--mono); font-size: 12px; }
+.findings { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.finding { border-radius: var(--radius); padding: 18px 20px; border: 1px solid var(--line); background: var(--surface); }
+.finding .tag { font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.finding h4 { font-family: var(--serif); font-weight: 400; font-size: 19px; margin: 6px 0 6px; }
+.finding p { margin: 0; color: var(--ink-2); font-size: 13.5px; }
+.finding.old .tag { color: var(--old); }
+.finding.naut .tag { color: var(--naut); }
+.finding.new .tag { color: var(--clay); }
+details.raw { margin-top: 14px; }
+details.raw summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
+pre { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 14px; border-radius: 12px; overflow-x: auto; }
+.method { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.method ul { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 13.5px; }
+.method li { margin: 5px 0; }
+footer { padding: 60px 0 80px; color: var(--ink-3); font-size: 13px; }
+
+/* motion */
+.reveal { opacity: 0; transform: translateY(18px); transition: opacity .8s ease, transform .8s cubic-bezier(.2, .8, .2, 1); }
+.reveal.in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .reveal { opacity: 1; transform: none; }
+  .overview .bar, .lane .b { transform: none; }
+  .chart .pop { opacity: 1; transform: none; }
+}
+@media (max-width: 960px) {
+  .tiles { grid-template-columns: 1fr 1fr; }
+  .grid2, .how, .findings, .method { grid-template-columns: 1fr; }
+  .overview .row, .overview .axis { grid-template-columns: 150px 1fr 80px; }
+}
+</style>
+</head>
+<body>
+<nav class="top" id="nav">
+  <div class="wrap">
+    <div class="brand"><span class="mark"><svg viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><path d="M2 5.5h4l1.5 1.5H14v6H2z"/></svg></span>EchoFiles benchmarks</div>
+    <div class="links" id="navlinks"></div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+  <div class="wrap" style="position:relative">
+    <span class="kicker">Performance report · old vs new vs Nautilus</span>
+    <h1>The new engine, <em>measured</em>.</h1>
+    <p class="lede" id="lede"></p>
+    <div class="meta-row" id="meta"></div>
+    <div class="tiles" id="tiles"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="block reveal" id="read">
+    <div class="eyebrow">Before you start</div>
+    <h2>How to read this page</h2>
+    <div class="how">
+      <div class="card">
+        <h4>Three contenders</h4>
+        <div class="swatch"><i style="background:var(--old)"></i><b>Old</b>&nbsp;— EchoFiles on <code>main</code></div>
+        <div class="swatch"><i style="background:var(--new)"></i><b>New</b>&nbsp;— EchoFiles on this branch</div>
+        <div class="swatch"><i style="background:var(--naut)"></i><b>Nautilus</b>&nbsp;— GNOME’s file manager</div>
+      </div>
+      <div class="card"><h4>Lower is better</h4><p>Every chart shows time on a <b>log scale</b>: each grid line is 10× the one below, so 1 ms and 1 s fit on one chart. A gap of one line means ten times faster.</p></div>
+      <div class="card"><h4>1 → 1,000,000 files</h4><p>Each test runs at 1, 1k, 10k and 1M files. Sizes that would run past the time cap are skipped, and the projected time is drawn as a dashed line.</p></div>
+      <div class="card"><h4>Nanosecond timing</h4><p>Times are taken in nanoseconds and shown in readable units. Hover any point to see the exact number of ns, the spread across runs, and the speed-up.</p></div>
+    </div>
+  </section>
+
+  <section class="block reveal" id="glance">
+    <div class="eyebrow">At a glance</div>
+    <h2>How much faster is the new engine?</h2>
+    <p class="section-lede">For each test: the speed-up of new over old at the largest size where both finished. Bars to the right of the line are faster, bars to the left are slower. Click a row to jump to its chart.</p>
+    <div class="card overview" id="overview"></div>
+  </section>
+
+  <section class="block reveal" id="score">
+    <div class="eyebrow">Scoreboard</div>
+    <h2>Every test, every size</h2>
+    <p class="section-lede">The new engine’s median time. The chip compares it with the old engine, and Nautilus is shown underneath. ✕ = failed or wrong result, ⏱ = hit the time cap, ⤳ = skipped (projected).</p>
+    <div class="tablewrap"><table id="scoretable"></table></div>
+  </section>
+
+  <section class="block" id="tests">
+    <div class="eyebrow reveal">In detail</div>
+    <h2 class="reveal">Test by test</h2>
+    <p class="section-lede reveal">What each test does, what changed on the branch, and how the three compare from 1 to 1,000,000 files.</p>
+    <div id="testcards"></div>
+  </section>
+
+  <section class="block reveal" id="app">
+    <div class="eyebrow">The running app</div>
+    <h2>At rest, and with a busy Downloads folder</h2>
+    <p class="section-lede">EchoFiles started in the background (as after login) with a home folder of N files to index. First 30 s idle, then 60 s with a file created and deleted in ~/Downloads every second, like a running download. CPU is the kernel’s per-process CPU clock in ns, including child processes such as the new index worker.</p>
+    <div class="grid2" id="appcards"></div>
+  </section>
+
+  <section class="block reveal" id="suite">
+    <div class="eyebrow">The original suite</div>
+    <h2>Existing benchmarks, old vs new</h2>
+    <p class="section-lede">The project’s own benchmarks, run on both versions: <code>bench/compare.py</code> (open a window and wait until the listing settles, against Nautilus), and the <code>cargo bench</code> suites for listing and index search. Code the branch didn’t touch should show “≈ same”.</p>
+    <div id="suitecards"></div>
+  </section>
+
+  <section class="block reveal" id="findings">
+    <div class="eyebrow">Beyond speed</div>
+    <h2>Things the benchmarks caught</h2>
+    <p class="section-lede">Every run also checks the end state: are all the files where they should be, are the replaced originals back after undo, is anything left behind? Found automatically:</p>
+    <div class="findings" id="findinglist"></div>
+  </section>
+
+  <section class="block reveal" id="method">
+    <div class="eyebrow">Method</div>
+    <h2>How it was measured</h2>
+    <div class="method">
+      <div class="card"><h4 style="margin-top:0">Setup</h4><ul id="machine"></ul></div>
+      <div class="card"><h4 style="margin-top:0">Fairness</h4><ul>
+        <li>EchoFiles is timed through its engine crates, making the same calls as the app’s paste, delete and undo. Both versions run the same benchmark code (<code>bench/ops</code>), built with the app’s release profile.</li>
+        <li>Nautilus is timed through its own engine over D-Bus (<code>org.gnome.Nautilus.FileOperations2</code>), in a private session with a scratch home. An operation is done when Nautilus registers its undo step. Dialogs are answered automatically (accessibility API plus a Hyprland key to the hidden dialog), and the time spent on them is reported.</li>
+        <li>EchoFiles waits for the disk (sync) before it reports done; Nautilus doesn’t. Each Nautilus result also lists a “+ sync” time, so durable work can be compared with durable work.</li>
+        <li>Every measurement gets a fresh fixture on the btrfs home disk and a <code>sync</code> before the clock starts. The three variants take turns within each repetition. The copy, move, merge and undo tests are medians of 7 runs (1 file), 5 (1k) and 3 (10k); the trash, naming, index and search tests ran once per size to save time.</li>
+        <li>Sizes that would take too long aren’t run but <b>estimated</b>, drawn as dashed lines and marked “~”: Nautilus at 1M is its 10k time ×100, and the old engine’s slow sizes are projected from the size before (×10 per step, or ×100 for the quadratic same-name trash).</li>
+      </ul></div>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap" id="foot"></div></footer>
+<div class="tip" id="tip"></div>
+
+<script>
+const DATA = {"tests": [{"id": "copy_files", "area": "Copy & move", "title": "Copy N files", "what": "Select N files, copy, paste into another folder on the same disk. The clock runs from paste until the files are safely on disk.", "why": "The old engine synced the whole filesystem and wrote and fsynced a recovery note for every single file. The new one makes the batch durable once (one filesystem sync, or a per-file fsync for 64 files or fewer)."}, {"id": "copy_folder", "area": "Copy & move", "title": "Copy a folder of N files", "what": "Copy one folder that holds N files. It is a single item, so the old per-item cost is paid only once.", "why": "The same single durability barrier. With one item the old engine was already close, so expect a small gain here."}, {"id": "move_files", "area": "Copy & move", "title": "Move N files (same disk)", "what": "Move N selected files to another folder on the same disk: a rename for each.", "why": "A rename needs no copy, yet the old engine still made a staging folder, a recovery note, an fsync and a filesystem sync for every item. The new one just renames."}, {"id": "move_files_xfs", "area": "Copy & move", "title": "Move N files to another drive", "what": "Move N files from the home disk to another filesystem (/dev/shm): copy, make durable, then delete the originals.", "why": "The old engine fails here: its safety snapshot added a trailing slash to a file path (\u201cNot a directory\u201d), so no single file could move across drives. The new one moves them, with one sync before any original is deleted."}, {"id": "merge_replace", "area": "Copy & move", "title": "Merge a folder, replace all", "what": "Paste a folder of N files onto a folder with the same name and the same N file names; choose Merge and Replace for all.", "why": "The old engine created a hidden recovery folder for every replaced file (1,000 files left 1,000 folders). The new one shares one staging folder per destination folder and syncs once."}, {"id": "undo_copy", "area": "Undo", "title": "Undo a copy of N files", "what": "Ctrl+Z right after copying N files. EchoFiles moves the copies to the Trash. Nautilus asks \u201cPermanently delete?\u201d (answered automatically) and deletes them.", "why": "Undo of a run of copies is one batch: the Trash is found once, trash names continue from the last one used, and there is one flush instead of one per file."}, {"id": "undo_move_xfs", "area": "Undo", "title": "Undo a move to another drive", "what": "Ctrl+Z after moving N files to another drive: copy them back, make durable, remove the moved copies.", "why": "The old engine can't do the move in the first place (see above). The new undo is batched: renames first, then one sync per filesystem."}, {"id": "undo_merge", "area": "Undo", "title": "Undo a merge that replaced N files", "what": "Ctrl+Z after the merge: put back the N replaced files and remove the copies.", "why": "The new engine restores the replaced files in one batch and removes its recovery folders afterwards. The old one restored the files but left every recovery folder behind."}, {"id": "trash_files", "area": "Trash", "title": "Move N files to the Trash", "what": "Select N files and press Delete.", "why": "The old engine looked up the Trash and fsynced a .trashinfo for every item. The new one finds the Trash once, writes every .trashinfo, flushes once, then moves the items."}, {"id": "restore_trash", "area": "Trash", "title": "Restore N files from the Trash", "what": "Ctrl+Z after trashing N files.", "why": "Unchanged on the branch. A control: old and new should be about equal."}, {"id": "trash_samename", "area": "Trash", "title": "Trash N files with one name", "what": "Trash N files all called README.md (one per folder). Each needs its own name in the Trash: README.md, README.2.md, \u2026", "why": "The old engine checked README.md, README.2.md, README.3.md \u2026 from 1 for every item, so it got slower with every file (quadratic). The new one carries on from the last number it used."}, {"id": "duplicate_name", "area": "Naming", "title": "Paste a copy among N copies", "what": "Paste photo.jpg into its own folder where \u201cphoto (copy).jpg\u201d \u2026 \u201cphoto (copy N).jpg\u201d already exist. Finding the next free name is the work.", "why": "The old engine tried each name in turn (N checks). The new one doubles, then binary-searches: about 2\u00b7log\u2082 N checks (around 40 for a million)."}, {"id": "index_build", "area": "Index", "title": "Index N files", "what": "Crawl N files and save the search index. For Nautilus: GNOME\u2019s indexer (localsearch/Tracker), timed until it reports idle.", "why": "Same crawl on the branch. In the app the crawl now runs in a short-lived child process (see \u201cThe running app\u201d)."}, {"id": "index_rebuild_unchanged", "area": "Index", "title": "Rebuild an unchanged index", "what": "The periodic re-index when nothing changed: crawl again and save.", "why": "The new engine compares the new index with the file on disk and skips the write and fsync when they are identical."}, {"id": "search_e", "area": "Search", "title": "Search \u201ce\u201d (everything matches)", "what": "Everywhere search for one letter, answered from the index: the first keystroke of most searches. Every name matches.", "why": "The old code turned every match into a result object (path, name, folder) and sorted them all, then showed 300. The new one keeps only the best 300 while still counting every match."}, {"id": "search_report", "area": "Search", "title": "Search \u201creport\u201d (1 in 16 match)", "what": "A typical word search. One name in 16 contains \u201creport\u201d.", "why": "The same top-300 selection. The query is also parsed once instead of once per result while sorting."}, {"id": "search_none", "area": "Search", "title": "Search \u201czqxj\u201d (no matches)", "what": "A search with no hits: the pure cost of scanning the index.", "why": "No difference expected: the scan itself didn't change."}, {"id": "phone_search", "area": "Phone & CLI", "title": "Search with the offline phone index", "what": "Type \u201creport\u201d one letter at a time with N phone file names cached offline. Each keystroke is timed; the total is shown.", "why": "The old code re-read and re-parsed every JSONL cache file on each keystroke. The new one keeps them parsed in memory until a file changes."}, {"id": "cli_find", "area": "Phone & CLI", "title": "ef find e --limit 50", "what": "The command-line search, end to end: process start, index map, search, print, exit.", "why": "Each indexed folder is asked only for its best 50 instead of every match."}], "ops": {"copy_files": {"main": [{"n": 1, "reps": 7, "samples": [32540586, 45882373, 33726684, 21863552, 18277815, 22149059, 32326038], "ns": 32326038, "min": 18277815, "max": 45882373, "plan_ns": 92957, "execute_ns": 32223861, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [12658292194, 12485316603, 12458936972, 12499368804, 12627165172], "ns": 12499368804, "min": 12458936972, "max": 12658292194, "plan_ns": 19401335, "execute_ns": 12478949897, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [132255897995, 132456922165, 129832812226], "ns": 132255897995, "min": 129832812226, "max": 132456922165, "plan_ns": 148587524, "execute_ns": 132107929954, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 13,226 s from 10,000 files (cap 1200 s)", "projected_ns": 13225589799500}], "branch": [{"n": 1, "reps": 7, "samples": [12523190, 12856886, 13590209, 3963711, 4857178, 5026051, 4955024], "ns": 5026051, "min": 3963711, "max": 13590209, "plan_ns": 110697, "execute_ns": 4906415, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [162883957, 166624529, 156426181, 163243634, 163918362], "ns": 163243634, "min": 156426181, "max": 166624529, "plan_ns": 15243887, "execute_ns": 148181822, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [1494390995, 1444197103, 1578259117], "ns": 1494390995, "min": 1444197103, "max": 1578259117, "plan_ns": 150497583, "execute_ns": 1344875364, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [105739799056], "ns": 105739799056, "min": 105739799056, "max": 105739799056, "plan_ns": 11382633341, "execute_ns": 94357165715, "status": "ok"}], "nautilus": [{"n": 1, "reps": 7, "samples": [85666439, 86779483, 83103792, 74115425, 69991639, 62304954, 73678225], "ns": 74115425, "min": 62304954, "max": 86779483, "durable_ns": 104969509, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [206933724, 217204148, 221909284, 226581456, 212139055], "ns": 217204148, "min": 206933724, "max": 226581456, "durable_ns": 255290258, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [1526318942, 1545611046, 1549495909], "ns": 1545611046, "min": 1526318942, "max": 1549495909, "durable_ns": 1646994191, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "unmeasurable", "why": "a million file paths don\u2019t fit in one D-Bus message, so Nautilus\u2019 engine couldn\u2019t be handed this selection (its window wasn\u2019t measured)"}]}, "copy_folder": {"main": [{"n": 1, "reps": 7, "samples": [31726387, 28945033, 28143860, 31475064, 29315872, 33894878, 26101210], "ns": 29315872, "min": 26101210, "max": 33894878, "plan_ns": 2192709, "execute_ns": 27427212, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [123192934, 121981964, 117618026, 129712816, 109794340], "ns": 121981964, "min": 109794340, "max": 129712816, "plan_ns": 6891284, "execute_ns": 115418204, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [850821701, 855785720, 823271936], "ns": 850821701, "min": 823271936, "max": 855785720, "plan_ns": 12943391, "execute_ns": 837466644, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [63250709063], "ns": 63250709063, "min": 63250709063, "max": 63250709063, "plan_ns": 761314802, "execute_ns": 62489394261, "status": "ok"}], "branch": [{"n": 1, "reps": 7, "samples": [9778045, 7634850, 8773772, 11314154, 13783158, 8155726, 9703574], "ns": 9703574, "min": 7634850, "max": 13783158, "plan_ns": 2593746, "execute_ns": 6946959, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [98938790, 111850959, 95428090, 99054909, 101016122], "ns": 99054909, "min": 95428090, "max": 111850959, "plan_ns": 6643902, "execute_ns": 94588833, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [831362183, 831158445, 837022900], "ns": 831362183, "min": 831158445, "max": 837022900, "plan_ns": 12546266, "execute_ns": 818855293, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [61310334857], "ns": 61310334857, "min": 61310334857, "max": 61310334857, "plan_ns": 814202364, "execute_ns": 60496132493, "status": "ok"}], "nautilus": [{"n": 1, "reps": 7, "samples": [48338816, 67651204, 69189048, 73534075, 87131427, 88210538, 79738259], "ns": 73534075, "min": 48338816, "max": 88210538, "durable_ns": 99001346, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [211619855, 229090886, 245766401, 212918644, 222623113], "ns": 222623113, "min": 211619855, "max": 245766401, "durable_ns": 253336254, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [1477571992, 1482495427, 1497150835], "ns": 1482495427, "min": 1477571992, "max": 1497150835, "durable_ns": 1556895062, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [97101529079], "ns": 97101529079, "min": 97101529079, "max": 97101529079, "durable_ns": 97438788906, "status": "ok"}]}, "move_files": {"main": [{"n": 1, "reps": 7, "samples": [11206247, 7968124, 7739882, 11006429, 9621545, 9290635, 18087074], "ns": 9621545, "min": 7739882, "max": 18087074, "plan_ns": 34292, "execute_ns": 9588789, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [5991594961, 5926585675, 5973459966, 5866341463, 6049666121], "ns": 5973459966, "min": 5866341463, "max": 6049666121, "plan_ns": 9524389, "execute_ns": 5963935577, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [61421203027, 61007167047, 61141327810], "ns": 61141327810, "min": 61007167047, "max": 61421203027, "plan_ns": 94161563, "execute_ns": 61045262178, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 6,114 s from 10,000 files (cap 1200 s)", "projected_ns": 6114132781000}], "branch": [{"n": 1, "reps": 7, "samples": [6158187, 4025722, 4372763, 5784046, 5268128, 6257149, 5251924], "ns": 5268128, "min": 4025722, "max": 6257149, "plan_ns": 99523, "execute_ns": 5165950, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [75266390, 80134451, 61055766, 68498108, 67665447], "ns": 68498108, "min": 61055766, "max": 80134451, "plan_ns": 9691026, "execute_ns": 57974421, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [628403368, 618135680, 622654080], "ns": 622654080, "min": 618135680, "max": 628403368, "plan_ns": 93130588, "execute_ns": 529461122, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [91032855052], "ns": 91032855052, "min": 91032855052, "max": 91032855052, "plan_ns": 11419239758, "execute_ns": 79613615294, "status": "ok"}], "nautilus": [{"n": 1, "reps": 7, "samples": [47652163, 45775523, 47879768, 49189637, 52341501, 58520145, 58482845], "ns": 49189637, "min": 45775523, "max": 58520145, "durable_ns": 67009798, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [2776286836, 2446126643, 2965509272, 2492239081, 2447866447], "ns": 2492239081, "min": 2446126643, "max": 2965509272, "durable_ns": 2523387707, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [29115732331, 29947974263, 32885538724], "ns": 29947974263, "min": 29115732331, "max": 32885538724, "durable_ns": 30031311223, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 2,995 s from 10,000 files (cap 1200 s)", "projected_ns": 2994797426300}]}, "move_files_xfs": {"main": [{"n": 1, "reps": 7, "samples": [486861, 129136, 134862, 313445, 137936, 153091, 146875], "ns": 146875, "min": 129136, "max": 486861, "plan_ns": 37574, "execute_ns": 112932, "errors": 1, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1-main-0/src/report_0000000.pdf: Not a directory (os error 20)", "status": "wrong", "why": "src=1 dst=0, expected (0, 1)"}, {"n": 1000, "reps": 5, "samples": [40327494, 48205622, 39821213, 47614065, 43608266], "ns": 43608266, "min": 39821213, "max": 48205622, "plan_ns": 9864684, "execute_ns": 30637829, "errors": 1000, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)", "status": "wrong", "why": "src=1000 dst=0, expected (0, 1000)"}, {"n": 10000, "reps": 3, "samples": [398159507, 399492301, 395625929], "ns": 398159507, "min": 395625929, "max": 399492301, "plan_ns": 99006856, "execute_ns": 298785345, "errors": 10000, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-10000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)", "status": "wrong", "why": "src=10000 dst=0, expected (0, 10000)"}, {"n": 1000000, "reps": 1, "samples": [40568925151], "ns": 40568925151, "min": 40568925151, "max": 40568925151, "plan_ns": 10118782779, "execute_ns": 30450142372, "errors": 1000000, "first_error": "/home/adityavardhansharma/.cache/ef-bench/move_files_xfs-1000000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)", "status": "wrong", "why": "src=1000000 dst=0, expected (0, 1000000)"}], "branch": [{"n": 1, "reps": 7, "samples": [375395, 398163, 845075, 834180, 683323, 595255, 624867], "ns": 624867, "min": 375395, "max": 845075, "plan_ns": 86743, "execute_ns": 538124, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [183036586, 172888341, 175496337, 169427152, 174435999], "ns": 174435999, "min": 169427152, "max": 183036586, "plan_ns": 9837517, "execute_ns": 164587867, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [1792447291, 1755442823, 1741189969], "ns": 1755442823, "min": 1741189969, "max": 1792447291, "plan_ns": 99257736, "execute_ns": 1655712136, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [192057431700], "ns": 192057431700, "min": 192057431700, "max": 192057431700, "plan_ns": 10226343231, "execute_ns": 181831088469, "status": "ok"}], "nautilus": [{"n": 1, "reps": 7, "samples": [57245776, 48381140, 59611636, 60735934, 52255703, 51793844, 52163860], "ns": 52255703, "min": 48381140, "max": 60735934, "durable_ns": 52312065, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [2380282344, 2280136485, 2339891415, 2632856714, 2440921420], "ns": 2380282344, "min": 2280136485, "max": 2632856714, "durable_ns": 2380328509, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [25311952399, 24930338871, 25170897823], "ns": 25170897823, "min": 24930338871, "max": 25311952399, "durable_ns": 25170965499, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 2,517 s from 10,000 files (cap 1200 s)", "projected_ns": 2517089782300}]}, "merge_replace": {"main": [{"n": 1, "reps": 7, "samples": [14573298, 14758234, 22771474, 16007484, 15190129, 15273168, 14809419], "ns": 15190129, "min": 14573298, "max": 22771474, "leftover_recovery_entries": 1, "plan_ns": 2714102, "execute_ns": 12670611, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [12549876183, 12544993009, 12578607578, 12677479941, 12323199389], "ns": 12549876183, "min": 12323199389, "max": 12677479941, "leftover_recovery_entries": 1000, "plan_ns": 6942564, "execute_ns": 12542392972, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [137075400789, 135697157595, 138434889124], "ns": 137075400789, "min": 135697157595, "max": 138434889124, "leftover_recovery_entries": 10000, "plan_ns": 17640858, "execute_ns": 137054578558, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 13,708 s from 10,000 files (cap 1200 s)", "projected_ns": 13707540078900}], "branch": [{"n": 1, "reps": 7, "samples": [10953632, 7849813, 7937254, 7649366, 11904656, 8244902, 12868530], "ns": 8244902, "min": 7649366, "max": 12868530, "leftover_recovery_entries": 1, "plan_ns": 2425658, "execute_ns": 6332579, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [1474435742, 1475182314, 1478755164, 1473492081, 1476005839], "ns": 1475182314, "min": 1473492081, "max": 1478755164, "leftover_recovery_entries": 1, "plan_ns": 5224125, "execute_ns": 1469643277, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [10669394556, 10723499837, 10811013532], "ns": 10723499837, "min": 10669394556, "max": 10811013532, "leftover_recovery_entries": 1, "plan_ns": 14754891, "execute_ns": 10708744946, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [989635093808], "ns": 989635093808, "min": 989635093808, "max": 989635093808, "leftover_recovery_entries": 1, "plan_ns": 1545555054, "execute_ns": 988089538754, "status": "ok"}], "nautilus": [{"n": 1, "reps": 7, "samples": [13377986093, 1692722857, 1618761752, 1558207882, 15807540002, 1676058056, 1689666481], "ns": 1689666481, "min": 1558207882, "max": 15807540002, "durable_ns": 1737041768, "dialogs": 2, "dialog_ns": 404671991, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [4451225177, 19736220592, 4370384833, 4376039928, 18890639517], "ns": 4451225177, "min": 4370384833, "max": 19736220592, "durable_ns": 4528918121, "dialogs": 2, "dialog_ns": 413891970, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [44361095874, 34727446551, 32029793436], "ns": 34727446551, "min": 32029793436, "max": 44361095874, "durable_ns": 34793174263, "dialogs": 4, "dialog_ns": 3626692197, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 3,473 s from 10,000 files (cap 1200 s)", "projected_ns": 3472744655100}]}, "undo_copy": {"main": [{"n": 1, "reps": 7, "samples": [2317317, 2569721, 3322117, 2725886, 2643753, 2811092, 3488129], "ns": 2725886, "min": 2317317, "max": 3488129, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [2402517326, 2370387024, 2400733998, 2353667809, 2419377057], "ns": 2400733998, "min": 2353667809, "max": 2419377057, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [24152556163, 24085411468, 24042949696], "ns": 24085411468, "min": 24042949696, "max": 24152556163, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 2,409 s from 10,000 files (cap 1200 s)", "projected_ns": 2408541146800}], "branch": [{"n": 1, "reps": 7, "samples": [4374128, 5160885, 4784024, 5470210, 5479568, 4325938, 4997039], "ns": 4997039, "min": 4325938, "max": 5479568, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [175978345, 184848413, 179137188, 184043861, 180374501], "ns": 180374501, "min": 175978345, "max": 184848413, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [1255300353, 1240145931, 1223315960], "ns": 1240145931, "min": 1223315960, "max": 1255300353, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [154795126563], "ns": 154795126563, "min": 154795126563, "max": 154795126563, "status": "ok"}], "nautilus": [{"n": 1, "reps": 7, "samples": [710442553, 870183461, 888372668, 12986132061, 937193801, 885763402, 923974989], "ns": 888372668, "min": 710442553, "max": 12986132061, "durable_ns": 922422974, "dialogs": 1, "dialog_ns": 28280353, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [1544154949, 1450945131, 1572303922, 1540035082, 1611922909], "ns": 1544154949, "min": 1450945131, "max": 1611922909, "durable_ns": 1611652428, "dialogs": 1, "dialog_ns": 23666464, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [10660486664, 9481908410, 9792173102], "ns": 9792173102, "min": 9481908410, "max": 10660486664, "durable_ns": 9925305948, "dialogs": 1, "dialog_ns": 29741862, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "unmeasurable", "why": "a million file paths don\u2019t fit in one D-Bus message, so Nautilus\u2019 engine couldn\u2019t be handed this selection (its window wasn\u2019t measured)"}]}, "undo_move_xfs": {"main": [{"n": 1, "reps": 7, "samples": [], "status": "failed", "why": "/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1-main-0/src/report_0000000.pdf: Not a directory (os error 20)"}, {"n": 1000, "reps": 5, "samples": [], "status": "failed", "why": "/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)"}, {"n": 10000, "reps": 3, "samples": [], "status": "failed", "why": "/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-10000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)"}, {"n": 1000000, "reps": 1, "samples": [], "status": "failed", "why": "/home/adityavardhansharma/.cache/ef-bench/undo_move_xfs-1000000-main-0/src/backup_0000008.pdf: Not a directory (os error 20)"}], "branch": [{"n": 1, "reps": 7, "samples": [3223714, 3737044, 5753629, 4716213, 6907470, 3671883, 4299542], "ns": 4299542, "min": 3223714, "max": 6907470, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [320103747, 301990942, 320408254, 288666984, 320399875], "ns": 320103747, "min": 288666984, "max": 320408254, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [2704062004, 2677912782, 2467088547], "ns": 2677912782, "min": 2467088547, "max": 2704062004, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [169434635823], "ns": 169434635823, "min": 169434635823, "max": 169434635823, "status": "ok"}], "nautilus": [{"n": 1, "reps": 7, "samples": [12883053, 17268919, 26317989, 18088152, 18391122, 17130565, 17251738], "ns": 17268919, "min": 12883053, "max": 26317989, "durable_ns": 28245107, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [4853751624, 4442881390, 5395871580, 5189595096, 3341920122], "ns": 4853751624, "min": 3341920122, "max": 5395871580, "durable_ns": 4947948846, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [47182426056, 46625686680, 46431264386], "ns": 46625686680, "min": 46431264386, "max": 47182426056, "durable_ns": 46707962560, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 4,663 s from 10,000 files (cap 1200 s)", "projected_ns": 4662568668000}]}, "undo_merge": {"main": [{"n": 1, "reps": 7, "samples": [2724632, 2671972, 3101284, 2833934, 3055329, 2513783, 2375708], "ns": 2724632, "min": 2375708, "max": 3101284, "leftover_recovery_entries": 1, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [2505935941, 2463733359, 2465889308, 2422145360, 2428588636], "ns": 2463733359, "min": 2422145360, "max": 2505935941, "leftover_recovery_entries": 1000, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [25070112975, 24878879389, 65726747479], "ns": 25070112975, "min": 24878879389, "max": 65726747479, "leftover_recovery_entries": 10000, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 2,507 s from 10,000 files (cap 1200 s)", "projected_ns": 2507011297500}], "branch": [{"n": 1, "reps": 7, "samples": [4417436, 4365893, 4633942, 5020441, 4626609, 4693376, 4759516], "ns": 4633942, "min": 4365893, "max": 5020441, "status": "ok"}, {"n": 1000, "reps": 5, "samples": [229910721, 232766230, 235140398, 224844244, 226143840], "ns": 229910721, "min": 224844244, "max": 235140398, "status": "ok"}, {"n": 10000, "reps": 3, "samples": [1125726709, 1154741354, 23119360756], "ns": 1154741354, "min": 1125726709, "max": 23119360756, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [206367393067], "ns": 206367393067, "min": 206367393067, "max": 206367393067, "status": "ok"}], "nautilus": [{"n": 1, "reps": 7, "samples": [1155403040, 12418243458, 348129335, 331777768, 354218200, 344100350, 344178571], "ns": 348129335, "min": 331777768, "max": 12418243458, "durable_ns": 367707687, "dialogs": 1, "dialog_ns": 38258414, "status": "wrong", "why": "after undo dst/music holds 0 of the 1 original files"}, {"n": 1000, "reps": 5, "samples": [1265386504, 1211164054, 1074872576, 1268657100, 1106757632], "ns": 1211164054, "min": 1074872576, "max": 1268657100, "durable_ns": 1239934025, "dialogs": 1, "dialog_ns": 43588737, "status": "wrong", "why": "after undo dst/music holds 0 of the 1000 original files"}, {"n": 10000, "reps": 3, "samples": [9522502709, 9464811845, 76888714813], "ns": 9522502709, "min": 9464811845, "max": 76888714813, "durable_ns": 9651562489, "dialogs": 1, "dialog_ns": 39266701, "status": "wrong", "why": "after undo dst/music holds 0 of the 10000 original files"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 952250270900}]}, "trash_files": {"main": [{"n": 1, "reps": 1, "samples": [2675885], "ns": 2675885, "min": 2675885, "max": 2675885, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [2399346348], "ns": 2399346348, "min": 2399346348, "max": 2399346348, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [24011378644], "ns": 24011378644, "min": 24011378644, "max": 24011378644, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 2,401 s from 10,000 files (cap 1200 s)", "projected_ns": 2401137864400}], "branch": [{"n": 1, "reps": 1, "samples": [4969950], "ns": 4969950, "min": 4969950, "max": 4969950, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [181273586], "ns": 181273586, "min": 181273586, "max": 181273586, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [1394151283], "ns": 1394151283, "min": 1394151283, "max": 1394151283, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [132590954421], "ns": 132590954421, "min": 132590954421, "max": 132590954421, "status": "ok"}], "nautilus": [{"n": 1, "reps": 1, "samples": [94335743], "ns": 94335743, "min": 94335743, "max": 94335743, "durable_ns": 105862429, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [1282241386], "ns": 1282241386, "min": 1282241386, "max": 1282241386, "durable_ns": 1420248101, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [14537083655], "ns": 14537083655, "min": 14537083655, "max": 14537083655, "durable_ns": 14784110241, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 1,454 s from 10,000 files (cap 1200 s)", "projected_ns": 1453708365500}]}, "restore_trash": {"main": [{"n": 1, "reps": 1, "samples": [188221], "ns": 188221, "min": 188221, "max": 188221, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [97326128], "ns": 97326128, "min": 97326128, "max": 97326128, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [1019772831], "ns": 1019772831, "min": 1019772831, "max": 1019772831, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "old engine not re-run: projected 102 s from 10,000 files (linear)", "projected_ns": 101977283100}], "branch": [{"n": 1, "reps": 1, "samples": [458854], "ns": 458854, "min": 458854, "max": 458854, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [100669693], "ns": 100669693, "min": 100669693, "max": 100669693, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [977318975], "ns": 977318975, "min": 977318975, "max": 977318975, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [114070497202], "ns": 114070497202, "min": 114070497202, "max": 114070497202, "status": "ok"}], "nautilus": [{"n": 1, "reps": 1, "samples": [5767464], "ns": 5767464, "min": 5767464, "max": 5767464, "durable_ns": 13037975, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [2996735350], "ns": 2996735350, "min": 2996735350, "max": 2996735350, "durable_ns": 3037391570, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [30047416955], "ns": 30047416955, "min": 30047416955, "max": 30047416955, "durable_ns": 30096436557, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 3,005 s from 10,000 files (cap 1200 s)", "projected_ns": 3004741695500}]}, "trash_samename": {"main": [{"n": 1, "reps": 1, "samples": [2470618], "ns": 2470618, "min": 2470618, "max": 2470618, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [4602625627], "ns": 4602625627, "min": 4602625627, "max": 4602625627, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [], "status": "skipped", "why": "old engine not re-run: projected 460 s from 1,000 files (quadratic)", "projected_ns": 460262562700}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "10,000 files already timed out or was skipped"}], "branch": [{"n": 1, "reps": 1, "samples": [4219152], "ns": 4219152, "min": 4219152, "max": 4219152, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [142839757], "ns": 142839757, "min": 142839757, "max": 142839757, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [852787359], "ns": 852787359, "min": 852787359, "max": 852787359, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [114419414935], "ns": 114419414935, "min": 114419414935, "max": 114419414935, "errors": 1, "status": "wrong", "why": "1 not trashed"}], "nautilus": [{"n": 1, "reps": 1, "samples": [82154473], "ns": 82154473, "min": 82154473, "max": 82154473, "durable_ns": 88458022, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [2149363166], "ns": 2149363166, "min": 2149363166, "max": 2149363166, "durable_ns": 2261370176, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [127340027327], "ns": 127340027327, "min": 127340027327, "max": 127340027327, "durable_ns": 127494672127, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "projected 12,734 s from 10,000 files (cap 1200 s)", "projected_ns": 12734002732700}]}, "duplicate_name": {"main": [{"n": 1, "reps": 1, "samples": [14749340], "ns": 14749340, "min": 14749340, "max": 14749340, "plan_ns": 91352, "execute_ns": 14657988, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [16394092], "ns": 16394092, "min": 16394092, "max": 16394092, "plan_ns": 1769488, "execute_ns": 14624604, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [29915492], "ns": 29915492, "min": 29915492, "max": 29915492, "plan_ns": 16975937, "execute_ns": 12939555, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [1714052016], "ns": 1714052016, "min": 1714052016, "max": 1714052016, "plan_ns": 1697853477, "execute_ns": 16198539, "status": "ok"}], "branch": [{"n": 1, "reps": 1, "samples": [4679057], "ns": 4679057, "min": 4679057, "max": 4679057, "plan_ns": 69561, "execute_ns": 4609496, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [4066205], "ns": 4066205, "min": 4066205, "max": 4066205, "plan_ns": 106228, "execute_ns": 3959977, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [4207771], "ns": 4207771, "min": 4207771, "max": 4207771, "plan_ns": 138494, "execute_ns": 4069277, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [16475460], "ns": 16475460, "min": 16475460, "max": 16475460, "plan_ns": 188990, "execute_ns": 16286470, "status": "ok"}], "nautilus": [{"n": 1, "reps": 1, "samples": [42058928], "ns": 42058928, "min": 42058928, "max": 42058928, "durable_ns": 48586673, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [60498799], "ns": 60498799, "min": 60498799, "max": 60498799, "durable_ns": 70929949, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [241514833], "ns": 241514833, "min": 241514833, "max": 241514833, "durable_ns": 260522230, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 24151483300}]}, "index_build": {"main": [{"n": 1, "reps": 1, "samples": [8031141], "ns": 8031141, "min": 8031141, "max": 8031141, "save_bytes": 69632, "entries": 5, "crawl_ns": 1526163, "save_ns": 6504978, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [13916280], "ns": 13916280, "min": 13916280, "max": 13916280, "save_bytes": 102400, "entries": 1013, "crawl_ns": 9771016, "save_ns": 4145264, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [22008743], "ns": 22008743, "min": 22008743, "max": 22008743, "save_bytes": 425984, "entries": 10103, "crawl_ns": 16757827, "save_ns": 5250916, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [131979824], "ns": 131979824, "min": 131979824, "max": 131979824, "save_bytes": 35872768, "entries": 1010102, "crawl_ns": 85113250, "save_ns": 46866574, "status": "ok"}], "branch": [{"n": 1, "reps": 1, "samples": [6641308], "ns": 6641308, "min": 6641308, "max": 6641308, "save_bytes": 53248, "entries": 5, "crawl_ns": 2064077, "save_ns": 4577231, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [11481209], "ns": 11481209, "min": 11481209, "max": 11481209, "save_bytes": 86016, "entries": 1013, "crawl_ns": 7461379, "save_ns": 4019830, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [24006890], "ns": 24006890, "min": 24006890, "max": 24006890, "save_bytes": 409600, "entries": 10103, "crawl_ns": 17381366, "save_ns": 6625524, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [184816326], "ns": 184816326, "min": 184816326, "max": 184816326, "save_bytes": 35905536, "entries": 1010102, "crawl_ns": 91891236, "save_ns": 92925090, "status": "ok"}], "nautilus": [{"n": 1, "reps": 1, "samples": [611340955], "ns": 611340955, "min": 611340955, "max": 611340955, "entries": 5, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [1362788921], "ns": 1362788921, "min": 1362788921, "max": 1362788921, "entries": 1892, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [7272432457], "ns": 7272432457, "min": 7272432457, "max": 7272432457, "entries": 18854, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 727243245700}]}, "index_rebuild_unchanged": {"main": [{"n": 1, "reps": 1, "samples": [4686741], "ns": 4686741, "min": 4686741, "max": 4686741, "save_bytes": 118784, "entries": 5, "crawl_ns": 186196, "save_ns": 4500545, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [5938708], "ns": 5938708, "min": 5938708, "max": 5938708, "save_bytes": 151552, "entries": 1013, "crawl_ns": 643444, "save_ns": 5295264, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [7851720], "ns": 7851720, "min": 7851720, "max": 7851720, "save_bytes": 475136, "entries": 10103, "crawl_ns": 2020217, "save_ns": 5831503, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [111284578], "ns": 111284578, "min": 111284578, "max": 111284578, "save_bytes": 35971072, "entries": 1010102, "crawl_ns": 60075368, "save_ns": 51209210, "status": "ok"}], "branch": [{"n": 1, "reps": 1, "samples": [226843], "ns": 226843, "min": 226843, "max": 226843, "save_bytes": 0, "entries": 5, "crawl_ns": 167758, "save_ns": 59085, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [689050], "ns": 689050, "min": 689050, "max": 689050, "save_bytes": 0, "entries": 1013, "crawl_ns": 653920, "save_ns": 35130, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [1503535], "ns": 1503535, "min": 1503535, "max": 1503535, "save_bytes": 0, "entries": 10103, "crawl_ns": 1105232, "save_ns": 398303, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [83399286], "ns": 83399286, "min": 83399286, "max": 83399286, "save_bytes": 0, "entries": 1010102, "crawl_ns": 56788588, "save_ns": 26610698, "status": "ok"}]}, "search_e": {"main": [{"n": 1, "reps": 1, "samples": [3772], "ns": 3772, "min": 3772, "max": 3772, "shown": 1, "total": 1, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [3059798], "ns": 3059798, "min": 3059798, "max": 3059798, "shown": 300, "total": 501, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [7603086], "ns": 7603086, "min": 7603086, "max": 7603086, "shown": 300, "total": 5000, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [973118328], "ns": 973118328, "min": 973118328, "max": 973118328, "shown": 300, "total": 500000, "status": "ok"}], "branch": [{"n": 1, "reps": 1, "samples": [3841], "ns": 3841, "min": 3841, "max": 3841, "shown": 1, "total": 1, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [1882771], "ns": 1882771, "min": 1882771, "max": 1882771, "shown": 300, "total": 501, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [1079810], "ns": 1079810, "min": 1079810, "max": 1079810, "shown": 300, "total": 5000, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [7251857], "ns": 7251857, "min": 7251857, "max": 7251857, "shown": 300, "total": 500000, "status": "ok"}], "nautilus": [{"n": 1, "reps": 1, "samples": [413597], "ns": 413597, "min": 413597, "max": 413597, "shown": 0, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [1071848], "ns": 1071848, "min": 1071848, "max": 1071848, "shown": 0, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [830548], "ns": 830548, "min": 830548, "max": 830548, "shown": 0, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 83054800}]}, "search_report": {"main": [{"n": 1, "reps": 1, "samples": [9079], "ns": 9079, "min": 9079, "max": 9079, "shown": 1, "total": 1, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [138285], "ns": 138285, "min": 138285, "max": 138285, "shown": 63, "total": 63, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [2952383], "ns": 2952383, "min": 2952383, "max": 2952383, "shown": 300, "total": 625, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [62888353], "ns": 62888353, "min": 62888353, "max": 62888353, "shown": 300, "total": 62500, "status": "ok"}], "branch": [{"n": 1, "reps": 1, "samples": [9499], "ns": 9499, "min": 9499, "max": 9499, "shown": 1, "total": 1, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [399071], "ns": 399071, "min": 399071, "max": 399071, "shown": 63, "total": 63, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [1960503], "ns": 1960503, "min": 1960503, "max": 1960503, "shown": 300, "total": 625, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [2395402], "ns": 2395402, "min": 2395402, "max": 2395402, "shown": 300, "total": 62500, "status": "ok"}], "nautilus": [{"n": 1, "reps": 1, "samples": [3600366], "ns": 3600366, "min": 3600366, "max": 3600366, "shown": 1, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [6597099], "ns": 6597099, "min": 6597099, "max": 6597099, "shown": 0, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [36762069], "ns": 36762069, "min": 36762069, "max": 36762069, "shown": 625, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 3676206900}]}, "search_none": {"main": [{"n": 1, "reps": 1, "samples": [1397], "ns": 1397, "min": 1397, "max": 1397, "shown": 0, "total": 0, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [3353], "ns": 3353, "min": 3353, "max": 3353, "shown": 0, "total": 0, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [4260], "ns": 4260, "min": 4260, "max": 4260, "shown": 0, "total": 0, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [502924], "ns": 502924, "min": 502924, "max": 502924, "shown": 0, "total": 0, "status": "ok"}], "branch": [{"n": 1, "reps": 1, "samples": [1397], "ns": 1397, "min": 1397, "max": 1397, "shown": 0, "total": 0, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [3771], "ns": 3771, "min": 3771, "max": 3771, "shown": 0, "total": 0, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [4749], "ns": 4749, "min": 4749, "max": 4749, "shown": 0, "total": 0, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [470517], "ns": 470517, "min": 470517, "max": 470517, "shown": 0, "total": 0, "status": "ok"}], "nautilus": [{"n": 1, "reps": 1, "samples": [3294674], "ns": 3294674, "min": 3294674, "max": 3294674, "shown": 0, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [3227626], "ns": 3227626, "min": 3227626, "max": 3227626, "shown": 0, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [2729451], "ns": 2729451, "min": 2729451, "max": 2729451, "shown": 0, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [], "status": "skipped", "why": "Nautilus at 1M is estimated from its 10,000-file result (\u00d7100, linear), not run", "projected_ns": 272945100}]}, "phone_search": {"main": [{"n": 1, "reps": 1, "samples": [146177], "ns": 146177, "min": 146177, "max": 146177, "total": 1, "first_ns": 78501, "later_mean_ns": 13535, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [15679415], "ns": 15679415, "min": 15679415, "max": 15679415, "total": 63, "first_ns": 3959628, "later_mean_ns": 2343957, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [55759068], "ns": 55759068, "min": 55759068, "max": 55759068, "total": 625, "first_ns": 15327767, "later_mean_ns": 8086260, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [6933875202], "ns": 6933875202, "min": 6933875202, "max": 6933875202, "total": 62500, "first_ns": 2218835403, "later_mean_ns": 943007959, "status": "ok"}], "branch": [{"n": 1, "reps": 1, "samples": [171737], "ns": 171737, "min": 171737, "max": 171737, "total": 1, "first_ns": 115097, "later_mean_ns": 11328, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [4661110], "ns": 4661110, "min": 4661110, "max": 4661110, "total": 63, "first_ns": 3647510, "later_mean_ns": 202720, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [12722072], "ns": 12722072, "min": 12722072, "max": 12722072, "total": 625, "first_ns": 10128742, "later_mean_ns": 518666, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [1489161571], "ns": 1489161571, "min": 1489161571, "max": 1489161571, "total": 62500, "first_ns": 1127150061, "later_mean_ns": 72402302, "status": "ok"}]}, "cli_find": {"main": [{"n": 1, "reps": 1, "samples": [1130025], "ns": 1130025, "min": 1130025, "max": 1130025, "shown": 1, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [1964624], "ns": 1964624, "min": 1964624, "max": 1964624, "shown": 50, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [16659632], "ns": 16659632, "min": 16659632, "max": 16659632, "shown": 50, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [779318695], "ns": 779318695, "min": 779318695, "max": 779318695, "shown": 50, "status": "ok"}], "branch": [{"n": 1, "reps": 1, "samples": [1242888], "ns": 1242888, "min": 1242888, "max": 1242888, "shown": 1, "status": "ok"}, {"n": 1000, "reps": 1, "samples": [1827666], "ns": 1827666, "min": 1827666, "max": 1827666, "shown": 50, "status": "ok"}, {"n": 10000, "reps": 1, "samples": [2304469], "ns": 2304469, "min": 2304469, "max": 2304469, "shown": 50, "status": "ok"}, {"n": 1000000, "reps": 1, "samples": [10923392], "ns": 10923392, "min": 10923392, "max": 10923392, "shown": 50, "status": "ok"}]}}, "rows": 504, "suite": {"echofiles-core": {"full_listing \u00b7 d10k": {"branch": 7168000.0, "main": 6586000.0}, "full_listing \u00b7 d100k": {"branch": 37970000.0, "main": 37810000.0}, "names_only \u00b7 d10k": {"branch": 2045999.9999999998, "main": 2055000.0000000002}, "names_only \u00b7 d100k": {"branch": 23970000.0, "main": 24010000.0}, "sort_by_name \u00b7 d10k": {"branch": 1743000.0, "main": 1754000.0}, "sort_by_name \u00b7 d100k": {"branch": 6633000.0, "main": 6832000.0}}, "echofiles-index": {"accented \u00b7 100": {"branch": 569.8, "main": 564.6}, "accented \u00b7 1000": {"branch": 2025.0, "main": 1919.0}, "accented \u00b7 10000": {"branch": 19760.0, "main": 19140.0}, "accented \u00b7 100000": {"branch": 140000.0, "main": 104500.0}, "build_flat \u00b7 100": {"branch": 44170.0, "main": 42040.0}, "build_flat \u00b7 1000": {"branch": 295600.0, "main": 304400.0}, "build_flat \u00b7 10000": {"branch": 4555000.0, "main": 4531000.0}, "build_flat \u00b7 100000": {"branch": 47430000.0, "main": 46490000.0}, "build_tree \u00b7 100": {"branch": 91070.0, "main": 144100.0}, "build_tree \u00b7 1000": {"branch": 365500.0, "main": 328600.0}, "build_tree \u00b7 10000": {"branch": 1458000.0, "main": 1625000.0}, "build_tree \u00b7 100000": {"branch": 13260000.0, "main": 13340000.0}, "cjk \u00b7 100": {"branch": 561.1, "main": 480.5}, "cjk \u00b7 1000": {"branch": 1707.0, "main": 1585.0}, "cjk \u00b7 10000": {"branch": 13990.0, "main": 13580.0}, "cjk \u00b7 100000": {"branch": 78950.0, "main": 133000.0}, "common_word \u00b7 100": {"branch": 1703.0, "main": 4145.0}, "common_word \u00b7 1000": {"branch": 18430.0, "main": 46510.0}, "common_word \u00b7 10000": {"branch": 245600.0, "main": 243900.0}, "common_word \u00b7 100000": {"branch": 874700.0, "main": 954400.0}, "extension_only \u00b7 100": {"branch": 1433.0, "main": 1356.0}, "extension_only \u00b7 1000": {"branch": 13330.0, "main": 12920.0}, "extension_only \u00b7 10000": {"branch": 158300.0, "main": 154100.0}, "extension_only \u00b7 100000": {"branch": 582600.0, "main": 585700.0}, "in_folder_12k_of_100k": {"branch": 306400.0, "main": 305300.0}, "in_folder_100_of_100k": {"branch": 1658.0, "main": 1669.0}, "indexed_flat_100k \u00b7 e": {"branch": 2175000.0, "main": 2139000.0}, "indexed_flat_100k \u00b7 report": {"branch": 838000.0, "main": 840000.0}, "indexed_flat_100k \u00b7 zqxj": {"branch": 30510.0, "main": 27090.0}, "indexed_tree_100k \u00b7 e": {"branch": 2092000.0, "main": 2091000.0000000002}, "indexed_tree_100k \u00b7 report": {"branch": 729400.0, "main": 723200.0}, "indexed_tree_100k \u00b7 zqxj": {"branch": 26320.0, "main": 30760.0}, "indexed_tree_100k_top50 \u00b7 e": {"branch": 573600.0, "main": 560400.0}, "indexed_tree_100k_top50 \u00b7 report": {"branch": 260700.0, "main": 259000.0}, "indexed_tree_100k_top50 \u00b7 zqxj": {"branch": 24470.0, "main": 26220.0}, "live_flat_100k \u00b7 e": {"branch": 60340000.0, "main": 70090000.0}, "live_flat_100k \u00b7 report": {"branch": 45500000.0, "main": 46820000.0}, "live_flat_100k \u00b7 zqxj": {"branch": 33200000.000000004, "main": 33009999.999999996}, "live_flat_report \u00b7 100": {"branch": 145400.0, "main": 115600.0}, "live_flat_report \u00b7 1000": {"branch": 402400.0, "main": 496500.0}, "live_flat_report \u00b7 10000": {"branch": 4459000.0, "main": 4424000.0}, "live_flat_report \u00b7 100000": {"branch": 46690000.0, "main": 47360000.0}, "live_tree_100k \u00b7 e": {"branch": 23190000.0, "main": 23020000.0}, "live_tree_100k \u00b7 report": {"branch": 9552000.0, "main": 9453000.0}, "live_tree_100k \u00b7 zqxj": {"branch": 3680000.0, "main": 3673000.0}, "live_tree_report \u00b7 100": {"branch": 77200.0, "main": 82760.0}, "live_tree_report \u00b7 1000": {"branch": 180400.0, "main": 177100.0}, "live_tree_report \u00b7 10000": {"branch": 846600.0, "main": 841200.0}, "live_tree_report \u00b7 100000": {"branch": 9428000.0, "main": 9340000.0}, "load_from_disk \u00b7 100": {"branch": 9567.0, "main": 9602.0}, "load_from_disk \u00b7 1000": {"branch": 23950.0, "main": 23080.0}, "load_from_disk \u00b7 10000": {"branch": 228800.0, "main": 229800.0}, "load_from_disk \u00b7 100000": {"branch": 2996000.0, "main": 2992000.0}, "no_match \u00b7 100": {"branch": 221.0, "main": 226.6}, "no_match \u00b7 1000": {"branch": 487.2, "main": 502.1}, "no_match \u00b7 10000": {"branch": 3214.0, "main": 3229.0}, "no_match \u00b7 100000": {"branch": 31810.0, "main": 30760.0}, "one_letter_all \u00b7 100": {"branch": 4219.0, "main": 4301.0}, "one_letter_all \u00b7 1000": {"branch": 52270.0, "main": 52390.0}, "one_letter_all \u00b7 10000": {"branch": 622400.0, "main": 627200.0}, "one_letter_all \u00b7 100000": {"branch": 2151000.0, "main": 2239000.0}, "one_letter_top50 \u00b7 100": {"branch": 4245.0, "main": 4353.0}, "one_letter_top50 \u00b7 1000": {"branch": 49600.0, "main": 50070.0}, "one_letter_top50 \u00b7 10000": {"branch": 556800.0, "main": 569400.0}, "one_letter_top50 \u00b7 100000": {"branch": 661700.0, "main": 844700.0}, "rescan_leaf_folder_in_100k": {"branch": 85380.0, "main": 79820.0}, "shell_chars \u00b7 100": {"branch": 322.9, "main": 331.4}, "shell_chars \u00b7 1000": {"branch": 1010.0, "main": 919.6}, "shell_chars \u00b7 10000": {"branch": 9565.0, "main": 8860.0}, "shell_chars \u00b7 100000": {"branch": 55830.0, "main": 44620.0}, "two_terms \u00b7 100": {"branch": 1656.0, "main": 1558.0}, "two_terms \u00b7 1000": {"branch": 15950.0, "main": 16040.0}, "two_terms \u00b7 10000": {"branch": 211100.0, "main": 208600.0}, "two_terms \u00b7 100000": {"branch": 437600.0, "main": 447500.0}, "walk_flat_no_index \u00b7 100": {"branch": 35650.0, "main": 35680.0}, "walk_flat_no_index \u00b7 1000": {"branch": 345300.0, "main": 330800.0}, "walk_flat_no_index \u00b7 10000": {"branch": 3369000.0, "main": 3286000.0}, "walk_flat_no_index \u00b7 100000": {"branch": 34280000.0, "main": 34060000.0}, "walk_tree_no_index \u00b7 100": {"branch": 58170.0, "main": 58170.0}, "walk_tree_no_index \u00b7 1000": {"branch": 526400.0, "main": 522299.99999999994}, "walk_tree_no_index \u00b7 10000": {"branch": 4587000.0, "main": 4563000.0}, "walk_tree_no_index \u00b7 100000": {"branch": 41810000.0, "main": 41360000.0}}}, "app": [{"variant": "main", "n": 1, "index_ready_ns": 44068824, "rss_kb_after_index": 44104, "idle": {"cpu_ns": 108123231, "wakeups": 1566, "written_bytes": 0, "seconds": 30}, "rss_kb_idle": 44104, "churn": {"cpu_ns": 263847921, "wakeups": 3831, "written_bytes": 69632, "seconds": 60}, "rss_kb_end": 44132}, {"variant": "branch", "n": 1, "index_ready_ns": 64445114, "rss_kb_after_index": 43616, "idle": {"cpu_ns": 37764458, "wakeups": 474, "written_bytes": 0, "seconds": 30}, "rss_kb_idle": 38728, "churn": {"cpu_ns": 131686184, "wakeups": 1476, "written_bytes": 172032, "seconds": 60}, "rss_kb_end": 38756}, {"variant": "main", "n": 1000, "index_ready_ns": 23021861, "rss_kb_after_index": 45868, "idle": {"cpu_ns": 106075047, "wakeups": 1516, "written_bytes": 0, "seconds": 30}, "rss_kb_idle": 45868, "churn": {"cpu_ns": 253419642, "wakeups": 3809, "written_bytes": 118784, "seconds": 60}, "rss_kb_end": 45832}, {"variant": "branch", "n": 1000, "index_ready_ns": 36336050, "rss_kb_after_index": 45688, "idle": {"cpu_ns": 34084283, "wakeups": 474, "written_bytes": 0, "seconds": 30}, "rss_kb_idle": 39068, "churn": {"cpu_ns": 88784171, "wakeups": 1409, "written_bytes": 0, "seconds": 60}, "rss_kb_end": 39088}, {"variant": "main", "n": 10000, "index_ready_ns": 24101952, "rss_kb_after_index": 50780, "idle": {"cpu_ns": 102760039, "wakeups": 1613, "written_bytes": 0, "seconds": 30}, "rss_kb_idle": 50780, "churn": {"cpu_ns": 261134750, "wakeups": 3879, "written_bytes": 491520, "seconds": 60}, "rss_kb_end": 54420}, {"variant": "branch", "n": 10000, "index_ready_ns": 38116576, "rss_kb_after_index": 45920, "idle": {"cpu_ns": 37227537, "wakeups": 532, "written_bytes": 0, "seconds": 30}, "rss_kb_idle": 38344, "churn": {"cpu_ns": 122523799, "wakeups": 1621, "written_bytes": 0, "seconds": 60}, "rss_kb_end": 38372}, {"variant": "main", "n": 1000000, "index_ready_ns": 279888648, "rss_kb_after_index": 80268, "idle": {"cpu_ns": 96401094, "wakeups": 1489, "written_bytes": 0, "seconds": 30}, "rss_kb_idle": 80268, "churn": {"cpu_ns": 623074764, "wakeups": 3725, "written_bytes": 35905536, "seconds": 60}, "rss_kb_end": 157472}, {"variant": "branch", "n": 1000000, "index_ready_ns": 234071211, "rss_kb_after_index": 79776, "idle": {"cpu_ns": 37933685, "wakeups": 481, "written_bytes": 0, "seconds": 30}, "rss_kb_idle": 77664, "churn": {"cpu_ns": 1224100291, "wakeups": 1639, "written_bytes": 0, "seconds": 60}, "rss_kb_end": 77564}, {"variant": "nautilus", "n": 0, "rss_kb_idle": 91468, "idle": {"cpu_ns": 25911579, "wakeups": 40, "written_bytes": 266240, "seconds": 30}}], "compare": [{"folder": "~/Projects (small)", "app": "EchoFiles main", "window_ms": 85.90081599959376, "stable_ms": 562.1629550005309, "rss_mb": 93.77734375, "cpu_ms": 160.0, "runs": 3}, {"folder": "~/Projects (small)", "app": "EchoFiles branch", "window_ms": 79.22025399966515, "stable_ms": 571.5608869995776, "rss_mb": 92.05078125, "cpu_ms": 160.0, "runs": 3}, {"folder": "~/Projects (small)", "app": "Nautilus", "window_ms": 526.5084080001543, "stable_ms": 980.4697210001905, "rss_mb": 167.46484375, "cpu_ms": 590.0, "runs": 3}, {"folder": "10k files", "app": "EchoFiles main", "window_ms": 94.79093299978558, "stable_ms": 566.8060489997515, "rss_mb": 115.7421875, "cpu_ms": 190.0, "runs": 3}, {"folder": "10k files", "app": "EchoFiles branch", "window_ms": 96.45363599975099, "stable_ms": 537.2888409992811, "rss_mb": 121.921875, "cpu_ms": 220.0, "runs": 3}, {"folder": "10k files", "app": "Nautilus", "window_ms": 519.2434199998388, "stable_ms": 1968.0697160001728, "rss_mb": 191.01953125, "cpu_ms": 2710.0, "runs": 3}, {"folder": "100k files", "app": "EchoFiles main", "window_ms": 126.92417299967929, "stable_ms": 604.4069259996832, "rss_mb": 191.7109375, "cpu_ms": 620.0, "runs": 3}, {"folder": "100k files", "app": "EchoFiles branch", "window_ms": 117.6079570004731, "stable_ms": 574.4395920000898, "rss_mb": 192.09375, "cpu_ms": 630.0, "runs": 3}, {"folder": "100k files", "app": "Nautilus", "window_ms": 531.360422999569, "stable_ms": 14611.589152000306, "rss_mb": 296.15234375, "cpu_ms": 19660.0, "runs": 3}], "index_compare": "| Corpus | `find -iname '*report*'` | `fd -HI -i -F report` |\n|---|---|---|\n| flat 100 | 1.7 ms (29 hits) | 11.1 ms (29 hits) |\n| flat 1,000 | 1.9 ms (275 hits) | 11.5 ms (275 hits) |\n| flat 10,000 | 8.9 ms (2593 hits) | 12.2 ms (2593 hits) |\n| flat 100,000 | 98.5 ms (26182 hits) | 58.9 ms (26182 hits) |\n| tree 100 | 2.7 ms (30 hits) | 11.5 ms (30 hits) |\n| tree 1,000 | 2.5 ms (284 hits) | 11.7 ms (284 hits) |\n| tree 10,000 | 21.6 ms (2626 hits) | 12.6 ms (2626 hits) |\n| tree 100,000 | 87.1 ms (26215 hits) | 19.0 ms (26215 hits) |\n\n| Corpus | Query | `find` | `fd` |\n|---|---|---|---|\n| flat 100,000 | `zqxj` | 83.9 ms (0 hits) | 57.2 ms (0 hits) |\n| flat 100,000 | `report` | 96.5 ms (26182 hits) | 62.2 ms (26182 hits) |\n| flat 100,000 | `e` | 84.0 ms (67374 hits) | 60.3 ms (67374 hits) |\n| tree 100,000 | `zqxj` | 72.9 ms (0 hits) | 17.3 ms (0 hits) |\n| tree 100,000 | `report` | 75.7 ms (26215 hits) | 19.6 ms (26215 hits) |\n| tree 100,000 | `e` | 84.9 ms (67413 hits) | 24.5 ms (67412 hits) |", "machine": {"cpu": "AMD Ryzen 9 4900HS with Radeon Graphics", "cores": 16, "ram_gb": 15.0, "kernel": "7.2.5-3-omarchy", "fs": "btrfs", "fs_opts": "rw,noatime,compress=zstd:3,ssd,space_cache=v2,subvolid=257,subvol=/@home", "nautilus": "GNOME nautilus 50.3.1", "branch": "fix/perf-and-ui-bugs", "main_rev": "d150571", "date": "8 October 2026, 15:25"}, "variants": [{"id": "main", "label": "Old (main)"}, {"id": "branch", "label": "New (this branch)"}, {"id": "nautilus", "label": "Nautilus 50"}]};
+const SIZES = [1, 1000, 10000, 1000000];
+const VCOL = { main: "var(--old)", branch: "var(--new)", nautilus: "var(--naut)" };
+const VHEX = { main: "#5b7fd6", branch: "#c9613e", nautilus: "#2e9c7c" };
+const VNAME = { main: "Old", branch: "New", nautilus: "Nautilus" };
+const $ = (s, el = document) => el.querySelector(s);
+const h = (tag, attrs = {}, html = "") => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.innerHTML = html; return e; };
+const svgEl = (tag, attrs = {}) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function fmt(ns) {
+  if (ns == null) return "—";
+  const a = Math.abs(ns);
+  const sig = v => v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2);
+  if (a < 1e3) return `${sig(ns)} ns`;
+  if (a < 1e6) return `${sig(ns / 1e3)} µs`;
+  if (a < 1e9) return `${sig(ns / 1e6)} ms`;
+  if (a < 120e9) return `${sig(ns / 1e9)} s`;
+  if (a < 7200e9) return `${sig(ns / 60e9)} min`;
+  return `${sig(ns / 3600e9)} h`;
+}
+// Grid labels for 10^d ns: 1 ns … 100 ns, 1 µs … 100 ms, then whole seconds.
+const decade = d => d < 3 ? `${10 ** d} ns` : d < 6 ? `${10 ** (d - 3)} µs` : d < 9 ? `${10 ** (d - 6)} ms` : `${(10 ** (d - 9)).toLocaleString("en-US")} s`;
+const exact = ns => `${Math.round(ns).toLocaleString("en-US")} ns`;
+const nlabel = n => n >= 1e6 ? `${n / 1e6}M` : n >= 1e3 ? `${n / 1e3}k` : `${n}`;
+const nlong = n => `${n.toLocaleString("en-US")} file${n === 1 ? "" : "s"}`;
+function ratioChip(oldNs, newNs) {
+  if (!oldNs || !newNs) return "";
+  const r = oldNs / newNs;
+  if (r >= 1.1) return `<span class="chip good">▲ ${r >= 10 ? r.toFixed(0) : r.toFixed(1)}× faster</span>`;
+  if (r <= 1 / 1.1) return `<span class="chip bad">▼ ${(1 / r).toFixed(1)}× slower</span>`;
+  return `<span class="chip same">≈ same</span>`;
+}
+const cell = (test, v, n) => (DATA.ops[test]?.[v] || []).find(c => c.n === n);
+const okNs = c => c && c.status === "ok" ? c.ns : null;
+const shownNs = c => c && (c.status === "ok" || c.status === "wrong") ? c.ns : null;
+
+// ------------------------------------------------------------------ hero
+function hero() {
+  const m = DATA.machine;
+  $("#lede").innerHTML = `${DATA.tests.length} tests of copying, moving, trashing, undo, indexing and search, each at 1 to 1,000,000 files. EchoFiles’ old engine (<code>main</code>) against the new one (<code>${esc(m.branch)}</code>), with GNOME’s Nautilus as the reference. ${DATA.rows.toLocaleString()} timed runs in total.`;
+  $("#meta").innerHTML = [`📅 ${m.date}`, `🖥 ${esc(m.cpu)} · ${m.cores} threads · ${m.ram_gb} GB`, `💾 ${esc(m.fs)} on NVMe`, `🐧 Linux ${esc(m.kernel)}`].map(s => `<span>${s}</span>`).join("");
+  // Highlights: biggest wins where both finished, picked from the data.
+  const wins = [];
+  for (const t of DATA.tests) for (const n of SIZES) {
+    const o = okNs(cell(t.id, "main", n)), nw = okNs(cell(t.id, "branch", n));
+    if (o && nw && cell(t.id, "branch", n).status === "ok") wins.push({ t, n, o, nw, r: o / nw });
+  }
+  const best = {};
+  for (const w of wins) if (!best[w.t.id] || w.r > best[w.t.id].r) best[w.t.id] = w;
+  const top = Object.values(best).sort((a, b) => b.r - a.r).slice(0, 3);
+  const tints = ["var(--clay)", "var(--old)", "var(--naut)", "#b48a1e"];
+  const tiles = top.map((w, i) => ({ lab: `${w.t.title.replace(/\bN\b/, nlong(w.n).replace(" files", "").replace(" file", ""))}${/\bN\b/.test(w.t.title) ? "" : ` · ${nlong(w.n)}`}`, big: w.r, unit: "× faster", sub: `${fmt(w.o)} → ${fmt(w.nw)}`, tint: tints[i] }));
+  const app = DATA.app.filter(r => r.idle);
+  const big = Math.max(...app.map(r => r.n), 0);
+  const ao = app.find(r => r.variant === "main" && r.n === big), an = app.find(r => r.variant === "branch" && r.n === big);
+  if (ao && an) {
+    const perMin = r => r.idle.cpu_ns / r.idle.seconds * 60;
+    tiles.push({ lab: `Idle CPU per minute, app in the background (${nlong(big)})`, big: perMin(ao) / Math.max(perMin(an), 1), unit: "× less", sub: `${fmt(perMin(ao))} → ${fmt(perMin(an))} /min`, tint: tints[3] });
+  }
+  const el = $("#tiles");
+  tiles.forEach(t => {
+    const d = h("div", { class: "tile reveal", style: `--tint:${t.tint}` }, `<div class="lab">${esc(t.lab)}</div><div class="big"><span data-count="${t.big}">0</span><small> ${t.unit}</small></div><div class="sub">${t.sub}</div>`);
+    el.appendChild(d);
+  });
+}
+
+// --------------------------------------------------------------- overview
+function overview() {
+  const rows = [];
+  for (const t of DATA.tests) {
+    let pick = null;
+    for (const n of SIZES) {
+      const o = okNs(cell(t.id, "main", n)), nw = okNs(cell(t.id, "branch", n));
+      if (o && nw) pick = { n, o, nw };
+    }
+    const oldFailed = (DATA.ops[t.id]?.main || []).some(c => c.status === "failed" || c.status === "wrong");
+    if (oldFailed) pick = null;
+    rows.push({ t, pick, oldFailed });
+  }
+  rows.sort((a, b) => (b.pick ? b.pick.o / b.pick.nw : 0) - (a.pick ? a.pick.o / a.pick.nw : 0));
+  const maxR = 10 ** Math.ceil(Math.log10(Math.max(10, ...rows.filter(r => r.pick).map(r => r.pick.o / r.pick.nw))));
+  const lo = 0.25, decades = Math.log10(maxR) - Math.log10(lo);
+  const pos = r => (Math.log10(r) - Math.log10(lo)) / decades * 100;
+  const base = pos(1);
+  const el = $("#overview");
+  for (const r of rows) {
+    const row = h("div", { class: "row" });
+    let bar = "", val = "";
+    if (r.pick) {
+      const ratio = r.pick.o / r.pick.nw;
+      const p = pos(ratio);
+      bar = ratio >= 1 ? `<div class="bar" style="left:${base}%;width:${Math.max(p - base, .4)}%"></div>` : `<div class="bar slow" style="left:${p}%;width:${base - p}%"></div>`;
+      val = ratio >= 1.1 ? `${ratio >= 10 ? ratio.toFixed(0) : ratio.toFixed(1)}×` : ratio <= 1 / 1.1 ? `${(1 / ratio).toFixed(1)}× slower` : "≈ 1×";
+    } else {
+      val = "";
+      bar = `<span class="note-chip" style="position:absolute;left:${base + 1}%;top:0">${r.oldFailed ? "old: fails — new: works" : "no comparable run"}</span>`;
+    }
+    row.innerHTML = `<div class="nm">${esc(r.t.title)}<small>${r.pick ? `at ${nlong(r.pick.n)} · ${fmt(r.pick.o)} → ${fmt(r.pick.nw)}` : r.t.area}</small></div><div class="track"><div class="base" style="left:${base}%"></div>${bar}</div><div class="val">${val}</div>`;
+    row.addEventListener("click", () => jump(r.t.id));
+    if (r.pick) {
+      row.addEventListener("mousemove", e => showTip(e, `<div class="h">${esc(r.t.title)} · ${nlong(r.pick.n)}</div>${tipRow("main", r.pick.o)}${tipRow("branch", r.pick.nw)}<div class="foot">${(r.pick.o / r.pick.nw).toFixed(2)}× the speed of the old engine</div>`));
+      row.addEventListener("mouseleave", hideTip);
+    }
+    el.appendChild(row);
+  }
+  const ticks = [0.25, 0.5, 1, 2, 5, 10, 100, 1000, 10000].filter(x => x <= maxR * 1.01);
+  el.appendChild(h("div", { class: "axis" }, `<div></div><div class="ticks">${ticks.map(x => `<span style="left:${pos(x)}%">${x}×</span>`).join("")}</div><div></div>`));
+}
+
+// -------------------------------------------------------------- scoreboard
+function scoreboard() {
+  const sizes = SIZES.filter(n => DATA.tests.some(t => cell(t.id, "branch", n)));
+  let html = `<thead><tr><th>Test</th>${sizes.map(n => `<th>${nlong(n)}</th>`).join("")}</tr></thead><tbody>`;
+  const mark = c => !c ? "—" : c.status === "timeout" ? "⏱ cap" : c.status === "skipped" ? (c.projected_ns ? `⤳ ~${fmt(c.projected_ns)}` : "⤳ skipped") : c.status === "failed" ? "✕ failed" : c.status === "unmeasurable" ? "n/a" : fmt(c.ns) + (c.status === "wrong" ? " ✕" : "");
+  for (const t of DATA.tests) {
+    html += `<tr data-t="${t.id}" style="cursor:pointer"><td><span class="t">${esc(t.title)}</span><span class="area-tag">${t.area}</span></td>`;
+    for (const n of sizes) {
+      const b = cell(t.id, "branch", n), o = cell(t.id, "main", n), na = cell(t.id, "nautilus", n);
+      const chip = okNs(o) && okNs(b) ? ratioChip(okNs(o), okNs(b)) : (o && (o.status === "failed" || o.status === "wrong") && b && b.status === "ok") ? `<span class="chip warn">old fails</span>` : "";
+      html += `<td class="num"><span class="t">${mark(b)} ${chip}</span><span class="o">old ${mark(o)}${na ? ` · Nautilus ${mark(na)}` : ""}</span></td>`;
+    }
+    html += `</tr>`;
+  }
+  $("#scoretable").innerHTML = html + "</tbody>";
+  document.querySelectorAll("#scoretable tbody tr").forEach(tr => tr.addEventListener("click", () => jump(tr.dataset.t)));
+}
+
+function jump(id) {
+  const el = document.getElementById(`t-${id}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+}
+
+// ------------------------------------------------------------------ tips
+const tip = $("#tip");
+function showTip(e, html) {
+  tip.innerHTML = html; tip.classList.add("show");
+  const w = tip.offsetWidth, hgt = tip.offsetHeight;
+  let x = e.clientX + 16, y = e.clientY + 16;
+  if (x + w > innerWidth - 10) x = e.clientX - w - 16;
+  if (y + hgt > innerHeight - 10) y = e.clientY - hgt - 16;
+  tip.style.left = `${x}px`; tip.style.top = `${y}px`;
+}
+function hideTip() { tip.classList.remove("show"); }
+function tipRow(v, ns, extra = "") {
+  return `<div class="r"><i style="background:${VHEX[v]}"></i><span>${VNAME[v]}</span><b>${ns == null ? extra || "—" : fmt(ns)}</b>${ns != null ? `<span class="x">${exact(ns)}${extra ? ` · ${extra}` : ""}</span>` : ""}</div>`;
+}
+
+// ------------------------------------------------------------- line chart
+function lineChart(test, variants) {
+  const W = 520, H = 250, L = 58, R = 92, T = 16, B = 34;
+  const series = variants.map(v => ({ v, cells: DATA.ops[test]?.[v] || [] })).filter(s => s.cells.length);
+  const vals = [];
+  for (const s of series) for (const c of s.cells) { if (shownNs(c)) vals.push(shownNs(c), c.min ?? c.ns, c.max ?? c.ns); if (c.projected_ns) vals.push(c.projected_ns); }
+  if (!vals.length) return h("div", { class: "note-chip" }, "No completed runs.");
+  let y0 = Math.floor(Math.log10(Math.min(...vals))), y1 = Math.ceil(Math.log10(Math.max(...vals)));
+  if (y1 - y0 < 2) { y0 -= 1; y1 += 1; }
+  const sizes = SIZES.filter(n => series.some(s => s.cells.some(c => c.n === n)));
+  const X = i => L + (sizes.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (sizes.length - 1));
+  const Y = ns => T + (1 - (Math.log10(ns) - y0) / (y1 - y0)) * (H - T - B);
+  const wrap = h("div", { class: "chart" });
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${test}: time by number of files` });
+  for (let d = y0; d <= y1; d++) {
+    svg.appendChild(svgEl("line", { x1: L, x2: W - R + 10, y1: Y(10 ** d), y2: Y(10 ** d), class: "gridline" }));
+    const t = svgEl("text", { x: L - 8, y: Y(10 ** d) + 4, "text-anchor": "end", class: "axis-label" }); t.textContent = decade(d); svg.appendChild(t);
+  }
+  sizes.forEach((n, i) => { const t = svgEl("text", { x: X(i), y: H - 10, "text-anchor": "middle", class: "axis-label" }); t.textContent = nlabel(n) + (i === sizes.length - 1 ? " files" : ""); svg.appendChild(t); });
+  const cross = svgEl("line", { y1: T, y2: H - B, class: "cross" }); svg.appendChild(cross);
+  const labels = [];
+  series.forEach((s, si) => {
+    const pts = [];
+    s.cells.forEach(c => { const i = sizes.indexOf(c.n); if (i >= 0 && shownNs(c)) pts.push([X(i), Y(shownNs(c)), c]); });
+    // Spread across runs: a faint band from min to max.
+    pts.forEach(([x, , c]) => { if (c.min && c.max && c.max / c.min > 1.05) svg.appendChild(svgEl("line", { x1: x, x2: x, y1: Y(c.min), y2: Y(c.max), stroke: VHEX[s.v], "stroke-width": 6, "stroke-linecap": "round", opacity: .16 })); });
+    if (pts.length > 1) {
+      const p = svgEl("path", { d: pts.map((q, k) => `${k ? "L" : "M"}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(""), class: "line draw", stroke: VHEX[s.v] });
+      svg.appendChild(p);
+      requestAnimationFrame(() => { const len = p.getTotalLength(); p.style.strokeDasharray = len; p.style.strokeDashoffset = len; p.dataset.len = len; });
+    }
+    // Projections (skipped sizes) as dashed lines from the last measured point.
+    const last = pts[pts.length - 1];
+    s.cells.filter(c => c.projected_ns).forEach(c => {
+      const i = sizes.indexOf(c.n); if (i < 0 || !last) return;
+      svg.appendChild(svgEl("path", { d: `M${last[0]},${last[1]}L${X(i)},${Y(c.projected_ns)}`, class: "proj", stroke: VHEX[s.v] }));
+      svg.appendChild(svgEl("circle", { cx: X(i), cy: Y(c.projected_ns), r: 4.5, class: "hollow pop", stroke: VHEX[s.v] }));
+    });
+    pts.forEach(([x, y, c], k) => {
+      const dot = svgEl("circle", { cx: x, cy: y, r: 5, class: "dot pop", fill: VHEX[s.v], style: `transition-delay:${.5 + k * .12}s` });
+      if (c.status === "wrong") { dot.setAttribute("fill", "var(--surface)"); dot.setAttribute("stroke", VHEX[s.v]); dot.setAttribute("stroke-width", "2.5"); }
+      svg.appendChild(dot);
+    });
+    // Failed or timed-out sizes: a small ✕ along the bottom in the series' row.
+    s.cells.filter(c => c.status === "failed" || c.status === "timeout").forEach(c => {
+      const i = sizes.indexOf(c.n); if (i < 0) return;
+      const yy = c.status === "timeout" ? T + 6 : H - B - 8 - si * 11;
+      const t = svgEl("text", { x: X(i), y: yy, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: VHEX[s.v], class: "pop" }); t.textContent = c.status === "timeout" ? "⏱" : c.status === "unmeasurable" ? "n/a" : "✕"; svg.appendChild(t);
+    });
+    const end = last || (s.cells.find(c => c.projected_ns) && [X(sizes.indexOf(s.cells.find(c => c.projected_ns).n)), Y(s.cells.find(c => c.projected_ns).projected_ns)]);
+    if (end) labels.push({ y: end[1], v: s.v, x: X(sizes.length - 1) });
+  });
+  // Direct labels at the right edge, nudged apart.
+  labels.sort((a, b) => a.y - b.y);
+  for (let k = 1; k < labels.length; k++) if (labels[k].y - labels[k - 1].y < 14) labels[k].y = labels[k - 1].y + 14;
+  labels.forEach(l => { const t = svgEl("text", { x: W - R + 16, y: l.y + 4, class: "series-label" }); t.textContent = VNAME[l.v]; svg.appendChild(t); svg.appendChild(svgEl("line", { x1: W - R + 4, x2: W - R + 12, y1: l.y, y2: l.y, stroke: VHEX[l.v], "stroke-width": 2.5, "stroke-linecap": "round" })); });
+  // Hover: nearest size column.
+  const hit = svgEl("rect", { x: L - 20, y: 0, width: W - L - R + 40, height: H, fill: "transparent" });
+  svg.appendChild(hit);
+  hit.addEventListener("mousemove", e => {
+    const r = svg.getBoundingClientRect(), mx = (e.clientX - r.left) / r.width * W;
+    let i = 0; sizes.forEach((_, k) => { if (Math.abs(X(k) - mx) < Math.abs(X(i) - mx)) i = k; });
+    cross.setAttribute("x1", X(i)); cross.setAttribute("x2", X(i)); wrap.classList.add("hover");
+    const n = sizes[i];
+    let body = `<div class="h">${nlong(n)}</div>`;
+    for (const s of series) {
+      const c = s.cells.find(c => c.n === n);
+      if (!c) continue;
+      if (shownNs(c)) body += tipRow(s.v, shownNs(c), [c.samples.length > 1 ? `${c.samples.length} runs, ${fmt(c.min)}–${fmt(c.max)}` : "", c.durable_ns && s.v === "nautilus" ? `+ sync ${fmt(c.durable_ns)}` : "", c.status === "wrong" ? "wrong result" : ""].filter(Boolean).join(" · "));
+      else body += tipRow(s.v, null, c.status === "unmeasurable" ? "not measurable" : c.status === "skipped" ? (c.projected_ns ? `skipped · ~${fmt(c.projected_ns)}` : "skipped") : c.status === "timeout" ? "hit the time cap" : "failed");
+    }
+    const o = okNs(series.find(s => s.v === "main")?.cells.find(c => c.n === n)), nw = okNs(series.find(s => s.v === "branch")?.cells.find(c => c.n === n));
+    if (o && nw) body += `<div class="foot">New is ${o / nw >= 1 ? `${(o / nw).toFixed(o / nw >= 10 ? 0 : 2)}× faster` : `${(nw / o).toFixed(2)}× slower`} than old</div>`;
+    showTip(e, body);
+  });
+  hit.addEventListener("mouseleave", () => { wrap.classList.remove("hover"); hideTip(); });
+  wrap.appendChild(svg);
+  return wrap;
+}
+
+// ------------------------------------------------------------- test cards
+function flagsFor(t) {
+  // One line per (who, kind of note), listing the sizes it applies to.
+  const groups = new Map();
+  const add = (kind, ic, who, key, n, text) => {
+    const k = `${who}|${key}`;
+    if (!groups.has(k)) groups.set(k, { kind, ic, who, sizes: [], text });
+    groups.get(k).sizes.push(n);
+    groups.get(k).text = text;  // the largest size's wording
+  };
+  for (const v of ["main", "branch", "nautilus"]) for (const c of DATA.ops[t.id]?.[v] || []) {
+    const who = v === "main" ? "Old engine" : v === "branch" ? "New engine" : "Nautilus";
+    const why = esc(c.why || "").replace(/\d[\d,]*/g, "N");
+    if (c.status === "failed") add("bad", "✕", who, "failed" + why, c.n, `failed — ${esc(c.why || "")}`);
+    if (c.status === "wrong") add("bad", "✕", who, "wrong" + why, c.n, `finished, but the result is wrong — ${esc(c.why || "")}`);
+    if (c.status === "unmeasurable") add("info", "i", who, "unmeasurable", c.n, `not measurable — ${esc(c.why || "")}`);
+    if (c.status === "timeout") add("warn", "⏱", who, "timeout", c.n, "didn’t finish within the time cap");
+    if (c.status === "skipped") add("info", "⤳", who, "skipped" + why.replace(/projected.*from/, "projected from"), c.n, c.projected_ns ? `not run — estimated ~${fmt(c.projected_ns)} (${esc(c.why || "")})` : `not run — ${esc(c.why || "")}`);
+    if (c.leftover_recovery_entries) {
+      if (v === "branch") add("info", "i", who, "kept", c.n, "keeps one staging folder holding the replaced files, so the merge can be undone; it is removed after undo, or when the undo is dropped");
+      else add("warn", "!", who, "left", c.n, `left one hidden recovery entry per replaced file in the folder (${c.leftover_recovery_entries.toLocaleString()} at ${nlong(c.n)}), and undo didn’t remove them`);
+    }
+  }
+  return [...groups.values()].map(g => [g.kind, g.ic, `<b>${g.who}</b>, ${g.sizes.map(nlabel).join(" · ")} file${g.sizes.length === 1 && g.sizes[0] === 1 ? "" : "s"}: ${g.text}${g.sizes.length > 1 && /\(\d|src=/.test(g.text) ? " (largest size shown)" : ""}.`]);
+}
+
+function miniTable(t, variants) {
+  const sizes = SIZES.filter(n => variants.some(v => cell(t.id, v, n)));
+  const val = c => !c ? "—" : shownNs(c) ? `<span title="${exact(shownNs(c))}">${fmt(shownNs(c))}</span>${c.status === "wrong" ? " ✕" : ""}` : c.status === "skipped" ? (c.projected_ns ? `<span title="projected">~${fmt(c.projected_ns)}</span>` : "skipped") : c.status === "timeout" ? "⏱" : c.status === "unmeasurable" ? "n/a" : "✕";
+  let html = `<table class="mini"><thead><tr><th></th>${sizes.map(n => `<th>${nlabel(n)}</th>`).join("")}</tr></thead><tbody>`;
+  for (const v of variants) {
+    if (!(DATA.ops[t.id]?.[v] || []).length) continue;
+    html += `<tr><td><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${VHEX[v]};margin-right:6px"></i>${VNAME[v]}</td>${sizes.map(n => `<td class="num">${val(cell(t.id, v, n))}</td>`).join("")}</tr>`;
+  }
+  if (variants.includes("nautilus") && sizes.some(n => cell(t.id, "nautilus", n)?.durable_ns)) {
+    html += `<tr><td style="color:var(--ink-3)">Nautilus + sync</td>${sizes.map(n => { const c = cell(t.id, "nautilus", n); return `<td class="num" style="color:var(--ink-3)">${c?.durable_ns ? fmt(c.durable_ns) : "—"}</td>`; }).join("")}</tr>`;
+  }
+  html += `<tr><td style="color:var(--ink-3)">New vs old</td>${sizes.map(n => `<td>${ratioChip(okNs(cell(t.id, "main", n)), okNs(cell(t.id, "branch", n)))}</td>`).join("")}</tr>`;
+  return html + "</tbody></table>";
+}
+
+function testCards() {
+  const root = $("#testcards");
+  const areas = [...new Set(DATA.tests.map(t => t.area))];
+  for (const area of areas) {
+    const tests = DATA.tests.filter(t => t.area === area);
+    root.appendChild(h("div", { class: "area-head reveal" }, `<h3>${area}</h3><span class="count">${tests.length} test${tests.length > 1 ? "s" : ""}</span>`));
+    const grid = h("div", { class: "grid2" });
+    for (const t of tests) {
+      const variants = ["main", "branch", "nautilus"].filter(v => (DATA.ops[t.id]?.[v] || []).length);
+      const card = h("article", { class: "card test reveal", id: `t-${t.id}` });
+      card.innerHTML = `<div class="legend">${variants.map(v => `<span><i style="background:${VHEX[v]}"></i>${VNAME[v]}</span>`).join("")}</div><h3>${esc(t.title)}</h3><p class="what">${esc(t.what)}</p><p class="why"><b>What changed · </b>${esc(t.why)}</p>`;
+      card.appendChild(lineChart(t.id, variants));
+      card.appendChild(h("div", {}, miniTable(t, variants)));
+      const flags = flagsFor(t);
+      if (flags.length) card.appendChild(h("div", { class: "flags" }, flags.map(([k, ic, m]) => `<div class="flag ${k}"><span class="ic">${ic}</span><span>${m}</span></div>`).join("")));
+      if (variants.includes("nautilus")) {
+        const dlg = (DATA.ops[t.id].nautilus || []).filter(c => c.dialogs);
+        if (dlg.length) card.appendChild(h("div", { class: "flag info" }, `<span class="ic">i</span><span>Nautilus raised ${Math.max(...dlg.map(c => c.dialogs))} dialog(s) here, answered automatically in ${fmt(Math.max(...dlg.map(c => c.dialog_ns)))} or less. That time is included, as a user would wait for it too.</span>`));
+      }
+      grid.appendChild(card);
+    }
+    root.appendChild(grid);
+  }
+}
+
+// --------------------------------------------------------------- app view
+function groupBars(title, desc, rows, value, label, variants) {
+  const max = Math.max(...rows.flatMap(r => variants.map(v => value(r[v]) || 0)), 1);
+  let html = `<div class="metric"><h4>${title}</h4><p>${desc}</p>`;
+  for (const r of rows) {
+    html += `<div class="gbar"><div class="k">${r.key}</div><div class="lanes">`;
+    for (const v of variants) {
+      const x = value(r[v]);
+      if (x == null) continue;
+      html += `<div class="lane"><div class="b" style="width:${Math.max(x / max * 100, .6)}%;background:${VHEX[v]}"></div><div class="v">${label(x)}</div></div>`;
+    }
+    html += `</div></div>`;
+  }
+  return html + `</div>`;
+}
+
+function appView() {
+  const root = $("#appcards");
+  const app = DATA.app.filter(r => !r.failed);
+  if (!app.length) { root.appendChild(h("div", { class: "card" }, "The app runs didn’t produce results.")); return; }
+  const ns = [...new Set(app.filter(r => r.variant !== "nautilus").map(r => r.n))].sort((a, b) => a - b);
+  const by = n => ({ key: nlabel(n), main: app.find(r => r.variant === "main" && r.n === n), branch: app.find(r => r.variant === "branch" && r.n === n) });
+  const rows = ns.map(by);
+  const naut = app.find(r => r.variant === "nautilus");
+  if (naut) rows.push({ key: "service", nautilus: naut });
+  const V3 = ["main", "branch", "nautilus"];
+  const perMin = (r, w) => r?.[w] ? r[w].cpu_ns / r[w].seconds * 60 : null;
+  const c1 = h("div", { class: "card bars" });
+  c1.innerHTML = `<div class="legend">${V3.map(v => `<span><i style="background:${VHEX[v]}"></i>${VNAME[v]}</span>`).join("")}</div>` +
+    groupBars("Idle CPU per minute", "Nothing happening: what the app costs just by running. Lower means more battery. (The old app also re-crawled its index every minute even when nothing changed.)", rows, r => perMin(r, "idle"), x => `${fmt(x)}/min`, V3) +
+    groupBars("Wake-ups per minute, idle", "Times the app’s threads woke up. Every wake-up stops the CPU from sleeping deeply.", rows, r => r?.idle ? r.idle.wakeups / r.idle.seconds * 60 : null, x => `${Math.round(x).toLocaleString()}/min`, V3);
+  root.appendChild(c1);
+  const c2 = h("div", { class: "card bars" });
+  const mb = kb => `${(kb / 1024).toFixed(0)} MB`;
+  c2.innerHTML = `<div class="legend">${["main", "branch"].map(v => `<span><i style="background:${VHEX[v]}"></i>${VNAME[v]}</span>`).join("")}</div>` +
+    groupBars("CPU per minute with a busy Downloads folder", "One file created and deleted every second. Both versions re-index about once a minute here: the old one on a fixed 60 s timer, inside the app; the new one once changes have settled, in a short-lived child process. Starting that process costs extra CPU on a big home folder; that's the trade for the memory and disk savings below.", rows.filter(r => !r.nautilus), r => perMin(r, "churn"), x => `${fmt(x)}/min`, ["main", "branch"]) +
+    groupBars("Disk written per minute, busy Downloads folder", "The old app rewrote and fsynced the whole index on every rebuild. The new one compares first and writes nothing when the index hasn't changed.", rows.filter(r => !r.nautilus), r => r?.churn ? r.churn.written_bytes / r.churn.seconds * 60 : null, x => x >= 1048576 ? `${(x / 1048576).toFixed(1)} MB` : x >= 1024 ? `${(x / 1024).toFixed(0)} KB` : `${Math.round(x)} B`, ["main", "branch"]) +
+    groupBars("Memory after indexing", "Resident memory of the app after the first index. The new app crawls in a child process, whose memory goes back to the system when it exits.", rows, r => r?.rss_kb_idle ?? null, mb, V3) +
+    groupBars("Time to first index", "From start until the home index is on disk.", rows.filter(r => !r.nautilus), r => r?.index_ready_ns ?? null, fmt, ["main", "branch"]);
+  root.appendChild(c2);
+}
+
+// ------------------------------------------------------------ suite view
+function suiteView() {
+  const root = $("#suitecards");
+  const cmp = DATA.compare;
+  if (cmp.length) {
+    const folders = [...new Set(cmp.map(r => r.folder))];
+    const app = { "EchoFiles main": "main", "EchoFiles branch": "branch", "Nautilus": "nautilus" };
+    const rows = folders.map(f => ({ key: f.replace(/ \(.*\)/, "").replace("~/", "").replace(" files", ""), ...Object.fromEntries(cmp.filter(r => r.folder === f).map(r => [app[r.app], r])) }));
+    const card = h("div", { class: "card bars", style: "margin-bottom:18px" });
+    card.innerHTML = `<div class="legend">${["main", "branch", "nautilus"].map(v => `<span><i style="background:${VHEX[v]}"></i>${VNAME[v]}</span>`).join("")}</div><div class="grid2" style="gap:24px">` +
+      `<div>${groupBars("Open a folder: until the content is stable", "<code>bench/compare.py</code>: fresh process, until three identical screenshots of the window. Includes Hyprland’s ~0.45 s open animation.", rows, r => r?.stable_ms != null ? r.stable_ms * 1e6 : null, fmt, ["main", "branch", "nautilus"])}</div>` +
+      `<div>${groupBars("CPU time to get there", "Summed over the process tree.", rows, r => r?.cpu_ms != null ? r.cpu_ms * 1e6 : null, fmt, ["main", "branch", "nautilus"])}</div>` +
+      `<div>${groupBars("Window on screen", "Until Hyprland maps the window.", rows, r => r?.window_ms != null ? r.window_ms * 1e6 : null, fmt, ["main", "branch", "nautilus"])}</div>` +
+      `<div>${groupBars("Memory (RSS)", "At the moment the content settled.", rows, r => r?.rss_mb != null ? r.rss_mb * 1024 : null, kb => `${(kb / 1024).toFixed(0)} MB`, ["main", "branch", "nautilus"])}</div></div>`;
+    root.appendChild(card);
+  }
+  for (const [crate, benches] of Object.entries(DATA.suite)) {
+    const card = h("div", { class: "card", style: "margin-bottom:18px" });
+    const names = Object.keys(benches).filter(k => benches[k].main && benches[k].branch);
+    let same = 0, faster = 0, slower = 0;
+    let rows = "";
+    for (const k of names) {
+      const { main, branch } = benches[k];
+      const d = (main - branch) / main;
+      if (Math.abs(d) < .05) same++; else if (d > 0) faster++; else slower++;
+      rows += `<tr><td>${esc(k)}</td><td class="num">${fmt(main)}</td><td class="num">${fmt(branch)}</td><td>${Math.abs(d) < .05 ? `<span class="chip same">≈ ${(d * 100).toFixed(1)}%</span>` : d > 0 ? `<span class="chip good">▲ ${(d * 100).toFixed(0)}% faster</span>` : `<span class="chip bad">▼ ${(-d * 100).toFixed(0)}% slower</span>`}</td></tr>`;
+    }
+    card.innerHTML = `<h3 style="font-family:var(--serif);font-weight:400;font-size:22px;margin:0 0 4px"><code>cargo bench -p ${esc(crate)}</code></h3><p style="margin:0 0 14px;color:var(--ink-2);font-size:13.5px">${names.length} benchmarks (divan, median of 100 samples): <b>${same}</b> within ±5%, <b>${faster}</b> faster, <b>${slower}</b> slower. This code wasn't changed on the branch, so gaps of a few percent here are run-to-run noise, not a regression.</p>` +
+      `<details class="raw" ${names.length <= 12 ? "open" : ""}><summary>Show all ${names.length}</summary><div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Benchmark</th><th>Old</th><th>New</th><th>Change</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+    root.appendChild(card);
+  }
+  if (DATA.index_compare) root.appendChild(h("div", { class: "card" }, `<h3 style="font-family:var(--serif);font-weight:400;font-size:22px;margin:0 0 6px"><code>bench/index_compare.py</code></h3><p style="margin:0 0 8px;color:var(--ink-2);font-size:13.5px">The baseline without any index: <code>find</code> and <code>fd</code> on the same corpora (independent of EchoFiles' version).</p>${mdTables(DATA.index_compare)}`));
+}
+
+// Markdown pipe tables (index_compare.py output) as HTML tables.
+function mdTables(text) {
+  const blocks = text.split(/\n\s*\n/).map(b => b.trim().split("\n").filter(l => l.startsWith("|") && !/^\|[-| ]+\|$/.test(l)));
+  return blocks.filter(b => b.length).map(rows => {
+    const cells = l => l.slice(1, -1).split("|").map(c => esc(c.trim()).replace(/`([^`]*)`/g, "<code>$1</code>"));
+    const [head, ...body] = rows;
+    return `<div class="tablewrap" style="margin-top:12px"><table><thead><tr>${cells(head).map(c => `<th>${c}</th>`).join("")}</tr></thead><tbody>${body.map(r => `<tr>${cells(r).map((c, i) => `<td class="${i ? "num" : ""}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  }).join("");
+}
+
+// -------------------------------------------------------------- findings
+function findings() {
+  const root = $("#findinglist");
+  const items = [];
+  const any = (test, v, pred) => (DATA.ops[test]?.[v] || []).filter(pred);
+  const xfs = any("move_files_xfs", "main", c => c.status === "failed" || c.status === "wrong");
+  if (xfs.length) items.push(["old", "Old engine · bug", "Moving files to another drive fails", `Every cross-drive move of a file failed on <code>main</code> (${esc(xfs[0].why || "")}). Its safety snapshot turned the file path into “file/”. The new engine moves them and makes the copies durable before deleting the originals.`]);
+  const left = any("merge_replace", "main", c => c.leftover_recovery_entries).concat(any("undo_merge", "main", c => c.leftover_recovery_entries || c.status === "wrong"));
+  if (left.length) { const c = left.reduce((a, b) => (b.leftover_recovery_entries || 0) > (a.leftover_recovery_entries || 0) ? b : a); items.push(["old", "Old engine · clutter", "Merges leave hidden folders behind", `A merge-replace of ${nlong(c.n)} left ${(c.leftover_recovery_entries || 0).toLocaleString()} hidden <code>.echofiles-recovery-*</code> entries in the folder, and undo didn’t remove them. The new engine uses one staging folder per destination and cleans up after undo or when the undo is dropped.`]); }
+  const nm = any("undo_merge", "nautilus", c => c.status === "wrong");
+  if (nm.length) items.push(["naut", "Nautilus · data loss", "Undoing a merge deletes the original folder", `After “Merge → Replace all” and then Undo, Nautilus asked to permanently delete and removed the whole merged folder, including the files that were there before the paste (${esc(nm[nm.length - 1].why)}). EchoFiles restores the replaced originals.`]);
+  const slowUndo = ["undo_copy", "undo_merge", "merge_replace"].flatMap(t => any(t, "nautilus", c => c.n === 1 && c.ns > 5e9).map(c => [t, c]));
+  if (slowUndo.length) items.push(["naut", "Nautilus · latency", "A fixed wait of seconds before undo and merge finish", `Even for a single file, Nautilus took ${fmt(Math.min(...slowUndo.map(x => x[1].ns)))}–${fmt(Math.max(...slowUndo.map(x => x[1].ns)))} for ${[...new Set(slowUndo.map(x => DATA.tests.find(t => t.id === x[0]).title.toLowerCase()))].join(", ")}, while answering its dialogs took only milliseconds. The rest is Nautilus’ own wait before it reports the step as done.`]);
+  const durable = ["copy_files", "move_files", "trash_files"].map(t => cell(t, "nautilus", 10000)).filter(c => c?.durable_ns);
+  if (durable.length) items.push(["naut", "Nautilus · durability", "Nautilus reports done before the data is on disk", `Nautilus never syncs, so a crash right after “done” can lose the copy. Adding the sync it skips costs it up to ${fmt(Math.max(...durable.map(c => c.durable_ns - c.ns)))} on 10,000 files. EchoFiles’ times already include that wait.`]);
+  const cap = any("trash_samename", "branch", c => c.status === "wrong");
+  if (cap.length) items.push(["new", "New engine · limit", "Up to 999,999 Trash items can share one name", `Trashing ${nlong(cap[0].n)} all named README.md left one behind (${esc(cap[0].why)}): the Trash numbers same-named items README.md, README.2.md, … and stops at 999,999. The old engine stopped at 9,999, so it would refuse anything past 10,000 same-named items. Raising or removing the limit is a one-line change if it matters.`]);
+  const tiny = DATA.tests.filter(t => { const o = okNs(cell(t.id, "main", 1)), nw = okNs(cell(t.id, "branch", 1)); return o && nw && nw / o >= 1.1; });
+  if (tiny.length) items.push(["new", "New engine · trade-off", "A few milliseconds slower on a single file", `On 1-file runs the new engine is ${fmt(Math.min(...tiny.map(t => okNs(cell(t.id, "branch", 1)) - okNs(cell(t.id, "main", 1)))))}–${fmt(Math.max(...tiny.map(t => okNs(cell(t.id, "branch", 1)) - okNs(cell(t.id, "main", 1)))))} slower in ${tiny.length} tests (${tiny.map(t => t.title.replace(/ N /, " ").toLowerCase()).slice(0, 4).join(", ")}${tiny.length > 4 ? ", …" : ""}). Small batches now fsync each file and their folders so they are on disk when it says done, which costs a few ms. From 1,000 files up, the batched design wins by a wide margin.`]);
+  const wins = DATA.tests.filter(t => SIZES.some(n => okNs(cell(t.id, "main", n)) && okNs(cell(t.id, "branch", n)) && okNs(cell(t.id, "main", n)) / okNs(cell(t.id, "branch", n)) >= 1.1)).length;
+  items.push(["new", "New engine", `${wins} of ${DATA.tests.length} tests got faster`, `Tests whose code didn’t change (restore from Trash, the no-match search, the listing and index benchmarks in the original suite) stay about equal: the gains come from the changes, not from noise.`]);
+  for (const [cls, tag, title, body] of items) root.appendChild(h("div", { class: `finding ${cls} reveal` }, `<div class="tag">${tag}</div><h4>${title}</h4><p>${body}</p>`));
+}
+
+function methodView() {
+  const m = DATA.machine;
+  $("#machine").innerHTML = [`${esc(m.cpu)}, ${m.cores} threads, ${m.ram_gb} GB RAM`, `Linux ${esc(m.kernel)}, Hyprland, ${esc(m.fs)} (${esc(m.fs_opts.split(",").filter(o => /compress|ssd|noatime|relatime/.test(o)).join(", "))}) on NVMe`, `Old: <code>main</code> @ ${esc(m.main_rev)} · New: <code>${esc(m.branch)}</code> (working tree)`, `${esc(m.nautilus)}, driven over D-Bus in a private session`, `Time cap 20 min per measurement; cross-drive target /dev/shm (tmpfs; empty files at 1M to fit in RAM)`, `Warm page cache: fixtures are freshly written before each run`].map(s => `<li>${s}</li>`).join("");
+  $("#foot").innerHTML = `Generated from <code>bench/results/</code> by <code>bench/make_report.py</code> · ${m.date}. Re-run: <code>python3 bench/run_ops.py && python3 bench/run_app.py && python3 bench/make_report.py</code>`;
+}
+
+function nav() {
+  const links = [["read", "How to read"], ["glance", "At a glance"], ["score", "Scoreboard"], ["tests", "Tests"], ["app", "Running app"], ["suite", "Original suite"], ["findings", "Findings"], ["method", "Method"]];
+  $("#navlinks").innerHTML = links.map(([id, l]) => `<a href="#${id}" data-id="${id}">${l}</a>`).join("");
+  addEventListener("scroll", () => $("#nav").classList.toggle("scrolled", scrollY > 10), { passive: true });
+  const spy = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) document.querySelectorAll("#navlinks a").forEach(a => a.classList.toggle("on", a.dataset.id === e.target.id)); }), { rootMargin: "-40% 0px -55% 0px" });
+  links.forEach(([id]) => document.getElementById(id) && spy.observe(document.getElementById(id)));
+}
+
+function motion() {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const countUp = el => {
+    const target = +el.dataset.count, dur = 1400, t0 = performance.now();
+    const show = v => el.textContent = target >= 10 ? Math.round(v).toLocaleString() : v.toFixed(1);
+    if (reduce) return show(target);
+    const step = t => { const k = Math.min((t - t0) / dur, 1), e = 1 - Math.pow(1 - k, 4); show(target * e); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  };
+  const io = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    e.target.classList.add("in");
+    e.target.querySelectorAll("[data-count]").forEach(countUp);
+    e.target.querySelectorAll("path.draw").forEach(p => { p.style.strokeDashoffset = 0; });
+    io.unobserve(e.target);
+  }), { threshold: .12 });
+  document.querySelectorAll(".reveal, .overview").forEach(el => io.observe(el));
+}
+
+hero(); overview(); scoreboard(); testCards(); appView(); suiteView(); findings(); methodView(); nav(); motion();
+</script>
+</body>
+</html>

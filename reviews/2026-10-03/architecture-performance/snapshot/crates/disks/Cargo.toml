@@ -1,0 +1,16 @@
+[package]
+name = "echofiles-disks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "ef_disks"
+
+[dependencies]
+futures-channel = "0.3.34"
+nt-hive = "0.3.0"
+zbus.workspace = true
+
+[[example]]
+name = "probe"
