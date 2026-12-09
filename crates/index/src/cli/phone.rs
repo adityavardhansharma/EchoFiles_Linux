@@ -57,6 +57,13 @@ pub fn main(args: &[String], ctx: &Ctx) -> u8 {
         "photos" | "photo" | "pics" | "pictures" => photos(rest, ctx, Kind::Photo),
         "videos" | "video" => photos(rest, ctx, Kind::Video),
         "media" => photos(rest, ctx, Kind::All),
+        "send" | "push" => send_cmd(rest, ctx),
+        "get" | "pull" => get_cmd(rest, ctx),
+        "ls" | "list" => ls_cmd(rest, ctx),
+        "find" | "search" => find_cmd(rest, ctx),
+        "clip" | "clipboard" => clip_cmd(rest, ctx),
+        "notify" | "ping" => notify_cmd(rest, ctx),
+        "capture" | "scan" => capture_cmd(rest, ctx),
         "cache" => cache(rest, ctx),
         "-h" | "--help" | "help" => {
             outln!(ctx, "{}", HELP);
@@ -66,11 +73,18 @@ pub fn main(args: &[String], ctx: &Ctx) -> u8 {
     }
 }
 
-const HELP: &str = "ef phone — photos and videos from your paired phone (needs EchoFiles running to fetch)
+const HELP: &str = "ef phone — two-way bridge to your paired phone (needs EchoFiles running)
 
   ef phone photos [WHEN…] [options]   copy matching photos, print their paths (newest first)
   ef phone videos [WHEN…]             the same for videos;  ef phone media  both
-  ef phone status                     paired phones, reachable or not, saved photo lists
+  ef phone send <files…>              send local files to your phone's Downloads
+  ef phone get <remote-path…>         fetch arbitrary files from your phone [--to DIR]
+  ef phone ls [dir]                   list a folder on your phone (offline index fallback)
+  ef phone find <query>               search indexed phone files instantly [-n N]
+  ef phone clip [--set <text>]        read latest phone clipboard or push text to phone
+  ef phone notify <title> [body]      push a notification alert to your phone
+  ef phone capture [--scan]           request a camera photo or PDF document scan [--to DIR]
+  ef phone status                     paired phones, transport (USB/Wi-Fi), enabled permissions
   ef phone cache [--clear]            size of the local copies (or delete them)
 
 WHEN (combine freely; with none, the newest 10)
@@ -626,7 +640,9 @@ fn pick(phones: &[LinkPhone], wanted: Option<&str>) -> Result<(String, String, b
 }
 
 fn status(ctx: &Ctx) -> u8 {
-    if !ctx.settings.agents.phone {
+    let ag = &ctx.settings.agents;
+    let any_phone = ag.phone || ag.phone_send || ag.phone_files || ag.phone_clipboard || ag.phone_notify || ag.phone_capture;
+    if !any_phone {
         return fail(ctx, 3, OFF);
     }
     let link = crate::phone::link();
@@ -639,12 +655,32 @@ fn status(ctx: &Ctx) -> u8 {
         let state = if !p.online {
             "away"
         } else if p.echoconnect {
-            "nearby"
+            if p.usb { "nearby (USB)" } else { "nearby (Wi-Fi)" }
         } else {
             "nearby, without EchoConnect (photos need EchoConnect)"
         };
         outln!(ctx, "{}  {}  [{}]", p.name, state, p.id);
     }
+    let mut caps = Vec::new();
+    if ag.phone {
+        caps.push("photos");
+    }
+    if ag.phone_send {
+        caps.push("send");
+    }
+    if ag.phone_files {
+        caps.push("files/ls/find");
+    }
+    if ag.phone_clipboard {
+        caps.push("clip");
+    }
+    if ag.phone_notify {
+        caps.push("notify");
+    }
+    if ag.phone_capture {
+        caps.push("capture");
+    }
+    outln!(ctx, "AI agent permissions: {}", caps.join(", "));
     for id in saved_devices() {
         let (items, bottom, when) = load_saved(&id);
         if items.is_empty() {
