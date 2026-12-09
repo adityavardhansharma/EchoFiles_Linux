@@ -209,8 +209,8 @@ fn serve(stream: UnixStream, warm: &Warm) {
     let (out, err) = (it.next().unwrap(), it.next().unwrap());
     let ctx = Ctx {
         cwd,
-        out: super::stream(std::fs::File::from(out)),
-        err: super::stream(std::fs::File::from(err)),
+        out: super::stream(std::io::BufWriter::with_capacity(64 * 1024, std::fs::File::from(out))),
+        err: super::stream(std::io::BufWriter::with_capacity(16 * 1024, std::fs::File::from(err))),
         out_tty: flags.contains(&b't'),
         ls_colors: flags.contains(&b'l').then(|| String::from_utf8_lossy(ls).into_owned()),
         no_color: flags.contains(&b'n'),
@@ -227,6 +227,7 @@ fn serve(stream: UnixStream, warm: &Warm) {
             1
         });
     let _ = ctx.out.lock().map(|mut o| o.flush());
+    let _ = ctx.err.lock().map(|mut e| e.flush());
     // Close our copies of the caller's output before telling it we're done, so a pipe
     // reader sees end-of-file when the caller exits.
     drop(ctx);
