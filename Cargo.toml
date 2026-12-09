@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/disks", "crates/vfs", "crates/theme", "crates/ui", "crates/index", "crates/config", "crates/net", "crates/phone", "crates/phonefs", "crates/connect", "crates/cloud"]
+members = ["crates/core", "crates/disks", "crates/vfs", "crates/theme", "crates/ui", "crates/index", "crates/config", "crates/net", "crates/echoproto", "crates/phone", "crates/phonefs", "crates/connect", "crates/cloud"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,7 @@ ef-theme = { path = "crates/theme", package = "echofiles-theme" }
 ef-index = { path = "crates/index", package = "echofiles-index" }
 ef-config = { path = "crates/config", package = "echofiles-config" }
 ef-net = { path = "crates/net", package = "echofiles-net" }
+ef-echoproto = { path = "crates/echoproto", package = "echofiles-echoproto" }
 ef-phone = { path = "crates/phone", package = "echofiles-phone" }
 ef-cloud = { path = "crates/cloud", package = "echofiles-cloud" }
 ef-phonefs = { path = "crates/phonefs", package = "echofiles-phonefs" }
