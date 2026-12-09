@@ -7,6 +7,8 @@
 //! - bytes 2..6: big-endian `u32` logical stream ID (`0` for control plane)
 //! - bytes 6..10: big-endian `u32` payload byte length (capped at `MAX_FRAME_BYTES`)
 
+pub mod fs;
+
 use std::io;
 
 use bytes::{BufMut, Bytes, BytesMut};
