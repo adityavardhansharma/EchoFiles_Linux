@@ -13,11 +13,23 @@ import kotlin.concurrent.thread
 /** RFCOMM bytes are bridged to an owned socket descriptor; Rust authenticates with TLS. */
 object BluetoothLink {
     val UUID_SERVICE: UUID = UUID.fromString("d5f58a22-99f5-4c68-9e21-e1b168395832")
+    private const val STREAM_BUFFER_BYTES = 64 * 1024
     @Volatile private var running = false
     @Volatile private var generation = 0L
     private var server: BluetoothServerSocket? = null
     private val sockets = ConcurrentHashMap.newKeySet<BluetoothSocket>()
+    private val wakeSignal = Object()
+
     private fun permitted(ctx: Context) = Build.VERSION.SDK_INT < 31 || Work.allowed(ctx, Manifest.permission.BLUETOOTH_CONNECT)
+
+    /** Wake the reconnect loop immediately when LAN drops or Bluetooth toggles on. */
+    fun nudge() {
+        synchronized(wakeSignal) { wakeSignal.notifyAll() }
+    }
+
+    private fun lanConnected(): Boolean =
+        Connect.state.value.laptops.any { it.paired && it.connected && it.lan }
+
     @android.annotation.SuppressLint("MissingPermission") // permitted() checks BLUETOOTH_CONNECT before any adapter access.
     @Synchronized fun start(ctx: Context) {
         if (running || !permitted(ctx)) return
@@ -34,14 +46,38 @@ object BluetoothLink {
             } catch (_: Exception) { } finally { runCatching { listener?.close() }; synchronized(this) { if (generation == token) running = false } }
         }
         thread(name = "connect-bt-reconnect", isDaemon = true) {
+            var backoffMs = 15_000L
             while (running && generation == token) {
                 val mac = Prefs.laptopBluetooth(ctx)
-                if (mac != null && sockets.isEmpty()) runCatching {
-                    val socket = adapter.getRemoteDevice(mac).createRfcommSocketToServiceRecord(UUID_SERVICE)
-                    sockets.add(socket)
-                    try { socket.connect(); bridge(socket, true) } catch (e: Exception) { sockets.remove(socket); socket.close() }
+                if (mac != null && sockets.isEmpty() && !lanConnected()) {
+                    var ok = false
+                    runCatching {
+                        val socket = adapter.getRemoteDevice(mac).createRfcommSocketToServiceRecord(UUID_SERVICE)
+                        sockets.add(socket)
+                        try {
+                            socket.connect()
+                            ok = true
+                            backoffMs = 15_000L
+                            bridge(socket, true)
+                        } catch (_: Exception) {
+                            sockets.remove(socket)
+                            runCatching { socket.close() }
+                        }
+                    }
+                    if (!ok) {
+                        backoffMs = (backoffMs * 2).coerceAtMost(300_000L)
+                    }
+                } else if (lanConnected()) {
+                    backoffMs = 15_000L
                 }
-                Thread.sleep(15000)
+                val waitMs = if (lanConnected() || mac == null || sockets.isNotEmpty()) 0L else backoffMs
+                synchronized(wakeSignal) {
+                    if (running && generation == token) {
+                        runCatching {
+                            if (waitMs == 0L) wakeSignal.wait() else wakeSignal.wait(waitMs)
+                        }
+                    }
+                }
             }
         }
     }
@@ -51,9 +87,22 @@ object BluetoothLink {
         Connect.adoptBluetooth(pair[0].detachFd(), initiator)
         val input = ParcelFileDescriptor.AutoCloseInputStream(pair[1])
         val output = ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.dup(pair[1].fileDescriptor))
-        fun close() { sockets.remove(socket); runCatching { socket.close() }; runCatching { input.close() }; runCatching { output.close() } }
-        thread(isDaemon = true) { try { socket.inputStream.copyTo(output) } catch (_: Exception) {} finally { close() } }
-        thread(isDaemon = true) { try { input.copyTo(socket.outputStream) } catch (_: Exception) {} finally { close() } }
+        fun close() {
+            sockets.remove(socket)
+            runCatching { socket.close() }
+            runCatching { input.close() }
+            runCatching { output.close() }
+            nudge()
+        }
+        thread(isDaemon = true) { try { socket.inputStream.copyTo(output, STREAM_BUFFER_BYTES) } catch (_: Exception) {} finally { close() } }
+        thread(isDaemon = true) { try { input.copyTo(socket.outputStream, STREAM_BUFFER_BYTES) } catch (_: Exception) {} finally { close() } }
     }
-    @Synchronized fun stop() { generation++; running = false; runCatching { server?.close() }; sockets.forEach { runCatching { it.close() } }; sockets.clear() }
+    @Synchronized fun stop() {
+        generation++
+        running = false
+        nudge()
+        runCatching { server?.close() }
+        sockets.forEach { runCatching { it.close() } }
+        sockets.clear()
+    }
 }
