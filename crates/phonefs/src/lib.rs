@@ -29,11 +29,14 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags as Open, StatusCode};
 
 /// How long the kernel may keep names and attributes before asking again.
-const TTL: Duration = Duration::from_secs(1);
+const TTL: Duration = Duration::from_secs(5);
 /// Attributes learned from a listing answer lookups this long without a round trip. Long
 /// enough to outlast a big folder's listing, so the file manager's stat of each entry
 /// that follows doesn't go back to the phone.
-const FRESH: Duration = Duration::from_secs(10);
+const FRESH: Duration = Duration::from_secs(30);
+/// Negative `ENOENT` lookup cache TTL (avoids repeated Wi-Fi probes for `.gitignore`,
+/// `.directory`, `CACHEDIR.TAG`, etc.).
+const NEG_TTL: Duration = Duration::from_secs(3);
 /// A finished listing is reused while its folder's modified time is unchanged, for at most
 /// this long (an edit inside a file doesn't touch the folder's time).
 const CACHE_FOR: Duration = Duration::from_secs(600);
@@ -186,6 +189,8 @@ async fn connect(r: &Remote) -> Result<(russh::client::Handle<Pinned>, RawSftpSe
         inactivity_timeout: None,
         keepalive_interval: Some(Duration::from_secs(15)),
         nodelay: true,
+        window_size: 8 * 1024 * 1024,
+        maximum_packet_size: 65535,
         ..Default::default()
     });
     let mut ssh = russh::client::connect(config, (r.ip.as_str(), r.port), Pinned(r.fingerprint.clone())).await.map_err(|e| match e {
@@ -199,7 +204,7 @@ async fn connect(r: &Remote) -> Result<(russh::client::Handle<Pinned>, RawSftpSe
     let channel = ssh.channel_open_session().await.map_err(|e| format!("The file connection failed ({e})."))?;
     channel.request_subsystem(true, "sftp").await.map_err(|e| format!("The file connection failed ({e})."))?;
     // A full 256 KiB read reply plus its header is over the client's default packet limit.
-    let cfg = russh_sftp::client::Config { max_packet_len: 2 * READ_PIECE, ..Default::default() };
+    let cfg = russh_sftp::client::Config { max_packet_len: 4 * READ_PIECE, ..Default::default() };
     let sftp = RawSftpSession::new_with_config(channel.into_stream(), cfg);
     sftp.init().await.map_err(|e| format!("The file connection failed ({e})."))?;
     sftp.set_timeout(30);
@@ -220,12 +225,14 @@ struct Nodes {
     by_path: HashMap<String, u64>,
     /// Attributes by path, from recent listings and stats.
     attrs: HashMap<String, (FileAttributes, Instant)>,
+    /// Negative lookup cache (`ENOENT`) to avoid repeated Wi-Fi probes for dotfiles/sidecars.
+    neg: HashMap<String, Instant>,
     next: u64,
 }
 
 impl Nodes {
     fn new() -> Nodes {
-        let mut n = Nodes { by_ino: HashMap::new(), by_path: HashMap::new(), attrs: HashMap::new(), next: 2 };
+        let mut n = Nodes { by_ino: HashMap::new(), by_path: HashMap::new(), attrs: HashMap::new(), neg: HashMap::new(), next: 2 };
         n.by_ino.insert(INodeNo::ROOT.0, Node { path: String::new(), lookups: 1 });
         n.by_path.insert(String::new(), INodeNo::ROOT.0);
         n
@@ -279,7 +286,19 @@ impl Nodes {
         if self.attrs.len() > 50_000 {
             self.attrs.retain(|_, (_, at)| at.elapsed() < FRESH);
         }
+        self.neg.remove(path);
         self.attrs.insert(path.to_string(), (a.clone(), Instant::now()));
+    }
+
+    fn is_neg_fresh(&self, path: &str) -> bool {
+        self.neg.get(path).is_some_and(|at| at.elapsed() < NEG_TTL)
+    }
+
+    fn learn_neg(&mut self, path: &str) {
+        if self.neg.len() > 8_192 {
+            self.neg.retain(|_, at| at.elapsed() < NEG_TTL);
+        }
+        self.neg.insert(path.to_string(), Instant::now());
     }
 
     /// `path` is gone: the next file made there gets a new inode.
@@ -447,9 +466,19 @@ impl Ctx {
     }
 
     async fn stat(&self, path: &str) -> Result<FileAttributes, Errno> {
-        let a = self.sftp.stat(self.remote(path)).await.map_err(|e| errno(&e))?.attrs;
-        self.nodes.lock().unwrap().learn(path, &a);
-        Ok(a)
+        match self.sftp.stat(self.remote(path)).await {
+            Ok(resp) => {
+                self.nodes.lock().unwrap().learn(path, &resp.attrs);
+                Ok(resp.attrs)
+            }
+            Err(e) => {
+                let err = errno(&e);
+                if err == Errno::ENOENT {
+                    self.nodes.lock().unwrap().learn_neg(path);
+                }
+                Err(err)
+            }
+        }
     }
 
     /// Stat `path` and hand its inode to the kernel.
@@ -609,10 +638,19 @@ impl Filesystem for Fs {
         let ctx = self.ctx();
         let cached = {
             let mut n = ctx.nodes.lock().unwrap();
-            n.fresh(&path).map(|a| (n.entered(&path), a))
+            if let Some(a) = n.fresh(&path) {
+                Some(Ok((n.entered(&path), a)))
+            } else if n.is_neg_fresh(&path) {
+                Some(Err(Errno::ENOENT))
+            } else {
+                None
+            }
         };
-        if let Some((ino, a)) = cached {
-            return reply.entry(&TTL, &ctx.attr(ino, &a), Generation(0));
+        if let Some(res) = cached {
+            return match res {
+                Ok((ino, a)) => reply.entry(&TTL, &ctx.attr(ino, &a), Generation(0)),
+                Err(e) => reply.error(e),
+            };
         }
         self.spawn(async move {
             match ctx.entry(&path).await {
