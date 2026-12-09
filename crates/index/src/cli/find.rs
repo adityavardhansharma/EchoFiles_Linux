@@ -715,11 +715,30 @@ fn ran_errors(_a: &FindArgs) -> bool {
     false
 }
 
+/// Single reusable janitor thread that frees large `Ran` allocations off the response path
+/// without spawning an OS thread per `ef` request.
+fn defer_drop(ran: Ran) {
+    use std::sync::{OnceLock, mpsc};
+    static TX: OnceLock<mpsc::Sender<Ran>> = OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Ran>();
+        let _ = std::thread::Builder::new().name("ef-janitor".into()).spawn(move || {
+            while let Ok(item) = rx.recv() {
+                drop(item);
+            }
+        });
+        tx
+    });
+    if tx.send(ran).is_err() {
+        // Fallback: drop inline if janitor exited.
+    }
+}
+
 /// End a run: in a process about to exit, freeing every result path one by one is wasted
-/// work, so skip it; in the app, free it after the caller has its answer.
+/// work, so skip it; in the app, free it asynchronously after the caller has its answer.
 fn finish(ctx: &Ctx, ran: Ran, code: u8) -> u8 {
     if ctx.served {
-        std::thread::spawn(move || drop(ran));
+        defer_drop(ran);
     } else {
         std::mem::forget(ran);
     }

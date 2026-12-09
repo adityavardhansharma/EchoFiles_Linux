@@ -156,7 +156,7 @@ pub fn spawn() -> bool {
                         _ => continue,
                     }
                     let warm = warm.clone();
-                    let _ = std::thread::Builder::new().name("ef-request".into()).spawn(move || serve(stream, &warm));
+                    warm.pool.spawn(move || serve(stream, &warm));
                 }
             })
             .is_ok()
