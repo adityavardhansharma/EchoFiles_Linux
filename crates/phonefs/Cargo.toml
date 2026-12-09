@@ -9,6 +9,7 @@ description = "The phone's files as a folder: an SFTP client pinned to EchoConne
 name = "ef_phonefs"
 
 [dependencies]
+ef-echoproto.workspace = true
 fuser = "0.18"
 libc = "0.2"
 russh = "0.63.3"

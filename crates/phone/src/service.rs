@@ -54,11 +54,13 @@ const BOTH_SEND: &[&str] = &[
     "echofiles.clipboard.image",
     "echofiles.clipboard.image.inline",
     "echofiles.dnd",
+    "echofiles.echofs.v1",
     "echofiles.files.list",
     "echofiles.files.read",
     "echofiles.files.thumb",
     "echofiles.files.write",
     "echofiles.photos.read",
+    "echofiles.proto.v1",
     "echofiles.scribe",
     "echofiles.settings",
     "kdeconnect.battery",
@@ -129,8 +131,9 @@ impl Role {
     }
     fn accepts(self) -> Vec<&'static str> {
         match self {
-            Role::Laptop => Role::Phone.sends(),
-            Role::Phone => Role::Laptop.sends(),
+            // Laptops accept both Phone replies and peer Laptop/Desktop P2P sharing packets.
+            Role::Laptop => [BOTH_SEND, PHONE_ONLY].concat(),
+            Role::Phone => [BOTH_SEND, LAPTOP_ONLY].concat(),
         }
     }
 }
@@ -251,9 +254,52 @@ fn read_plain_line(sock: &mut impl Read) -> io::Result<Vec<u8>> {
     }
 }
 
+/// Non-blocking Linux `eventfd` used to wake a sleeping `run_link()` poll immediately
+/// whenever an outbound packet is queued or a link is revoked/shut down.
+struct WakeFd(libc::c_int);
+
+impl WakeFd {
+    fn new() -> Option<Self> {
+        // SAFETY: plain eventfd creation syscall.
+        let fd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
+        if fd >= 0 { Some(Self(fd)) } else { None }
+    }
+
+    fn notify(&self) {
+        let val: u64 = 1;
+        // SAFETY: writing an 8-byte u64 counter to our owned eventfd.
+        unsafe {
+            let _ = libc::write(self.0, (&val as *const u64).cast(), std::mem::size_of::<u64>());
+        }
+    }
+
+    fn drain(&self) {
+        let mut val: u64 = 0;
+        // SAFETY: draining the nonblocking 8-byte eventfd counter.
+        unsafe {
+            let _ = libc::read(self.0, (&mut val as *mut u64).cast(), std::mem::size_of::<u64>());
+        }
+    }
+
+    fn raw_fd(&self) -> libc::c_int {
+        self.0
+    }
+}
+
+impl Drop for WakeFd {
+    fn drop(&mut self) {
+        // SAFETY: closing our owned eventfd once.
+        unsafe {
+            libc::close(self.0);
+        }
+    }
+}
+
 /// A byte stream a link can run on: TCP over Wi-Fi, or a Bluetooth socket.
 pub(crate) trait Sock: Read + Write + Send + 'static {
     fn timeout(&self, d: Option<Duration>) -> io::Result<()>;
+    fn raw_fd(&self) -> libc::c_int;
+    fn set_nonblocking_io(&self, nb: bool) -> io::Result<()>;
 }
 
 impl Sock for TcpStream {
@@ -261,12 +307,24 @@ impl Sock for TcpStream {
         self.set_write_timeout(d)?;
         self.set_read_timeout(d)
     }
+    fn raw_fd(&self) -> libc::c_int {
+        self.as_raw_fd()
+    }
+    fn set_nonblocking_io(&self, nb: bool) -> io::Result<()> {
+        self.set_nonblocking(nb)
+    }
 }
 
 impl Sock for UnixStream {
     fn timeout(&self, d: Option<Duration>) -> io::Result<()> {
         self.set_write_timeout(d)?;
         self.set_read_timeout(d)
+    }
+    fn raw_fd(&self) -> libc::c_int {
+        self.as_raw_fd()
+    }
+    fn set_nonblocking_io(&self, nb: bool) -> io::Result<()> {
+        self.set_nonblocking(nb)
     }
 }
 
@@ -312,6 +370,7 @@ impl<S: Sock> Write for Tls2<S> {
 struct Link {
     revoked: Arc<AtomicBool>,
     tx: SyncSender<Vec<u8>>,
+    wake: Option<Arc<WakeFd>>,
     device: Device,
     cert: Vec<u8>,
     generation: u64,
@@ -372,6 +431,10 @@ struct Inner {
     stopped: AtomicBool,
     /// Wakes sleeping service threads at shutdown (they wait on it instead of polling).
     idle: (Mutex<()>, std::sync::Condvar),
+    /// Pre-serialized identity packet bytes keyed by bound TCP port.
+    identity_cache: Mutex<Option<(u16, Vec<u8>)>>,
+    /// In-memory cache of `trusted/` records (invalidated on pair/unpair).
+    trusted_cache: Mutex<Option<Arc<Vec<Trusted>>>>,
 }
 
 /// The running phone service. Cheap to clone.
@@ -394,7 +457,30 @@ impl Inner {
     }
 
     fn identity_line(&self) -> Vec<u8> {
-        line(&packet("kdeconnect.identity", self.identity_body()))
+        let port = *self.port.lock().unwrap();
+        let mut cache = self.identity_cache.lock().unwrap();
+        if let Some((cached_port, ref bytes)) = *cache
+            && cached_port == port
+        {
+            return bytes.clone();
+        }
+        let bytes = line(&packet("kdeconnect.identity", self.identity_body()));
+        *cache = Some((port, bytes.clone()));
+        bytes
+    }
+
+    fn trusted_list(&self) -> Arc<Vec<Trusted>> {
+        let mut cache = self.trusted_cache.lock().unwrap();
+        if let Some(ref list) = *cache {
+            return list.clone();
+        }
+        let list = Arc::new(identity::trusted(&self.dir));
+        *cache = Some(list.clone());
+        list
+    }
+
+    fn invalidate_trusted(&self) {
+        *self.trusted_cache.lock().unwrap() = None;
     }
 
     fn send(&self, id: &str, kind: &str, body: Value) -> bool {
@@ -409,9 +495,18 @@ impl Inner {
         let link = ls
             .iter()
             .filter(allowed)
-            .find(|l| l.via == Via::Lan)
+            .find(|l| l.via == Via::Lan && l.device.ip.is_loopback())
+            .or_else(|| ls.iter().filter(allowed).find(|l| l.via == Via::Lan))
             .or_else(|| ls.iter().filter(allowed).find(|l| l.via == Via::Bluetooth && bluetooth_ok(kind)));
-        let ok = link.is_some_and(|l| l.tx.try_send(bytes).is_ok());
+        let ok = link.is_some_and(|l| {
+            let sent = l.tx.try_send(bytes).is_ok();
+            if sent
+                && let Some(ref w) = l.wake
+            {
+                w.notify();
+            }
+            sent
+        });
         if ok {
             trace(&format!("→ {} {kind}", short(id)));
         }
@@ -522,6 +617,8 @@ impl Service {
             pending: Mutex::new(HashSet::new()),
             stopped: AtomicBool::new(false),
             idle: (Mutex::new(()), std::sync::Condvar::new()),
+            identity_cache: Mutex::new(None),
+            trusted_cache: Mutex::new(None),
         });
         let mut startup = Startup { inner: inner.clone(), complete: false };
         // TCP: 1716 first (what phones try), then the rest of the range.
@@ -588,7 +685,7 @@ impl Service {
                 if again.inner.stopped.load(Ordering::Acquire) {
                     return;
                 }
-                let trusted = identity::trusted(&again.inner.dir);
+                let trusted = again.inner.trusted_list();
                 let links = again.inner.links.lock().unwrap();
                 let missing = trusted.iter().any(|t| !links.get(&t.id).is_some_and(|ls| ls.iter().any(|l| l.via == Via::Lan)));
                 drop(links);
@@ -604,6 +701,13 @@ impl Service {
 
     pub fn shutdown(&self) {
         self.inner.stopped.store(true, Ordering::Release);
+        for ls in self.inner.links.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            for l in ls {
+                if let Some(ref w) = l.wake {
+                    w.notify();
+                }
+            }
+        }
         let _guard = self.inner.idle.0.lock();
         self.inner.idle.1.notify_all();
         // Wake the blocking accept.
@@ -638,6 +742,12 @@ impl Service {
     /// Connect straight to a phone's link port (1716 unless it says otherwise) —
     /// the way in when broadcasts don't get through.
     pub fn connect_to(&self, to: SocketAddr) {
+        connect_bounded(&self.inner, to);
+    }
+
+    /// Connect over a local USB `adb forward tcp:<port> tcp:<port>` loopback tunnel.
+    pub fn connect_usb(&self, port: u16) {
+        let to = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
         connect_bounded(&self.inner, to);
     }
 
@@ -1035,7 +1145,12 @@ fn run_link<S: Sock>(
     // Protocol 8: identities again, inside TLS.
     stream.write_all(&inner.identity_line())?;
     stream.flush()?;
-    stream.sock().timeout(Some(Duration::from_millis(100)))?;
+    let wake = WakeFd::new().map(Arc::new);
+    if wake.is_none() {
+        stream.sock().timeout(Some(Duration::from_millis(100)))?;
+    } else {
+        stream.sock().timeout(Some(Duration::from_secs(10)))?;
+    }
 
     let (tx, rx): (SyncSender<Vec<u8>>, Receiver<Vec<u8>>) = mpsc::sync_channel(64);
     let generation = inner.new_id();
@@ -1049,12 +1164,13 @@ fn run_link<S: Sock>(
     let started = Instant::now();
     // Older peers don't repeat the identity inside TLS: fall back to the plain one.
     let mut pending_plain = plain_identity;
+    let mut first_drain = true;
 
     let register = |d: &Device, tx: &SyncSender<Vec<u8>>| -> bool {
         if d.id.is_empty() || d.id.len() > 64 || !d.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
             return false;
         }
-        if identity::trusted(&inner.dir).iter().any(|t| t.id == d.id && t.cert != cert) {
+        if inner.trusted_list().iter().any(|t| t.id == d.id && t.cert != cert) {
             return false;
         }
         let mut links = inner.links.lock().unwrap();
@@ -1069,9 +1185,22 @@ fn run_link<S: Sock>(
         let fresh = !ls.iter().any(|l| l.device.paired);
         // A newer link replaces an older one on the same transport (its thread ends when
         // its sender drops).
+        for old in ls.iter().filter(|l| l.via == via) {
+            if let Some(ref w) = old.wake {
+                w.notify();
+            }
+        }
         ls.retain(|l| l.via != via);
-        ls.push(Link { revoked: revoked.clone(), tx: tx.clone(), device: d.clone(), cert: cert.clone(), generation, via });
-        ls.sort_by_key(|l| l.via != Via::Lan);
+        ls.push(Link {
+            revoked: revoked.clone(),
+            tx: tx.clone(),
+            wake: wake.clone(),
+            device: d.clone(),
+            cert: cert.clone(),
+            generation,
+            via,
+        });
+        ls.sort_by_key(|l| (l.via != Via::Lan, !l.device.ip.is_loopback()));
         drop(links);
         trace(&format!("link {} {:?} {} paired={}", short(&d.id), via, d.name, d.paired));
         if let Some(full) = inner.device(&d.id) {
@@ -1131,7 +1260,7 @@ fn run_link<S: Sock>(
             && started.elapsed() > Duration::from_secs(3)
             && let Some(body) = pending_plain.take()
         {
-            let d = device_from(&body, ip, &cert, &identity::trusted(&inner.dir));
+            let d = device_from(&body, ip, &cert, &inner.trusted_list());
             if !d.echoconnect() {
                 break Err(io::Error::other(NOT_OURS));
             }
@@ -1139,6 +1268,107 @@ fn run_link<S: Sock>(
                 break Err(io::Error::other("identity certificate mismatch"));
             }
             device = Some(d);
+        }
+        if let Some(ref w) = wake {
+            // Event-driven wait: sleep in poll(2) on [socket, wake_eventfd] for zero
+            // outbound latency (<1 ms) and near-zero idle wakeups (5 s when paired).
+            // On the very first pass, drain any plaintext piggybacked onto the TLS handshake.
+            let mut sock_ready = std::mem::take(&mut first_drain);
+            if !sock_ready {
+                let poll_ms: libc::c_int = if device.is_none() {
+                    250
+                } else if device.as_ref().is_some_and(|d| inner.authorized(&d.id, &cert, generation)) {
+                    5000
+                } else {
+                    1000
+                };
+                let mut pfds = [
+                    libc::pollfd { fd: stream.sock().raw_fd(), events: libc::POLLIN, revents: 0 },
+                    libc::pollfd { fd: w.raw_fd(), events: libc::POLLIN, revents: 0 },
+                ];
+                // SAFETY: valid 2-element pollfd slice.
+                let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, poll_ms) };
+                if rc < 0 {
+                    let err = io::Error::last_os_error();
+                    if err.kind() != io::ErrorKind::Interrupted {
+                        break Err(err);
+                    }
+                    continue;
+                }
+                if pfds[1].revents & libc::POLLIN != 0 {
+                    w.drain();
+                }
+                sock_ready = pfds[0].revents != 0;
+            }
+            if !sock_ready {
+                continue;
+            }
+            // Drain all currently available decrypted bytes without blocking.
+            let _ = stream.sock().set_nonblocking_io(true);
+            let mut read_err: Option<io::Error> = None;
+            let mut eof = false;
+            loop {
+                match stream.read(&mut tmp) {
+                    Ok(0) => {
+                        eof = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        buf.extend_from_slice(&tmp[..n]);
+                        let paired = device.as_ref().is_some_and(|d| inner.authorized(&d.id, &cert, generation));
+                        if buf.len() > if paired { MAX_LINE } else { MAX_UNPAIRED_LINE } {
+                            read_err = Some(io::Error::other("packet too large"));
+                            break;
+                        }
+                    }
+                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => break,
+                    Err(e) => {
+                        read_err = Some(e);
+                        break;
+                    }
+                }
+            }
+            let _ = stream.sock().set_nonblocking_io(false);
+            if let Some(e) = read_err {
+                break Err(e);
+            }
+            while let Some(pos) = buf[scanned..].iter().position(|&c| c == b'\n').map(|p| scanned + p) {
+                scanned = 0;
+                let raw: Vec<u8> = buf.drain(..=pos).collect();
+                let Ok(v) = serde_json::from_slice::<Value>(raw.trim_ascii()) else { continue };
+                if v["type"] == "kdeconnect.identity" {
+                    let d = device_from(&v["body"], ip, &cert, &inner.trusted_list());
+                    if device.is_some() {
+                        continue;
+                    }
+                    if d.id.is_empty() || d.id == inner.me.device_id {
+                        return Ok(());
+                    }
+                    pending_plain = None;
+                    if !d.echoconnect() {
+                        return Err(io::Error::other(NOT_OURS));
+                    }
+                    if !register(&d, &tx) {
+                        return Err(io::Error::other("identity certificate mismatch"));
+                    }
+                    device = Some(d);
+                    continue;
+                }
+                if let Some(d) = &device {
+                    trace(&format!("← {} {}", short(&d.id), v["type"].as_str().unwrap_or("?")));
+                    if via == Via::Bluetooth
+                        && (!bluetooth_ok(v["type"].as_str().unwrap_or_default()) || v.get("payloadTransferInfo").is_some())
+                    {
+                        continue;
+                    }
+                    handle(inner, &d.id, ip, generation, &cert, &v);
+                }
+            }
+            scanned = buf.len();
+            if eof {
+                break Ok(());
+            }
+            continue;
         }
         match stream.read(&mut tmp) {
             Ok(0) => break Ok(()),
@@ -1153,7 +1383,7 @@ fn run_link<S: Sock>(
                     let raw: Vec<u8> = buf.drain(..=pos).collect();
                     let Ok(v) = serde_json::from_slice::<Value>(raw.trim_ascii()) else { continue };
                     if v["type"] == "kdeconnect.identity" {
-                        let d = device_from(&v["body"], ip, &cert, &identity::trusted(&inner.dir));
+                        let d = device_from(&v["body"], ip, &cert, &inner.trusted_list());
                         if device.is_some() {
                             continue;
                         }
@@ -1235,6 +1465,7 @@ fn complete_pair(inner: &Arc<Inner>, id: &str, pending: &PendingPair) -> bool {
         if identity::trust(&inner.dir, &t).is_err() {
             return false;
         }
+        inner.invalidate_trusted();
         for l in ls.iter_mut() {
             l.device.paired = l.cert == pending.cert;
         }
@@ -1247,11 +1478,15 @@ fn complete_pair(inner: &Arc<Inner>, id: &str, pending: &PendingPair) -> bool {
 
 fn forget(inner: &Arc<Inner>, id: &str) {
     let _ = identity::forget(&inner.dir, id);
+    inner.invalidate_trusted();
     inner.pairing.lock().unwrap().remove(id);
     inner.offers.lock().unwrap().retain(|_, o| o.device != id);
     if let Some(ls) = inner.links.lock().unwrap().remove(id) {
         for l in ls {
             l.revoked.store(true, Ordering::Relaxed);
+            if let Some(ref w) = l.wake {
+                w.notify();
+            }
         }
     }
     (inner.emit)(Event::Unpaired(id.to_string()));
@@ -1517,6 +1752,7 @@ fn download(inner: &Arc<Inner>, transfer: u64, o: Offer, dir: &Path) {
         }
         std::fs::create_dir_all(dir)?;
         let mut sock = TcpStream::connect_timeout(&SocketAddr::new(o.ip, o.port), Duration::from_secs(10))?;
+        let _ = sock.set_nodelay(true);
         sock.set_read_timeout(Some(Duration::from_secs(30)))?;
         let mut conn = ClientConnection::new(inner.tls.client.clone(), ServerName::IpAddress(o.ip.into())).map_err(io::Error::other)?;
         while conn.is_handshaking() {
@@ -1720,15 +1956,22 @@ fn upload(
         match listener.accept() {
             Ok((s, _)) => break s,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                if Instant::now() > deadline {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
                     return Err("The other device didn't pick up the file.".into());
                 }
-                std::thread::sleep(Duration::from_millis(50));
+                let mut pfd = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                let wait_ms = rem.as_millis().min(200) as libc::c_int;
+                // SAFETY: valid single pollfd pointer.
+                unsafe {
+                    let _ = libc::poll(&mut pfd, 1, wait_ms);
+                }
             }
             Err(e) => return Err(e.to_string()),
         }
     };
     sock.set_nonblocking(false).map_err(|e| e.to_string())?;
+    let _ = sock.set_nodelay(true);
     sock.set_read_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
     sock.set_write_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
     let mut conn = ServerConnection::new(inner.tls.server.clone()).map_err(|e| e.to_string())?;
@@ -1833,6 +2076,12 @@ impl<S: Write> Write for Deadline<S> {
 impl<S: Sock> Sock for Deadline<S> {
     fn timeout(&self, d: Option<Duration>) -> io::Result<()> {
         self.inner.timeout(d)
+    }
+    fn raw_fd(&self) -> libc::c_int {
+        self.inner.raw_fd()
+    }
+    fn set_nonblocking_io(&self, nb: bool) -> io::Result<()> {
+        self.inner.set_nonblocking_io(nb)
     }
 }
 

@@ -9,6 +9,8 @@
 //! Requests run as tasks on a small Tokio runtime and answer FUSE when they finish, so
 //! reads, thumbnails and listings overlap instead of queueing behind each other.
 
+pub mod echofs;
+
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::future::Future;
@@ -29,11 +31,14 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags as Open, StatusCode};
 
 /// How long the kernel may keep names and attributes before asking again.
-const TTL: Duration = Duration::from_secs(1);
+const TTL: Duration = Duration::from_secs(5);
 /// Attributes learned from a listing answer lookups this long without a round trip. Long
 /// enough to outlast a big folder's listing, so the file manager's stat of each entry
 /// that follows doesn't go back to the phone.
-const FRESH: Duration = Duration::from_secs(10);
+const FRESH: Duration = Duration::from_secs(30);
+/// Negative `ENOENT` lookup cache TTL (avoids repeated Wi-Fi probes for `.gitignore`,
+/// `.directory`, `CACHEDIR.TAG`, etc.).
+const NEG_TTL: Duration = Duration::from_secs(3);
 /// A finished listing is reused while its folder's modified time is unchanged, for at most
 /// this long (an edit inside a file doesn't touch the folder's time).
 const CACHE_FOR: Duration = Duration::from_secs(600);
@@ -63,6 +68,8 @@ pub struct PhoneFs {
     root: PathBuf,
     session: Mutex<Option<BackgroundSession>>,
     sftp: Arc<RawSftpSession>,
+    nodes: Arc<Mutex<Nodes>>,
+    cache: Arc<Mutex<HashMap<String, Cached>>>,
     _ssh: russh::client::Handle<Pinned>,
     rt: Option<tokio::runtime::Runtime>,
 }
@@ -77,6 +84,20 @@ impl PhoneFs {
     /// The folder the phone's files appear in.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Evict cached attributes, negative lookups, and parent directory listings for `rel`
+    /// (called when the phone pushes an `FsInvalidate` / `FileObserver` notification).
+    pub fn invalidate_path(&self, rel: &str) {
+        let rel = rel.trim_matches('/');
+        {
+            let mut n = self.nodes.lock().unwrap();
+            n.attrs.remove(rel);
+            n.neg.remove(rel);
+        }
+        let mut c = self.cache.lock().unwrap();
+        c.remove(rel);
+        c.remove(parent_of(rel));
     }
 
     /// Take the folder away. Safe to call more than once; blocks until FUSE lets go.
@@ -122,15 +143,17 @@ pub fn mount(remote: &Remote, at: &Path) -> Result<PhoneFs, String> {
         Err(e) => return Err(format!("The phone's shared folder can't be opened ({e}).")),
     }
     prepare(at)?;
+    let nodes = Arc::new(Mutex::new(Nodes::new()));
+    let cache = Arc::new(Mutex::new(HashMap::new()));
     let fs = Fs {
         sftp: sftp.clone(),
         rt: rt.handle().clone(),
         base,
-        nodes: Arc::new(Mutex::new(Nodes::new())),
+        nodes: nodes.clone(),
         open: Arc::new(Mutex::new(HashMap::new())),
         dirs: Arc::new(Mutex::new(HashMap::new())),
         next_fh: AtomicU64::new(1),
-        cache: Arc::new(Mutex::new(HashMap::new())),
+        cache: cache.clone(),
         uid: unsafe { libc::getuid() },
         gid: unsafe { libc::getgid() },
     };
@@ -143,7 +166,7 @@ pub fn mount(remote: &Remote, at: &Path) -> Result<PhoneFs, String> {
         MountOption::NoAtime,
     ];
     let session = fuser::spawn_mount(fs, at, &config).map_err(|e| format!("Couldn't show the phone's files as a folder: {e}"))?;
-    Ok(PhoneFs { root: at.to_path_buf(), session: Mutex::new(Some(session)), sftp, _ssh: ssh, rt: Some(rt) })
+    Ok(PhoneFs { root: at.to_path_buf(), session: Mutex::new(Some(session)), sftp, nodes, cache, _ssh: ssh, rt: Some(rt) })
 }
 
 /// Make `at` an empty place to mount on, clearing a mount a crashed run left behind.
@@ -186,6 +209,8 @@ async fn connect(r: &Remote) -> Result<(russh::client::Handle<Pinned>, RawSftpSe
         inactivity_timeout: None,
         keepalive_interval: Some(Duration::from_secs(15)),
         nodelay: true,
+        window_size: 8 * 1024 * 1024,
+        maximum_packet_size: 65535,
         ..Default::default()
     });
     let mut ssh = russh::client::connect(config, (r.ip.as_str(), r.port), Pinned(r.fingerprint.clone())).await.map_err(|e| match e {
@@ -199,7 +224,7 @@ async fn connect(r: &Remote) -> Result<(russh::client::Handle<Pinned>, RawSftpSe
     let channel = ssh.channel_open_session().await.map_err(|e| format!("The file connection failed ({e})."))?;
     channel.request_subsystem(true, "sftp").await.map_err(|e| format!("The file connection failed ({e})."))?;
     // A full 256 KiB read reply plus its header is over the client's default packet limit.
-    let cfg = russh_sftp::client::Config { max_packet_len: 2 * READ_PIECE, ..Default::default() };
+    let cfg = russh_sftp::client::Config { max_packet_len: 4 * READ_PIECE, ..Default::default() };
     let sftp = RawSftpSession::new_with_config(channel.into_stream(), cfg);
     sftp.init().await.map_err(|e| format!("The file connection failed ({e})."))?;
     sftp.set_timeout(30);
@@ -220,12 +245,14 @@ struct Nodes {
     by_path: HashMap<String, u64>,
     /// Attributes by path, from recent listings and stats.
     attrs: HashMap<String, (FileAttributes, Instant)>,
+    /// Negative lookup cache (`ENOENT`) to avoid repeated Wi-Fi probes for dotfiles/sidecars.
+    neg: HashMap<String, Instant>,
     next: u64,
 }
 
 impl Nodes {
     fn new() -> Nodes {
-        let mut n = Nodes { by_ino: HashMap::new(), by_path: HashMap::new(), attrs: HashMap::new(), next: 2 };
+        let mut n = Nodes { by_ino: HashMap::new(), by_path: HashMap::new(), attrs: HashMap::new(), neg: HashMap::new(), next: 2 };
         n.by_ino.insert(INodeNo::ROOT.0, Node { path: String::new(), lookups: 1 });
         n.by_path.insert(String::new(), INodeNo::ROOT.0);
         n
@@ -279,7 +306,19 @@ impl Nodes {
         if self.attrs.len() > 50_000 {
             self.attrs.retain(|_, (_, at)| at.elapsed() < FRESH);
         }
+        self.neg.remove(path);
         self.attrs.insert(path.to_string(), (a.clone(), Instant::now()));
+    }
+
+    fn is_neg_fresh(&self, path: &str) -> bool {
+        self.neg.get(path).is_some_and(|at| at.elapsed() < NEG_TTL)
+    }
+
+    fn learn_neg(&mut self, path: &str) {
+        if self.neg.len() > 8_192 {
+            self.neg.retain(|_, at| at.elapsed() < NEG_TTL);
+        }
+        self.neg.insert(path.to_string(), Instant::now());
     }
 
     /// `path` is gone: the next file made there gets a new inode.
@@ -289,10 +328,22 @@ impl Nodes {
     }
 
     /// `from` (and everything under it) now lives at `to`.
+    /// Surgically re-keys only the moved subtree in `attrs`/`neg` instead of clearing all 50k entries.
     fn moved(&mut self, from: &str, to: &str) {
         self.removed(to);
-        self.attrs.clear();
+        self.neg.remove(to);
         let prefix = format!("{from}/");
+        let moved_attrs: Vec<(String, (FileAttributes, Instant))> = self
+            .attrs
+            .iter()
+            .filter(|(p, _)| *p == from || p.starts_with(&prefix))
+            .map(|(p, v)| (p.clone(), v.clone()))
+            .collect();
+        for (old, val) in moved_attrs {
+            self.attrs.remove(&old);
+            let new = format!("{to}{}", &old[from.len()..]);
+            self.attrs.insert(new, val);
+        }
         let moved: Vec<(String, u64)> =
             self.by_path.iter().filter(|(p, _)| *p == from || p.starts_with(&prefix)).map(|(p, &i)| (p.clone(), i)).collect();
         for (old, i) in moved {
@@ -382,8 +433,8 @@ struct Fs {
     /// The phone-side folder the root shows, without a trailing slash (`""` for `/`).
     base: String,
     nodes: Arc<Mutex<Nodes>>,
-    /// Open file handle → the server's handle.
-    open: Arc<Mutex<HashMap<u64, String>>>,
+    /// Open file handle → (server's handle, written flag).
+    open: Arc<Mutex<HashMap<u64, (String, bool)>>>,
     /// Open directory → its listing, filling in as the phone answers.
     dirs: Arc<Mutex<HashMap<u64, Arc<Dir>>>>,
     next_fh: AtomicU64,
@@ -447,9 +498,19 @@ impl Ctx {
     }
 
     async fn stat(&self, path: &str) -> Result<FileAttributes, Errno> {
-        let a = self.sftp.stat(self.remote(path)).await.map_err(|e| errno(&e))?.attrs;
-        self.nodes.lock().unwrap().learn(path, &a);
-        Ok(a)
+        match self.sftp.stat(self.remote(path)).await {
+            Ok(resp) => {
+                self.nodes.lock().unwrap().learn(path, &resp.attrs);
+                Ok(resp.attrs)
+            }
+            Err(e) => {
+                let err = errno(&e);
+                if err == Errno::ENOENT {
+                    self.nodes.lock().unwrap().learn_neg(path);
+                }
+                Err(err)
+            }
+        }
     }
 
     /// Stat `path` and hand its inode to the kernel.
@@ -554,7 +615,7 @@ impl Fs {
     }
 
     fn handle(&self, fh: FileHandle) -> Option<String> {
-        self.open.lock().unwrap().get(&fh.0).cloned()
+        self.open.lock().unwrap().get(&fh.0).map(|(h, _)| h.clone())
     }
 
     fn new_fh(&self) -> u64 {
@@ -587,11 +648,13 @@ impl Fs {
 impl Filesystem for Fs {
     fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> std::io::Result<()> {
         for flag in [
+            InitFlags::FUSE_ASYNC_READ,
             InitFlags::FUSE_DO_READDIRPLUS,
             InitFlags::FUSE_READDIRPLUS_AUTO,
             InitFlags::FUSE_ATOMIC_O_TRUNC,
             InitFlags::FUSE_AUTO_INVAL_DATA,
             InitFlags::FUSE_PARALLEL_DIROPS,
+            InitFlags::FUSE_CACHE_SYMLINKS,
         ] {
             let _ = config.add_capabilities(flag);
         }
@@ -609,10 +672,19 @@ impl Filesystem for Fs {
         let ctx = self.ctx();
         let cached = {
             let mut n = ctx.nodes.lock().unwrap();
-            n.fresh(&path).map(|a| (n.entered(&path), a))
+            if let Some(a) = n.fresh(&path) {
+                Some(Ok((n.entered(&path), a)))
+            } else if n.is_neg_fresh(&path) {
+                Some(Err(Errno::ENOENT))
+            } else {
+                None
+            }
         };
-        if let Some((ino, a)) = cached {
-            return reply.entry(&TTL, &ctx.attr(ino, &a), Generation(0));
+        if let Some(res) = cached {
+            return match res {
+                Ok((ino, a)) => reply.entry(&TTL, &ctx.attr(ino, &a), Generation(0)),
+                Err(e) => reply.error(e),
+            };
         }
         self.spawn(async move {
             match ctx.entry(&path).await {
@@ -785,8 +857,11 @@ impl Filesystem for Fs {
                     if flags.0 & libc::O_TRUNC != 0 {
                         ctx.nodes.lock().unwrap().attrs.remove(&path);
                     }
-                    open.lock().unwrap().insert(fh, h.handle);
-                    reply.opened(FileHandle(fh), FopenFlags::empty())
+                    let wrote = (flags.0 & libc::O_TRUNC) != 0;
+                    open.lock().unwrap().insert(fh, (h.handle, wrote));
+                    let read_only = (flags.0 & libc::O_ACCMODE) == libc::O_RDONLY && (flags.0 & libc::O_TRUNC) == 0;
+                    let fopen = if read_only { FopenFlags::FOPEN_KEEP_CACHE } else { FopenFlags::empty() };
+                    reply.opened(FileHandle(fh), fopen)
                 }
                 Err(e) => reply.error(errno(&e)),
             }
@@ -806,7 +881,7 @@ impl Filesystem for Fs {
                 Ok(h) => h.handle,
                 Err(e) => return reply.error(errno(&e)),
             };
-            open.lock().unwrap().insert(fh, h);
+            open.lock().unwrap().insert(fh, (h, true));
             ctx.changed(&path);
             match ctx.entry(&path).await {
                 Ok(attr) => reply.created(&TTL, &attr, Generation(0), FileHandle(fh), FopenFlags::empty()),
@@ -873,15 +948,25 @@ impl Filesystem for Fs {
         _lock_owner: Option<fuser::LockOwner>,
         reply: ReplyWrite,
     ) {
-        let Some(handle) = self.handle(fh) else { return reply.error(Errno::EBADF) };
+        let handle = {
+            let mut map = self.open.lock().unwrap();
+            let Some((h, dirty)) = map.get_mut(&fh.0) else { return reply.error(Errno::EBADF) };
+            *dirty = true;
+            h.clone()
+        };
         let path = self.path(ino);
         let ctx = self.ctx();
-        let data = data.to_vec();
+        let total = data.len() as u32;
+        // Split directly into piece buffers once (eliminates the previous whole-buffer double-copy).
+        let chunks: Vec<(u64, Vec<u8>)> = data
+            .chunks(WRITE_PIECE)
+            .enumerate()
+            .map(|(i, c)| (offset + (i * WRITE_PIECE) as u64, c.to_vec()))
+            .collect();
         self.spawn(async move {
             let mut pieces = tokio::task::JoinSet::new();
-            for (i, chunk) in data.chunks(WRITE_PIECE).enumerate() {
-                let (s, h, chunk) = (ctx.sftp.clone(), handle.clone(), chunk.to_vec());
-                let off = offset + (i * WRITE_PIECE) as u64;
+            for (off, chunk) in chunks {
+                let (s, h) = (ctx.sftp.clone(), handle.clone());
                 pieces.spawn(async move { s.write(h, off, chunk).await });
             }
             while let Some(done) = pieces.join_next().await {
@@ -893,9 +978,8 @@ impl Filesystem for Fs {
             }
             if let Some(p) = path {
                 ctx.nodes.lock().unwrap().attrs.remove(&p);
-                ctx.changed(&p);
             }
-            reply.written(data.len() as u32);
+            reply.written(total);
         });
     }
 
@@ -918,13 +1002,16 @@ impl Filesystem for Fs {
         _flush: bool,
         reply: ReplyEmpty,
     ) {
-        let Some(handle) = self.open.lock().unwrap().remove(&fh.0) else { return reply.ok() };
+        let Some((handle, dirty)) = self.open.lock().unwrap().remove(&fh.0) else { return reply.ok() };
         let path = self.path(ino);
         let ctx = self.ctx();
         self.spawn(async move {
             let _ = ctx.sftp.close(handle).await;
-            if let Some(p) = path {
+            if dirty
+                && let Some(p) = path
+            {
                 ctx.nodes.lock().unwrap().attrs.remove(&p);
+                ctx.changed(&p);
             }
             reply.ok();
         });
@@ -956,7 +1043,7 @@ impl Filesystem for Fs {
                     }
                 }
                 dirs.lock().unwrap().insert(fh, Dir::new(path, (*entries).clone(), true));
-                return reply.opened(FileHandle(fh), FopenFlags::empty());
+                return reply.opened(FileHandle(fh), FopenFlags::FOPEN_CACHE_DIR);
             }
             let h = match ctx.sftp.opendir(remote).await {
                 Ok(h) => h.handle,
@@ -994,7 +1081,16 @@ impl Filesystem for Fs {
             dir.finish(error);
             if error.is_none() {
                 let entries = Arc::new(dir.state.lock().unwrap().entries.clone());
-                ctx.cache.lock().unwrap().insert(path, Cached { mtime, entries, at: Instant::now() });
+                let mut cache = ctx.cache.lock().unwrap();
+                if cache.len() >= 512 {
+                    cache.retain(|_, c| c.at.elapsed() < CACHE_FOR);
+                    if cache.len() >= 512 {
+                        if let Some(oldest) = cache.iter().min_by_key(|(_, c)| c.at).map(|(k, _)| k.clone()) {
+                            cache.remove(&oldest);
+                        }
+                    }
+                }
+                cache.insert(path, Cached { mtime, entries, at: Instant::now() });
             }
         });
     }
