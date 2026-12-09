@@ -1021,9 +1021,22 @@ impl App {
         // size and date columns and the gaps.
         let loc_w =
             (self.pane_width() - 40.0 - style::ICON_ROW - style::COL_SIZE - style::COL_DATE - 5.0 * style::SPACE_4).max(0.0) * 4.0 / 7.0;
+        const MAX_RENDERED_RESULTS: usize = 160;
+        let total_hits = res.hits.len();
+        let (start, end) = if total_hits <= MAX_RENDERED_RESULTS {
+            (0, total_hits)
+        } else {
+            let center = pane.result_cursor.unwrap_or(0).min(total_hits - 1);
+            let half = MAX_RENDERED_RESULTS / 2;
+            let s = center.saturating_sub(half).min(total_hits - MAX_RENDERED_RESULTS);
+            (s, s + MAX_RENDERED_RESULTS)
+        };
         let mut rows = column![].spacing(0).padding([0, 4]);
+        if start > 0 {
+            rows = rows.push(Space::new().height(start as f32 * row_h));
+        }
         let mut buf = String::new();
-        for (i, h) in res.hits.iter().enumerate() {
+        for (i, h) in res.hits[start..end].iter().enumerate().map(|(k, h)| (start + k, h)) {
             let active = pane.result_cursor == Some(i);
             let icon = if h.is_dir {
                 "folder"
@@ -1071,6 +1084,9 @@ impl App {
             let item =
                 w::row_button(p, container(content).height(row_h).align_y(Alignment::Center).into(), active, Some(Message::ResultClick(i)));
             rows = rows.push(mouse_area(item).on_double_click(Message::ResultOpen(i)));
+        }
+        if end < total_hits {
+            rows = rows.push(Space::new().height((total_hits - end) as f32 * row_h));
         }
         let footer = {
             let mut r = row![].spacing(style::SPACE_4).align_y(Alignment::Center);
