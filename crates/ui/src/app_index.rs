@@ -153,6 +153,11 @@ impl App {
     }
 
     pub(crate) fn on_fs_changed(&mut self, change: indexer::Change) -> Task<Message> {
+        if let Some(theme_dir) = ef_theme::omarchy_theme_dir()
+            && (change.folder == theme_dir || theme_dir.parent().is_some_and(|p| p == change.folder))
+        {
+            self.check_theme_change();
+        }
         if self.preview_want.as_ref().is_some_and(|p| p.parent() == Some(change.folder.as_path())) {
             self.preview_want = None;
             self.preview_generation += 1;

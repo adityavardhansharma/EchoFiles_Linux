@@ -65,6 +65,34 @@ pub fn find_font_files(family: &str) -> Vec<std::path::PathBuf> {
     found
 }
 
+/// Targeted fallback font files (emoji, CJK, symbols, sans/mono) via `fc-match`, keeping
+/// `cosmic_text::fontdb` lean (~8–12 files instead of 700+ system fonts in RAM).
+pub fn find_fallback_fonts(mut seed: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    let queries = [
+        "sans-serif",
+        "monospace",
+        "emoji",
+        "Noto Color Emoji",
+        "Noto Sans CJK SC",
+        "Noto Sans Symbols 2",
+        "DejaVu Sans",
+    ];
+    for q in queries {
+        if let Ok(out) = std::process::Command::new("fc-match").args(["-f", "%{file}\n", q]).output()
+            && out.status.success()
+        {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                let pb = std::path::PathBuf::from(p);
+                if pb.is_file() && !seed.contains(&pb) {
+                    seed.push(pb);
+                }
+            }
+        }
+    }
+    seed
+}
+
 /// Theme-coloured SVG handles, rebuilt when the Omarchy theme changes.
 pub struct Icons {
     color: HashMap<&'static str, svg::Handle>,

@@ -41,6 +41,7 @@ opt-level = 3
 [profile.dev.package."*"]
 opt-level = 2
 
-# EchoFiles patch: deferred system-font loading (see vendor/iced_graphics/ECHOFILES_PATCH.md).
+# EchoFiles patches: deferred system-font loading and GPU vector/atlas fixes.
 [patch.crates-io]
 iced_graphics = { path = "vendor/iced_graphics" }
+iced_wgpu = { path = "vendor/iced_wgpu" }

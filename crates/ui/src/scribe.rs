@@ -75,14 +75,16 @@ fn announce(available: bool) {
     }
 }
 
-/// Keeps a connection to EchoScribe while it runs, reconnecting every few seconds.
+/// Keeps a connection to EchoScribe while it runs, blocking on `inotify` with zero idle
+/// wakeups whenever EchoScribe isn't running.
 pub fn start() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         std::thread::Builder::new()
             .name("echofiles-scribe".into())
             .spawn(|| loop {
-                if let Ok(mut s) = UnixStream::connect(sock()) {
+                let path = sock();
+                if let Ok(mut s) = UnixStream::connect(&path) {
                     let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
                     let mut reply = String::new();
                     let ok = writeln!(s, "bridge").is_ok() && BufReader::new(&s).read_line(&mut reply).is_ok() && reply.trim() == "ok";
@@ -105,10 +107,54 @@ pub fn start() {
                         announce(false);
                     }
                 }
-                std::thread::sleep(Duration::from_secs(3));
+                if !wait_for_socket(&path) {
+                    std::thread::sleep(Duration::from_secs(30));
+                }
             })
             .ok();
     });
+}
+
+fn wait_for_socket(sock_path: &std::path::Path) -> bool {
+    use rustix::fs::inotify;
+    let Ok(fd) = inotify::init(inotify::CreateFlags::CLOEXEC) else { return false };
+    let mask = inotify::WatchFlags::CREATE | inotify::WatchFlags::MOVED_TO | inotify::WatchFlags::ATTRIB;
+    let mut watched = false;
+    if let Some(dir) = sock_path.parent() {
+        if dir.is_dir() && inotify::add_watch(&fd, dir, mask).is_ok() {
+            watched = true;
+        }
+        if let Some(grand) = dir.parent()
+            && grand.is_dir()
+            && inotify::add_watch(&fd, grand, inotify::WatchFlags::CREATE | inotify::WatchFlags::MOVED_TO).is_ok()
+        {
+            watched = true;
+        }
+    }
+    if !watched {
+        return false;
+    }
+    if sock_path.exists() {
+        return true;
+    }
+    let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
+    let mut reader = inotify::Reader::new(&fd, &mut buf);
+    loop {
+        match reader.next() {
+            Ok(_) => {
+                if sock_path.exists() {
+                    return true;
+                }
+                if let Some(dir) = sock_path.parent()
+                    && dir.is_dir()
+                {
+                    let _ = inotify::add_watch(&fd, dir, mask);
+                }
+            }
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(_) => return false,
+        }
+    }
 }
 
 /// Phones coming and going update EchoScribe's list. Never consumes the event.

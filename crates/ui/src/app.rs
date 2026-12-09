@@ -184,6 +184,7 @@ pub struct App {
     pub(crate) icons: Icons,
     pub(crate) dates: DateFormatter,
     theme_stamp: Option<SystemTime>,
+    pub(crate) palette_rev: u64,
     pub(crate) tabs: Vec<Tab>,
     pub(crate) tab: usize,
     pub(crate) show_hidden: bool,
@@ -311,7 +312,21 @@ fn changes() -> impl iced::futures::Stream<Item = indexer::Change> {
     })
 }
 
-/// Run blocking work on a plain thread and deliver its result as a message.
+/// Bounded general I/O & UI background worker pool (avoids spawning a fresh OS thread and
+/// mimalloc thread-local heap per thumbnail, reorder, preview, or volume scan).
+pub(crate) fn io_pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = ef_core::hw::logical_cpus().clamp(2, 8);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("ef-io-{i}"))
+            .build()
+            .expect("io worker pool")
+    })
+}
+
+/// Run blocking work on the bounded worker pool and deliver its result as a message.
 pub fn background<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     to: impl Fn(T) -> Message + Send + 'static,
@@ -319,7 +334,7 @@ pub fn background<T: Send + 'static>(
     Task::perform(
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
-            std::thread::spawn(move || {
+            io_pool().spawn(move || {
                 let _ = tx.send(work());
             });
             rx.await
@@ -455,6 +470,7 @@ impl App {
         .map(Arc::new);
         if let Some(w) = &watcher {
             w.watch_landing_folders();
+            w.watch_theme();
             w.watch_open(std::slice::from_ref(&start));
         }
 
@@ -468,6 +484,7 @@ impl App {
             icons,
             dates: DateFormatter::new(),
             theme_stamp: theme_stamp(),
+            palette_rev: 1,
             tabs: vec![Tab { panes: vec![pane], active: 0 }],
             tab: 0,
             show_hidden: settings.general.show_hidden,
@@ -815,16 +832,38 @@ impl App {
         background(move || search::run(&settings, &text, hidden, &cancel), move |results| Message::SearchDone { generation, results })
     }
 
-    /// Toasts, dates, the theme and the phone, then the index's own timers.
-    fn on_tick(&mut self) -> Task<Message> {
-        self.dates = DateFormatter::new();
+    pub(crate) fn check_theme_change(&mut self) {
         let stamp = theme_stamp();
         if stamp != self.theme_stamp {
             self.theme_stamp = stamp;
             self.palette = ef_theme::load_active();
+            self.palette_rev = self.palette_rev.wrapping_add(1).max(1);
             self.iced_theme = iced_theme(&self.palette);
             self.icons = Icons::new(&self.palette);
+            self.phone_tick();
         }
+    }
+
+    /// True only when a transient 1-second timer is actually needed (toasts, index settle,
+    /// active pairing/ringing/uploads). At idle, the app drops to a low-frequency timer.
+    fn needs_fast_tick(&self) -> bool {
+        !self.toasts.is_empty()
+            || self.index_dirty.is_some()
+            || self.index_stale.is_some()
+            || self.phone.ringing.is_some()
+            || self.phone.dialog.is_some()
+            || !self.phone.thumb_wait.is_empty()
+            || self.phone.index_scan.is_some()
+            || self.phone.away_since.is_some()
+            || self.cloud.dialog.is_some()
+            || self.cloud.reopen.is_some()
+            || self.cloud.status.values().any(|s| s.mounted && s.uploads.pending() > 0)
+    }
+
+    /// Toasts, dates, the theme and the phone, then the index's own timers.
+    fn on_tick(&mut self) -> Task<Message> {
+        self.dates = DateFormatter::new();
+        self.check_theme_change();
         self.expire_toasts();
         self.phone_tick();
         let space = self.refresh_drive_space();
@@ -1420,8 +1459,9 @@ impl App {
             }
             Message::CloseRequested(id) => {
                 if self.settings.general.background {
-                    // Stay running: index fresh, next window instant.
+                    // Stay running: index fresh, next window instant, release UI RAM caches.
                     self.window = None;
+                    self.purge_hidden_caches();
                     window::close(id)
                 } else {
                     self.request_exit()
@@ -1430,6 +1470,7 @@ impl App {
             Message::WindowClosed(id) => {
                 if self.window == Some(id) {
                     self.window = None;
+                    self.purge_hidden_caches();
                 }
                 if self.window.is_none() && !self.settings.general.background {
                     return self.request_exit();
@@ -1438,6 +1479,18 @@ impl App {
             }
             Message::Frame(now) => self.frame(now),
         }
+    }
+
+    /// Release transient visual caches when hiding the window into daemon mode.
+    fn purge_hidden_caches(&mut self) {
+        self.thumbs.clear();
+        self.cols.forget(None);
+        self.preview_want = None;
+        if let Some((_, data)) = self.preview.take() {
+            data.cancel.store(true, Ordering::Relaxed);
+        }
+        self.phone.photo_thumbs.clear();
+        self.phone.photo_queue.clear();
     }
 
     /// Save settings changed outside the Settings screen (sidebar, preview).
@@ -1910,9 +1963,17 @@ impl App {
                 iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Some(Message::MouseUp),
                 _ => None,
             }),
-            // Toasts, dates and the theme need a second's resolution only on screen; in the
-            // background the timers only drive debounced work.
-            iced::time::every(Duration::from_secs(if self.window.is_some() { 1 } else { 30 })).map(|_| Message::Tick),
+            // Only tick at 1 Hz when transient work (toasts, debounces, uploads, pairing)
+            // needs it; otherwise stay quiet (60 s visible, 300 s daemon) to avoid idle GPU
+            // frames and CPU wakeups. Theme updates arrive immediately via inotify.
+            iced::time::every(Duration::from_secs(if self.needs_fast_tick() {
+                1
+            } else if self.window.is_some() {
+                60
+            } else {
+                300
+            }))
+            .map(|_| Message::Tick),
             window::close_requests().map(Message::CloseRequested),
             window::close_events().map(Message::WindowClosed),
             window::resize_events().map(|(_, s)| Message::Resized(s)),

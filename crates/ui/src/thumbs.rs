@@ -49,6 +49,17 @@ pub struct Pixels {
 }
 
 impl Thumbs {
+    /// Drop cached RGBA thumbnail handles (e.g. when hiding the window into daemon mode).
+    pub fn clear(&mut self) {
+        for cancel in self.cancels.values() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.cancels.clear();
+        self.queue.clear();
+        self.map.clear();
+        self.lru.clear();
+    }
+
     pub fn get(&self, path: &Path) -> Option<Handle> {
         match self.map.get(path) {
             Some((_, Slot::Ready(h))) => Some(h.clone()),
@@ -108,7 +119,8 @@ impl Thumbs {
         self.map.insert(path.clone(), (mtime, slot));
         self.lru.retain(|p| p != &path);
         self.lru.push_back(path);
-        while self.lru.len() > KEEP {
+        let keep = ef_core::hw::thumb_cache_entries().min(KEEP);
+        while self.lru.len() > keep {
             if let Some(old) = self.lru.pop_front() {
                 self.map.remove(&old);
             }

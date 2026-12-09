@@ -117,10 +117,11 @@ fn main() -> iced::Result {
     // just the UI font now and the rest on a background thread (vendor/iced_graphics patch).
     if std::env::var_os("ECHOFILES_NO_FONT_PREWARM").is_none() {
         let ui_fonts = style::find_font_files("JetBrainsMono Nerd Font");
-        if !ui_fonts.is_empty() && iced::advanced::graphics::text::set_startup_fonts(ui_fonts) {
-            std::thread::spawn(|| {
+        if !ui_fonts.is_empty() && iced::advanced::graphics::text::set_startup_fonts(ui_fonts.clone()) {
+            std::thread::spawn(move || {
                 let t = Instant::now();
-                iced::advanced::graphics::text::load_system_fonts_deferred();
+                let fallbacks = style::find_fallback_fonts(ui_fonts);
+                iced::advanced::graphics::text::load_fallback_fonts_deferred(fallbacks);
                 if std::env::var_os("ECHOFILES_TIMING").is_some() {
                     eprintln!("startup: fallback fonts ready {:.1} ms later (background)", t.elapsed().as_secs_f64() * 1000.0);
                 }
