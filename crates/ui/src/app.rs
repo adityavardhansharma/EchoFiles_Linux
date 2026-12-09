@@ -1459,8 +1459,9 @@ impl App {
             }
             Message::CloseRequested(id) => {
                 if self.settings.general.background {
-                    // Stay running: index fresh, next window instant.
+                    // Stay running: index fresh, next window instant, release UI RAM caches.
                     self.window = None;
+                    self.purge_hidden_caches();
                     window::close(id)
                 } else {
                     self.request_exit()
@@ -1469,6 +1470,7 @@ impl App {
             Message::WindowClosed(id) => {
                 if self.window == Some(id) {
                     self.window = None;
+                    self.purge_hidden_caches();
                 }
                 if self.window.is_none() && !self.settings.general.background {
                     return self.request_exit();
@@ -1477,6 +1479,18 @@ impl App {
             }
             Message::Frame(now) => self.frame(now),
         }
+    }
+
+    /// Release transient visual caches when hiding the window into daemon mode.
+    fn purge_hidden_caches(&mut self) {
+        self.thumbs.clear();
+        self.cols.forget(None);
+        self.preview_want = None;
+        if let Some((_, data)) = self.preview.take() {
+            data.cancel.store(true, Ordering::Relaxed);
+        }
+        self.phone.photo_thumbs.clear();
+        self.phone.photo_queue.clear();
     }
 
     /// Save settings changed outside the Settings screen (sidebar, preview).
