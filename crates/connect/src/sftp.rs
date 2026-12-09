@@ -172,17 +172,46 @@ const BATCH: usize = 1000;
 /// MediaProvider, so each stat is a trip into another process; several overlap well.
 const STAT_THREADS: usize = 8;
 
-/// Stat `names` in `dir` across a few threads, keeping their order; entries that vanished
-/// or can't be read are left out.
+fn attrs_from_stat(st: &rustix::fs::Stat) -> FileAttributes {
+    FileAttributes {
+        size: Some(st.st_size as u64),
+        uid: Some(st.st_uid),
+        user: None,
+        gid: Some(st.st_gid),
+        group: None,
+        permissions: Some(st.st_mode as u32),
+        atime: Some(st.st_atime as u32),
+        mtime: Some(st.st_mtime as u32),
+    }
+}
+
+/// Stat `names` in `dir` across a few threads using a single open directory fd (`statat`)
+/// to avoid per-entry path joins and kernel prefix walks; vanished entries are skipped.
 fn stat_batch(dir: &Path, names: Vec<std::ffi::OsString>) -> Vec<File> {
+    let dirfd = rustix::fs::open(
+        dir,
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .ok();
     let per = names.len().div_ceil(STAT_THREADS).max(1);
     std::thread::scope(|s| {
+        let dirfd_ref = dirfd.as_ref();
         let parts: Vec<_> = names
             .chunks(per)
             .map(|part| {
                 s.spawn(move || {
                     part.iter()
-                        .filter_map(|n| std::fs::symlink_metadata(dir.join(n)).ok().map(|m| File::new(n.to_string_lossy(), attrs(&m))))
+                        .filter_map(|n| {
+                            let fa = if let Some(dfd) = dirfd_ref {
+                                rustix::fs::statat(dfd, n.as_os_str(), rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+                                    .ok()
+                                    .map(|st| attrs_from_stat(&st))?
+                            } else {
+                                std::fs::symlink_metadata(dir.join(n)).ok().map(|m| attrs(&m))?
+                            };
+                            Some(File::new(n.to_string_lossy(), fa))
+                        })
                         .collect::<Vec<File>>()
                 })
             })
@@ -197,9 +226,9 @@ struct Sftp {
     next: u64,
 }
 
-/// Storage calls block; let the runtime move other sessions off this worker meanwhile.
-fn blocking<T>(f: impl FnOnce() -> T) -> T {
-    tokio::task::block_in_place(f)
+/// Offload blocking storage calls onto Tokio's blocking pool instead of stalling worker threads.
+async fn blocking_async<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, StatusReply> {
+    tokio::task::spawn_blocking(f).await.map_err(|_| StatusReply::from(StatusCode::Failure))
 }
 
 fn ok(id: u32) -> Status {
@@ -305,10 +334,12 @@ impl russh_sftp::server::Handler for Sftp {
 
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, StatusReply> {
         let p = self.inside(&path)?;
+        let p2 = p.clone();
         // Names only here (one directory read); the stats wait for readdir, a batch at a time.
-        let names = blocking(|| -> Result<std::collections::VecDeque<std::ffi::OsString>, StatusReply> {
-            Ok(std::fs::read_dir(&p).map_err(code)?.flatten().map(|e| e.file_name()).collect())
-        })?;
+        let names = blocking_async(move || -> Result<std::collections::VecDeque<std::ffi::OsString>, StatusReply> {
+            Ok(std::fs::read_dir(&p2).map_err(code)?.flatten().map(|e| e.file_name()).collect())
+        })
+        .await??;
         Ok(Handle { id, handle: self.handle(Open::Dir { dir: p, names, sent: 0 }) })
     }
 
@@ -320,7 +351,8 @@ impl russh_sftp::server::Handler for Sftp {
             }
             let n = names.len().min(if *sent == 0 { FIRST_BATCH } else { BATCH });
             let batch: Vec<std::ffi::OsString> = names.drain(..n).collect();
-            let files = blocking(|| stat_batch(dir, batch));
+            let dir_path = dir.clone();
+            let files = blocking_async(move || stat_batch(&dir_path, batch)).await?;
             *sent += n;
             // A batch whose entries all vanished says nothing; an empty reply would read as
             // the end, so go on to the next.
@@ -342,23 +374,26 @@ impl russh_sftp::server::Handler for Sftp {
         } else if flags.contains(OpenFlags::CREATE) {
             o.create(true);
         }
-        let f = blocking(|| o.open(&p)).map_err(code)?;
+        let f = blocking_async(move || o.open(&p)).await?.map_err(code)?;
         Ok(Handle { id, handle: self.handle(Open::File { file: Arc::new(f), written: false }) })
     }
 
     async fn read(&mut self, id: u32, handle: String, offset: u64, len: u32) -> Result<Data, StatusReply> {
         let Some(Open::File { file, .. }) = self.open.get(&handle) else { return Err(StatusCode::Failure.into()) };
         let f = file.clone();
-        let mut data = vec![0u8; len.min(256 * 1024) as usize];
-        let n = blocking(|| {
+        let req_len = len.min(256 * 1024) as usize;
+        let data = blocking_async(move || -> std::io::Result<Vec<u8>> {
             use std::os::unix::fs::FileExt;
-            f.read_at(&mut data, offset)
+            let mut data = vec![0u8; req_len];
+            let n = f.read_at(&mut data, offset)?;
+            data.truncate(n);
+            Ok(data)
         })
+        .await?
         .map_err(code)?;
-        if n == 0 {
+        if data.is_empty() {
             return Err(StatusCode::Eof.into());
         }
-        data.truncate(n);
         Ok(Data { id, data })
     }
 
@@ -366,10 +401,11 @@ impl russh_sftp::server::Handler for Sftp {
         let Some(Open::File { file, written }) = self.open.get_mut(&handle) else { return Err(StatusCode::Failure.into()) };
         *written = true;
         let f = file.clone();
-        blocking(|| {
+        blocking_async(move || {
             use std::os::unix::fs::FileExt;
             f.write_all_at(&data, offset)
         })
+        .await?
         .map_err(code)?;
         Ok(ok(id))
     }
@@ -378,7 +414,7 @@ impl russh_sftp::server::Handler for Sftp {
         if let Some(Open::File { file, written }) = self.open.remove(&handle)
             && written
         {
-            let _ = blocking(|| file.sync_data());
+            let _ = blocking_async(move || file.sync_data()).await;
         }
         Ok(ok(id))
     }
@@ -406,7 +442,7 @@ impl russh_sftp::server::Handler for Sftp {
     async fn setstat(&mut self, id: u32, path: String, a: FileAttributes) -> Result<Status, StatusReply> {
         let p = self.inside(&path)?;
         if a.size.is_some() || a.mtime.is_some() {
-            let f = blocking(|| std::fs::File::options().write(true).open(&p)).map_err(code)?;
+            let f = blocking_async(move || std::fs::File::options().write(true).open(&p)).await?.map_err(code)?;
             set(&f, &a).map_err(code)?;
         }
         Ok(ok(id))
