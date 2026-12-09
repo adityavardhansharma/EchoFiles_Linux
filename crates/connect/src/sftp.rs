@@ -5,7 +5,6 @@
 //! folder reports the same error the phone hit (not empty, exists, no space…).
 
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -76,6 +75,8 @@ impl Server {
             inactivity_timeout: Some(Duration::from_secs(3600)),
             // Small status replies to writes otherwise wait on Nagle + delayed ACK (~40 ms each).
             nodelay: true,
+            window_size: 8 * 1024 * 1024,
+            maximum_packet_size: 65535,
             keys: vec![key],
             ..Default::default()
         });
