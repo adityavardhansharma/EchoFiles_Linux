@@ -41,30 +41,46 @@ type Parsed = std::sync::Arc<Vec<Cached>>;
 type ParsedFiles = std::collections::HashMap<PathBuf, (u64, std::time::SystemTime, Parsed)>;
 static PARSED: std::sync::Mutex<Option<ParsedFiles>> = std::sync::Mutex::new(None);
 
+#[derive(serde::Deserialize)]
+struct RawIndexLine<'a> {
+    #[serde(borrow)]
+    device: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    path: std::borrow::Cow<'a, str>,
+    #[serde(default)]
+    directory: bool,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    modified: i64,
+}
+
 fn parse(path: &Path) -> Vec<Cached> {
     let Ok(file) = std::fs::File::open(path) else { return Vec::new() };
     let mut out = Vec::new();
-    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
-        let (Some(id), Some(path)) = (v["device"].as_str(), v["path"].as_str()) else { continue };
-        if id.is_empty()
-            || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            || path.starts_with('/')
-            || Path::new(path).components().any(|c| matches!(c, std::path::Component::ParentDir))
-        {
-            continue;
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+        if let Ok(v) = serde_json::from_str::<RawIndexLine<'_>>(line.trim_end()) {
+            let (id, path) = (v.device.as_ref(), v.path.as_ref());
+            if !id.is_empty()
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                && !path.starts_with('/')
+                && !Path::new(path).components().any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                out.push(Cached {
+                    folded: fold::fold(path.rsplit('/').next().unwrap_or(path)),
+                    hidden: path.split('/').any(|p| p.starts_with('.')),
+                    entry: Entry {
+                        uri: PathBuf::from(format!("phone://{id}/{path}")),
+                        directory: v.directory,
+                        size: v.size,
+                        modified: v.modified / 1000,
+                    },
+                });
+            }
         }
-        let directory = v["directory"].as_bool().unwrap_or(false);
-        out.push(Cached {
-            folded: fold::fold(path.rsplit('/').next().unwrap_or(path)),
-            hidden: path.split('/').any(|p| p.starts_with('.')),
-            entry: Entry {
-                uri: PathBuf::from(format!("phone://{id}/{path}")),
-                directory,
-                size: v["size"].as_u64().unwrap_or(0),
-                modified: v["modified"].as_i64().unwrap_or(0) / 1000,
-            },
-        });
+        line.clear();
     }
     out
 }
