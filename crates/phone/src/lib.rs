@@ -75,6 +75,16 @@ impl Device {
     pub fn is_usb(&self) -> bool {
         self.lan && self.ip.is_loopback()
     }
+
+    /// Whether the peer supports EchoProto v1 binary framing.
+    pub fn supports_echoproto(&self) -> bool {
+        self.can("echofiles.proto.v1")
+    }
+
+    /// Whether the peer supports the binary EchoFS filesystem protocol.
+    pub fn supports_echofs(&self) -> bool {
+        self.can("echofiles.echofs.v1")
+    }
 }
 
 /// A notification shown on the phone.

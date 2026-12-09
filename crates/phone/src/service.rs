@@ -54,11 +54,13 @@ const BOTH_SEND: &[&str] = &[
     "echofiles.clipboard.image",
     "echofiles.clipboard.image.inline",
     "echofiles.dnd",
+    "echofiles.echofs.v1",
     "echofiles.files.list",
     "echofiles.files.read",
     "echofiles.files.thumb",
     "echofiles.files.write",
     "echofiles.photos.read",
+    "echofiles.proto.v1",
     "echofiles.scribe",
     "echofiles.settings",
     "kdeconnect.battery",
@@ -740,6 +742,12 @@ impl Service {
     /// Connect straight to a phone's link port (1716 unless it says otherwise) —
     /// the way in when broadcasts don't get through.
     pub fn connect_to(&self, to: SocketAddr) {
+        connect_bounded(&self.inner, to);
+    }
+
+    /// Connect over a local USB `adb forward tcp:<port> tcp:<port>` loopback tunnel.
+    pub fn connect_usb(&self, port: u16) {
+        let to = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
         connect_bounded(&self.inner, to);
     }
 
