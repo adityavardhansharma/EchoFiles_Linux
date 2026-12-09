@@ -1086,7 +1086,8 @@ impl App {
                 let dir = loaded.listing.dir.clone();
                 pane.apply_loaded(loaded, order);
                 let id = pane.id;
-                let t = pane.reorder(hidden);
+                let needs_filter = pane.scope == Scope::Folder && !pane.query.is_empty();
+                let t = if needs_filter { pane.reorder(hidden) } else { Task::none() };
                 self.auto_grid_by_content(generation);
                 self.refresh_cut();
                 let r = self.resume_rename(id);
