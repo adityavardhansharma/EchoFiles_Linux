@@ -78,24 +78,42 @@ impl Index {
             &orig,
         );
         let parent = path.parent().ok_or_else(|| io::Error::other("missing parent"))?;
-        let mut f: Vec<u8> = Vec::new();
-        f.write_all(MAGIC)?;
-        for x in [n as u64, self.folded.len() as u64, orig.len() as u64, root.len() as u64, excl.len() as u64, self.opts.skip_cache_tagged as u64, hash] {
-            f.write_all(&x.to_le_bytes())?;
-        }
-        f.write_all(root)?;
-        f.write_all(&excl)?;
-        f.write_all(&[0u8; 3][..pad4(root.len() + excl.len()) - (root.len() + excl.len())])?;
-        for a in [&self.parent, &self.end, &self.foff, &ooff] {
-            f.write_all(u32_bytes(a))?;
-        }
-        f.write_all(&self.flags)?;
-        f.write_all(&self.folded)?;
-        f.write_all(&orig)?;
-        if same_header_hash(path, f.len() as u64, hash) {
+        let pad_len = pad4(root.len() + excl.len()) - (root.len() + excl.len());
+        let total_len = (HEADER
+            + root.len()
+            + excl.len()
+            + pad_len
+            + 4 * (self.parent.len() + self.end.len() + self.foff.len() + ooff.len())
+            + self.flags.len()
+            + self.folded.len()
+            + orig.len()) as u64;
+        if same_header_hash(path, total_len, hash) {
             return Ok(false);
         }
-        write_atomically(path, parent, &f)?;
+        write_atomically_with(path, parent, |w| {
+            w.write_all(MAGIC)?;
+            for x in [
+                n as u64,
+                self.folded.len() as u64,
+                orig.len() as u64,
+                root.len() as u64,
+                excl.len() as u64,
+                self.opts.skip_cache_tagged as u64,
+                hash,
+            ] {
+                w.write_all(&x.to_le_bytes())?;
+            }
+            w.write_all(root)?;
+            w.write_all(&excl)?;
+            w.write_all(&[0u8; 3][..pad_len])?;
+            for a in [&self.parent, &self.end, &self.foff, &ooff] {
+                w.write_all(u32_bytes(a))?;
+            }
+            w.write_all(&self.flags)?;
+            w.write_all(&self.folded)?;
+            w.write_all(&orig)?;
+            Ok(())
+        })?;
         Ok(true)
     }
 
@@ -128,16 +146,16 @@ impl Index {
     }
 }
 
-/// Write `bytes` to a fresh private file next to `path`, flush it, and rename it over
-/// `path`; then flush the folder so the rename survives a crash.
-fn write_atomically(path: &Path, parent: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Stream index bytes to a fresh private file next to `path`, flush + sync, and rename
+/// atomically (avoids materializing a 60 MB `Vec<u8>` in RAM).
+fn write_atomically_with(path: &Path, parent: &Path, mut write_body: impl FnMut(&mut io::BufWriter<&std::fs::File>) -> io::Result<()>) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     for _ in 0..16 {
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = parent.join(format!(".{name}.{}.{n}.tmp", std::process::id()));
-        let mut file = match std::fs::OpenOptions::new()
+        let file = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
@@ -148,7 +166,13 @@ fn write_atomically(path: &Path, parent: &Path, bytes: &[u8]) -> io::Result<()> 
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         };
-        let done = file.write_all(bytes).and_then(|_| file.sync_all()).and_then(|_| std::fs::rename(&tmp, path));
+        let done = (|| {
+            let mut w = io::BufWriter::with_capacity(64 * 1024, &file);
+            write_body(&mut w)?;
+            w.flush()?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, path)
+        })();
         if let Err(e) = done {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
