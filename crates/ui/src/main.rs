@@ -77,9 +77,6 @@ fn main() -> iced::Result {
         }
         return Ok(());
     }
-    if let Err(e) = system::sync_skill_from_settings() {
-        eprintln!("{e}");
-    }
     let mut owns_socket = false;
     if std::env::var_os("ECHOFILES_BENCH").is_none() {
         let request = if args.iter().any(|a| a == "--settings") {
@@ -111,6 +108,15 @@ fn main() -> iced::Result {
         // Answer `ef` from here: settings, index maps and threads stay loaded.
         ef_index::cli::server::spawn();
         ef_index::phone::set_link(Box::new(phone_link::Bridge));
+        // Sync agent skill off the synchronous startup critical path.
+        std::thread::Builder::new()
+            .name("ef-skill-sync".into())
+            .spawn(|| {
+                if let Err(e) = system::sync_skill_from_settings() {
+                    eprintln!("{e}");
+                }
+            })
+            .ok();
     }
 
     // Iced parses every system font before it can draw text (714 files, ~450 ms here). Load
