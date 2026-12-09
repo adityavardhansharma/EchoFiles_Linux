@@ -251,9 +251,52 @@ fn read_plain_line(sock: &mut impl Read) -> io::Result<Vec<u8>> {
     }
 }
 
+/// Non-blocking Linux `eventfd` used to wake a sleeping `run_link()` poll immediately
+/// whenever an outbound packet is queued or a link is revoked/shut down.
+struct WakeFd(libc::c_int);
+
+impl WakeFd {
+    fn new() -> Option<Self> {
+        // SAFETY: plain eventfd creation syscall.
+        let fd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
+        if fd >= 0 { Some(Self(fd)) } else { None }
+    }
+
+    fn notify(&self) {
+        let val: u64 = 1;
+        // SAFETY: writing an 8-byte u64 counter to our owned eventfd.
+        unsafe {
+            let _ = libc::write(self.0, (&val as *const u64).cast(), std::mem::size_of::<u64>());
+        }
+    }
+
+    fn drain(&self) {
+        let mut val: u64 = 0;
+        // SAFETY: draining the nonblocking 8-byte eventfd counter.
+        unsafe {
+            let _ = libc::read(self.0, (&mut val as *mut u64).cast(), std::mem::size_of::<u64>());
+        }
+    }
+
+    fn raw_fd(&self) -> libc::c_int {
+        self.0
+    }
+}
+
+impl Drop for WakeFd {
+    fn drop(&mut self) {
+        // SAFETY: closing our owned eventfd once.
+        unsafe {
+            libc::close(self.0);
+        }
+    }
+}
+
 /// A byte stream a link can run on: TCP over Wi-Fi, or a Bluetooth socket.
 pub(crate) trait Sock: Read + Write + Send + 'static {
     fn timeout(&self, d: Option<Duration>) -> io::Result<()>;
+    fn raw_fd(&self) -> libc::c_int;
+    fn set_nonblocking_io(&self, nb: bool) -> io::Result<()>;
 }
 
 impl Sock for TcpStream {
@@ -261,12 +304,24 @@ impl Sock for TcpStream {
         self.set_write_timeout(d)?;
         self.set_read_timeout(d)
     }
+    fn raw_fd(&self) -> libc::c_int {
+        self.as_raw_fd()
+    }
+    fn set_nonblocking_io(&self, nb: bool) -> io::Result<()> {
+        self.set_nonblocking(nb)
+    }
 }
 
 impl Sock for UnixStream {
     fn timeout(&self, d: Option<Duration>) -> io::Result<()> {
         self.set_write_timeout(d)?;
         self.set_read_timeout(d)
+    }
+    fn raw_fd(&self) -> libc::c_int {
+        self.as_raw_fd()
+    }
+    fn set_nonblocking_io(&self, nb: bool) -> io::Result<()> {
+        self.set_nonblocking(nb)
     }
 }
 
@@ -312,6 +367,7 @@ impl<S: Sock> Write for Tls2<S> {
 struct Link {
     revoked: Arc<AtomicBool>,
     tx: SyncSender<Vec<u8>>,
+    wake: Option<Arc<WakeFd>>,
     device: Device,
     cert: Vec<u8>,
     generation: u64,
@@ -411,7 +467,15 @@ impl Inner {
             .filter(allowed)
             .find(|l| l.via == Via::Lan)
             .or_else(|| ls.iter().filter(allowed).find(|l| l.via == Via::Bluetooth && bluetooth_ok(kind)));
-        let ok = link.is_some_and(|l| l.tx.try_send(bytes).is_ok());
+        let ok = link.is_some_and(|l| {
+            let sent = l.tx.try_send(bytes).is_ok();
+            if sent
+                && let Some(ref w) = l.wake
+            {
+                w.notify();
+            }
+            sent
+        });
         if ok {
             trace(&format!("→ {} {kind}", short(id)));
         }
@@ -604,6 +668,13 @@ impl Service {
 
     pub fn shutdown(&self) {
         self.inner.stopped.store(true, Ordering::Release);
+        for ls in self.inner.links.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            for l in ls {
+                if let Some(ref w) = l.wake {
+                    w.notify();
+                }
+            }
+        }
         let _guard = self.inner.idle.0.lock();
         self.inner.idle.1.notify_all();
         // Wake the blocking accept.
@@ -1035,7 +1106,12 @@ fn run_link<S: Sock>(
     // Protocol 8: identities again, inside TLS.
     stream.write_all(&inner.identity_line())?;
     stream.flush()?;
-    stream.sock().timeout(Some(Duration::from_millis(100)))?;
+    let wake = WakeFd::new().map(Arc::new);
+    if wake.is_none() {
+        stream.sock().timeout(Some(Duration::from_millis(100)))?;
+    } else {
+        stream.sock().timeout(Some(Duration::from_secs(10)))?;
+    }
 
     let (tx, rx): (SyncSender<Vec<u8>>, Receiver<Vec<u8>>) = mpsc::sync_channel(64);
     let generation = inner.new_id();
@@ -1049,6 +1125,7 @@ fn run_link<S: Sock>(
     let started = Instant::now();
     // Older peers don't repeat the identity inside TLS: fall back to the plain one.
     let mut pending_plain = plain_identity;
+    let mut first_drain = true;
 
     let register = |d: &Device, tx: &SyncSender<Vec<u8>>| -> bool {
         if d.id.is_empty() || d.id.len() > 64 || !d.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
@@ -1069,8 +1146,21 @@ fn run_link<S: Sock>(
         let fresh = !ls.iter().any(|l| l.device.paired);
         // A newer link replaces an older one on the same transport (its thread ends when
         // its sender drops).
+        for old in ls.iter().filter(|l| l.via == via) {
+            if let Some(ref w) = old.wake {
+                w.notify();
+            }
+        }
         ls.retain(|l| l.via != via);
-        ls.push(Link { revoked: revoked.clone(), tx: tx.clone(), device: d.clone(), cert: cert.clone(), generation, via });
+        ls.push(Link {
+            revoked: revoked.clone(),
+            tx: tx.clone(),
+            wake: wake.clone(),
+            device: d.clone(),
+            cert: cert.clone(),
+            generation,
+            via,
+        });
         ls.sort_by_key(|l| l.via != Via::Lan);
         drop(links);
         trace(&format!("link {} {:?} {} paired={}", short(&d.id), via, d.name, d.paired));
@@ -1139,6 +1229,107 @@ fn run_link<S: Sock>(
                 break Err(io::Error::other("identity certificate mismatch"));
             }
             device = Some(d);
+        }
+        if let Some(ref w) = wake {
+            // Event-driven wait: sleep in poll(2) on [socket, wake_eventfd] for zero
+            // outbound latency (<1 ms) and near-zero idle wakeups (5 s when paired).
+            // On the very first pass, drain any plaintext piggybacked onto the TLS handshake.
+            let mut sock_ready = std::mem::take(&mut first_drain);
+            if !sock_ready {
+                let poll_ms: libc::c_int = if device.is_none() {
+                    250
+                } else if device.as_ref().is_some_and(|d| inner.authorized(&d.id, &cert, generation)) {
+                    5000
+                } else {
+                    1000
+                };
+                let mut pfds = [
+                    libc::pollfd { fd: stream.sock().raw_fd(), events: libc::POLLIN, revents: 0 },
+                    libc::pollfd { fd: w.raw_fd(), events: libc::POLLIN, revents: 0 },
+                ];
+                // SAFETY: valid 2-element pollfd slice.
+                let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, poll_ms) };
+                if rc < 0 {
+                    let err = io::Error::last_os_error();
+                    if err.kind() != io::ErrorKind::Interrupted {
+                        break Err(err);
+                    }
+                    continue;
+                }
+                if pfds[1].revents & libc::POLLIN != 0 {
+                    w.drain();
+                }
+                sock_ready = pfds[0].revents != 0;
+            }
+            if !sock_ready {
+                continue;
+            }
+            // Drain all currently available decrypted bytes without blocking.
+            let _ = stream.sock().set_nonblocking_io(true);
+            let mut read_err: Option<io::Error> = None;
+            let mut eof = false;
+            loop {
+                match stream.read(&mut tmp) {
+                    Ok(0) => {
+                        eof = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        buf.extend_from_slice(&tmp[..n]);
+                        let paired = device.as_ref().is_some_and(|d| inner.authorized(&d.id, &cert, generation));
+                        if buf.len() > if paired { MAX_LINE } else { MAX_UNPAIRED_LINE } {
+                            read_err = Some(io::Error::other("packet too large"));
+                            break;
+                        }
+                    }
+                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => break,
+                    Err(e) => {
+                        read_err = Some(e);
+                        break;
+                    }
+                }
+            }
+            let _ = stream.sock().set_nonblocking_io(false);
+            if let Some(e) = read_err {
+                break Err(e);
+            }
+            while let Some(pos) = buf[scanned..].iter().position(|&c| c == b'\n').map(|p| scanned + p) {
+                scanned = 0;
+                let raw: Vec<u8> = buf.drain(..=pos).collect();
+                let Ok(v) = serde_json::from_slice::<Value>(raw.trim_ascii()) else { continue };
+                if v["type"] == "kdeconnect.identity" {
+                    let d = device_from(&v["body"], ip, &cert, &identity::trusted(&inner.dir));
+                    if device.is_some() {
+                        continue;
+                    }
+                    if d.id.is_empty() || d.id == inner.me.device_id {
+                        return Ok(());
+                    }
+                    pending_plain = None;
+                    if !d.echoconnect() {
+                        return Err(io::Error::other(NOT_OURS));
+                    }
+                    if !register(&d, &tx) {
+                        return Err(io::Error::other("identity certificate mismatch"));
+                    }
+                    device = Some(d);
+                    continue;
+                }
+                if let Some(d) = &device {
+                    trace(&format!("← {} {}", short(&d.id), v["type"].as_str().unwrap_or("?")));
+                    if via == Via::Bluetooth
+                        && (!bluetooth_ok(v["type"].as_str().unwrap_or_default()) || v.get("payloadTransferInfo").is_some())
+                    {
+                        continue;
+                    }
+                    handle(inner, &d.id, ip, generation, &cert, &v);
+                }
+            }
+            scanned = buf.len();
+            if eof {
+                break Ok(());
+            }
+            continue;
         }
         match stream.read(&mut tmp) {
             Ok(0) => break Ok(()),
@@ -1252,6 +1443,9 @@ fn forget(inner: &Arc<Inner>, id: &str) {
     if let Some(ls) = inner.links.lock().unwrap().remove(id) {
         for l in ls {
             l.revoked.store(true, Ordering::Relaxed);
+            if let Some(ref w) = l.wake {
+                w.notify();
+            }
         }
     }
     (inner.emit)(Event::Unpaired(id.to_string()));
@@ -1833,6 +2027,12 @@ impl<S: Write> Write for Deadline<S> {
 impl<S: Sock> Sock for Deadline<S> {
     fn timeout(&self, d: Option<Duration>) -> io::Result<()> {
         self.inner.timeout(d)
+    }
+    fn raw_fd(&self) -> libc::c_int {
+        self.inner.raw_fd()
+    }
+    fn set_nonblocking_io(&self, nb: bool) -> io::Result<()> {
+        self.inner.set_nonblocking_io(nb)
     }
 }
 
