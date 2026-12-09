@@ -616,11 +616,13 @@ impl Fs {
 impl Filesystem for Fs {
     fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> std::io::Result<()> {
         for flag in [
+            InitFlags::FUSE_ASYNC_READ,
             InitFlags::FUSE_DO_READDIRPLUS,
             InitFlags::FUSE_READDIRPLUS_AUTO,
             InitFlags::FUSE_ATOMIC_O_TRUNC,
             InitFlags::FUSE_AUTO_INVAL_DATA,
             InitFlags::FUSE_PARALLEL_DIROPS,
+            InitFlags::FUSE_CACHE_SYMLINKS,
         ] {
             let _ = config.add_capabilities(flag);
         }
@@ -824,7 +826,9 @@ impl Filesystem for Fs {
                         ctx.nodes.lock().unwrap().attrs.remove(&path);
                     }
                     open.lock().unwrap().insert(fh, h.handle);
-                    reply.opened(FileHandle(fh), FopenFlags::empty())
+                    let read_only = (flags.0 & libc::O_ACCMODE) == libc::O_RDONLY && (flags.0 & libc::O_TRUNC) == 0;
+                    let fopen = if read_only { FopenFlags::FOPEN_KEEP_CACHE } else { FopenFlags::empty() };
+                    reply.opened(FileHandle(fh), fopen)
                 }
                 Err(e) => reply.error(errno(&e)),
             }
@@ -994,7 +998,7 @@ impl Filesystem for Fs {
                     }
                 }
                 dirs.lock().unwrap().insert(fh, Dir::new(path, (*entries).clone(), true));
-                return reply.opened(FileHandle(fh), FopenFlags::empty());
+                return reply.opened(FileHandle(fh), FopenFlags::FOPEN_CACHE_DIR);
             }
             let h = match ctx.sftp.opendir(remote).await {
                 Ok(h) => h.handle,
