@@ -14,6 +14,7 @@ pub(crate) struct Matcher {
     kind: KindFilter,
     phrase: Vec<u8>,
     lead: Vec<u8>,
+    lead_finder: Option<Finder<'static>>,
 }
 
 /// Whitespace-separated terms, `"quoted phrases"` kept whole, each folded.
@@ -44,13 +45,16 @@ impl Matcher {
             return None;
         }
         let scan = (0..all.len()).max_by_key(|&i| all[i].len()).unwrap();
+        let lead = terms.first().cloned().unwrap_or_default();
+        let lead_finder = (!lead.is_empty()).then(|| Finder::new(lead.as_slice()).into_owned());
         Some(Matcher {
             needles: all.iter().map(|t| Finder::new(t.as_slice()).into_owned()).collect(),
             scan,
             ext: ext.clone(),
             kind: q.kind,
             phrase: terms.join(&b' '),
-            lead: terms.first().cloned().unwrap_or_default(),
+            lead,
+            lead_finder,
         })
     }
 
@@ -78,6 +82,24 @@ impl Matcher {
         self.needles.iter().all(|f| f.find(name).is_some())
     }
 
+    /// Same as [`accepts`](Self::accepts) when `scan_finder()` already matched this name.
+    pub fn accepts_after_scan(&self, name: &[u8], kind: Kind) -> bool {
+        let ok_kind = match self.kind {
+            KindFilter::Any => true,
+            KindFilter::Files => kind != Kind::Dir,
+            KindFilter::Dirs => kind == Kind::Dir,
+        };
+        if !ok_kind {
+            return false;
+        }
+        if let Some(ext) = &self.ext
+            && (name.len() <= ext.len() || !name.ends_with(ext))
+        {
+            return false;
+        }
+        self.needles.iter().enumerate().all(|(idx, f)| idx == self.scan || f.find(name).is_some())
+    }
+
     /// Rank bits for a folded name: match class in the top byte (exact name or stem, prefix,
     /// word start, anywhere), then name length. Callers put a tiebreak in the low 32 bits.
     pub fn rank(&self, name: &[u8]) -> u64 {
@@ -89,7 +111,9 @@ impl Matcher {
             0
         } else if name.starts_with(lead) {
             1
-        } else if memchr::memmem::find_iter(name, lead).any(|p| !is_word_byte(name[p - 1])) {
+        } else if let Some(lf) = &self.lead_finder
+            && lf.find_iter(name).any(|p| p > 0 && !is_word_byte(name[p - 1]))
+        {
             2
         } else {
             3

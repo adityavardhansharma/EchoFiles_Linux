@@ -189,7 +189,7 @@ impl<'a> View<'a> {
             }
             prev = cur;
             let name = self.folded_name(cur);
-            if m.accepts(name, Kind::from_bits(self.flags[cur])) && (q.hidden || !self.hidden_below(cur, q.within)) {
+            if m.accepts_after_scan(name, Kind::from_bits(self.flags[cur])) && (q.hidden || !self.hidden_below(cur, q.within)) {
                 keys.push(m.rank(name) | cur as u64);
             }
         }
