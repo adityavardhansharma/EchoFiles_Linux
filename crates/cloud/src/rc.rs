@@ -52,12 +52,18 @@ impl Rc {
         s.write_all(&body).map_err(io)?;
         let mut reply = Vec::new();
         let mut buf = [0u8; 64 * 1024];
+        s.set_read_timeout(Some(timeout)).map_err(io)?;
+        let mut last_timeout_set = Instant::now();
         loop {
-            let left = deadline.saturating_duration_since(Instant::now());
+            let now = Instant::now();
+            let left = deadline.saturating_duration_since(now);
             if left.is_zero() {
                 return Err(Error::new(Kind::Timeout, format!("{method} took longer than {} s", timeout.as_secs())));
             }
-            s.set_read_timeout(Some(left)).map_err(io)?;
+            if now.duration_since(last_timeout_set) >= Duration::from_millis(250) {
+                s.set_read_timeout(Some(left)).map_err(io)?;
+                last_timeout_set = now;
+            }
             match s.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => reply.extend_from_slice(&buf[..n]),
@@ -96,7 +102,11 @@ pub fn parse_reply(raw: &[u8]) -> Result<Value, Error> {
         l.starts_with("transfer-encoding:") && l.contains("chunked")
     });
     let rest = &raw[split + 4..];
-    let body = if chunked { dechunk(rest)? } else { rest.to_vec() };
+    let body: std::borrow::Cow<'_, [u8]> = if chunked {
+        std::borrow::Cow::Owned(dechunk(rest)?)
+    } else {
+        std::borrow::Cow::Borrowed(rest)
+    };
     let value: Value = if body.iter().all(|b| b.is_ascii_whitespace()) {
         Value::Object(Default::default())
     } else {
