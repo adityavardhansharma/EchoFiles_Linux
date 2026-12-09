@@ -312,7 +312,21 @@ fn changes() -> impl iced::futures::Stream<Item = indexer::Change> {
     })
 }
 
-/// Run blocking work on a plain thread and deliver its result as a message.
+/// Bounded general I/O & UI background worker pool (avoids spawning a fresh OS thread and
+/// mimalloc thread-local heap per thumbnail, reorder, preview, or volume scan).
+pub(crate) fn io_pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = ef_core::hw::logical_cpus().clamp(2, 8);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("ef-io-{i}"))
+            .build()
+            .expect("io worker pool")
+    })
+}
+
+/// Run blocking work on the bounded worker pool and deliver its result as a message.
 pub fn background<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     to: impl Fn(T) -> Message + Send + 'static,
@@ -320,7 +334,7 @@ pub fn background<T: Send + 'static>(
     Task::perform(
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
-            std::thread::spawn(move || {
+            io_pool().spawn(move || {
                 let _ = tx.send(work());
             });
             rx.await

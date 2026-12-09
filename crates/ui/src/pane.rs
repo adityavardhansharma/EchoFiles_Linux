@@ -222,12 +222,23 @@ impl Pane {
         self.fs = None;
         let (tx, rx) = mpsc::unbounded();
         let timer_tx = tx.clone();
-        std::thread::spawn(move || {
+        let done_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let timer_done = done_flag.clone();
+        crate::app::io_pool().spawn(move || {
             std::thread::sleep(Duration::from_millis(150));
-            let _ = timer_tx.unbounded_send(Message::ShowSkeleton(generation));
+            if !timer_done.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = timer_tx.unbounded_send(Message::ShowSkeleton(generation));
+            }
         });
 
         rayon::spawn(move || {
+            struct Guard(Arc<std::sync::atomic::AtomicBool>);
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            let _done = Guard(done_flag);
             let fs = volume::fs_info(&dir);
             let windows = fs.as_ref().is_some_and(|f| f.fs_type.starts_with("ntfs"));
             let _ = tx.unbounded_send(Message::PaneFs(generation, fs));
