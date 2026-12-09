@@ -4,7 +4,10 @@
 //! counts, EchoFiles detects CPU cores, system RAM, runtime SIMD support, and per-device
 //! storage class (NVMe/SSD vs rotational HDD vs remote/FUSE) at runtime.
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 /// Coarse RAM tier used to scale in-memory caches (thumbnails, folder columns, overlays).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -118,4 +121,70 @@ fn detect_simd_level() -> SimdLevel {
     {
         SimdLevel::Scalar
     }
+}
+
+/// Coarse storage class for a filesystem mount, used to adapt I/O concurrency and ordering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageClass {
+    /// Local non-rotational NVMe/SSD/tmpfs: high IOPS, benefits from parallel statx/copy.
+    NvmeOrSsd,
+    /// Spinning HDD (`queue/rotational == 1`): low random IOPS, prefers inode-sorted / low concurrency.
+    RotationalHdd,
+    /// Remote or userspace FUSE mount (SFTP, PhoneFS, GVfs, rclone, NFS, CIFS).
+    RemoteFuse,
+}
+
+static STORAGE_CACHE: OnceLock<Mutex<HashMap<u64, StorageClass>>> = OnceLock::new();
+
+/// Classify the storage backing `path`, cached by `st_dev`.
+pub fn storage_class(path: &Path) -> StorageClass {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return StorageClass::NvmeOrSsd;
+    };
+    let dev = meta.dev();
+    let cache = STORAGE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(&class) = guard.get(&dev)
+    {
+        return class;
+    }
+    let class = probe_storage_class(path, dev);
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(dev, class);
+    }
+    class
+}
+
+fn probe_storage_class(path: &Path, dev: u64) -> StorageClass {
+    if let Ok(st) = rustix::fs::statfs(path) {
+        let magic = st.f_type as u32;
+        // FUSE (0x65735546), NFS (0x6969), SMB/CIFS (0xFF534D42 / 0xFE534D42)
+        if matches!(magic, 0x6573_5546 | 0x6969 | 0xFF53_4D42 | 0xFE53_4D42) {
+            return StorageClass::RemoteFuse;
+        }
+        // tmpfs is pure RAM
+        if magic == 0x0102_1994 {
+            return StorageClass::NvmeOrSsd;
+        }
+    }
+    if is_rotational_dev(dev) {
+        StorageClass::RotationalHdd
+    } else {
+        StorageClass::NvmeOrSsd
+    }
+}
+
+fn is_rotational_dev(dev: u64) -> bool {
+    let major = libc::major(dev);
+    let minor = libc::minor(dev);
+    // Walk `/sys/dev/block/<maj>:<min>` (partition or whole disk) up to the queue/rotational file.
+    let direct = format!("/sys/dev/block/{major}:{minor}/queue/rotational");
+    if let Ok(s) = std::fs::read_to_string(&direct) {
+        return s.trim() == "1";
+    }
+    let parent = format!("/sys/dev/block/{major}:{minor}/../queue/rotational");
+    if let Ok(s) = std::fs::read_to_string(&parent) {
+        return s.trim() == "1";
+    }
+    false
 }
