@@ -1293,6 +1293,42 @@ fn notify_cmd(args: &[String], ctx: &Ctx) -> u8 {
     0
 }
 
+fn capture_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_capture {
+        return fail(ctx, 3, OFF_CAPTURE);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    let (link, id, name) = match resolve_online(c.phone.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return fail(ctx, 1, e),
+    };
+    let dest_dir = match c.to {
+        Some(ref to) => ctx.abs(to),
+        None => ef_config::phone_cache_dir().join(&id).join("captures"),
+    };
+    if let Err(e) = private_dir(&dest_dir) {
+        return fail(ctx, 1, format!("can't create {}: {e}", dest_dir.display()));
+    }
+    if !c.json && ctx.out_tty {
+        errln!(ctx, "ef: tap the camera notification on {name}…");
+    }
+    let wait = Duration::from_secs(180);
+    match link.fetch(&id, "echofiles.capture.request", json!({"scan": c.scan}), &dest_dir, wait) {
+        Ok(path) => {
+            if c.json {
+                outln!(ctx, "{}", json!({"phone": name, "phone_id": id, "scan": c.scan, "path": path.to_string_lossy()}));
+            } else {
+                outln!(ctx, "{}", path.display());
+            }
+            0
+        }
+        Err(e) => fail(ctx, 1, format!("capture from {name} failed: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
