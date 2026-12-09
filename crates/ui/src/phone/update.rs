@@ -70,6 +70,20 @@ impl App {
                 self.phone.clipboard_qr = None;
                 Task::none()
             }
+            PhoneMsg::QrReady(svg) => {
+                self.phone.qr_loading = false;
+                if let Some(bytes) = svg {
+                    self.phone.qr = Some(iced::widget::svg::Handle::from_memory(bytes));
+                }
+                Task::none()
+            }
+            PhoneMsg::IndexSaved(res) => {
+                self.phone.extra_status = match res {
+                    Ok(n) => format!("{n} phone names available offline"),
+                    Err(e) => format!("Could not save phone index: {e}"),
+                };
+                Task::none()
+            }
             PhoneMsg::Attachment(body) => {
                 if let (Some(s), Some(id)) = (service(), self.phone_id()) {
                     s.send_packet(&id, "kdeconnect.sms.request_attachment", body);
@@ -187,7 +201,10 @@ impl App {
                         "index" if self.settings.phone.phone_index => self.start_phone_index(&id),
                         "index" => {
                             self.phone.index_scan = None;
-                            let _ = std::fs::remove_file(config::state_dir().join("phone-index").join(format!("{id}.jsonl")));
+                            let p = config::state_dir().join("phone-index").join(format!("{id}.jsonl"));
+                            crate::app::io_pool().spawn(move || {
+                                let _ = std::fs::remove_file(p);
+                            });
                         }
                         "dnd" => {
                             s.send_packet(&id, "echofiles.dnd", ef_phone::json!({"enabled":true}));

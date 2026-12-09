@@ -655,10 +655,12 @@ impl App {
                                 self.phone.index_at = Some(Instant::now());
                                 self.phone.index_scan = Some(scan);
                             } else {
-                                self.phone.extra_status = match scan.save() {
-                                    Ok(n) => format!("{n} phone names available offline"),
-                                    Err(e) => format!("Could not save phone index: {e}"),
-                                };
+                                self.phone.extra_status = "Saving phone index…".into();
+                                let generation = self.phone.generation;
+                                return background(
+                                    move || scan.save().map_err(|e| e.to_string()),
+                                    move |r| scoped(generation, PhoneMsg::IndexSaved(r)),
+                                );
                             }
                         }
                     }

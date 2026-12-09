@@ -170,6 +170,7 @@ pub struct DeviceState {
     pub extra_connect: String,
     pub extra_status: String,
     pub qr: Option<iced::widget::svg::Handle>,
+    pub qr_loading: bool,
     pub clipboard_qr: Option<iced::widget::svg::Handle>,
     pub captures: HashMap<String, PathBuf>,
     pub last_theme: String,
@@ -232,6 +233,8 @@ pub enum PhoneMsg {
     RemoteImage(Vec<u8>),
     ExtraField(u8, String),
     ExtraDone(Result<String, String>),
+    QrReady(Option<Vec<u8>>),
+    IndexSaved(Result<usize, String>),
     NotificationAction(String, String),
     Attachment(ef_phone::Value),
     Event(Event),
@@ -1228,8 +1231,13 @@ impl App {
             self.phone.away_since = None;
         }
         if let Some(s) = service() {
-            if self.phone.qr.is_none() {
-                self.phone.qr = crate::connect::pairing_svg(s).map(iced::widget::svg::Handle::from_memory);
+            if self.phone.qr.is_none() && !self.phone.qr_loading {
+                self.phone.qr_loading = true;
+                let s = s.clone();
+                crate::app::io_pool().spawn(move || {
+                    let svg = crate::connect::pairing_svg(&s);
+                    let _ = event_tx().unbounded_send(PhoneMsg::QrReady(svg));
+                });
             }
             if self.phone.last_theme_rev != self.palette_rev {
                 self.phone.last_theme_rev = self.palette_rev;
