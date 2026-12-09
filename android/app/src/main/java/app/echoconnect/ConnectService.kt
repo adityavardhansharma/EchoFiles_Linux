@@ -74,12 +74,18 @@ class ConnectService : Service() {
         multicast = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createMulticastLock("echoconnect").apply {
             setReferenceCounted(false)
         }
-        Connect.start()
         val cm = getSystemService(ConnectivityManager::class.java)
         cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), net)
-        announceBurst()
-        BluetoothLink.start(this)
-        ClipboardSync.startWatching(this)
+        val appCtx = applicationContext
+        Work.run {
+            Connect.start()
+            BluetoothLink.start(appCtx)
+            main.post {
+                ClipboardSync.startWatching(appCtx)
+                announceBurst()
+                refresh(appCtx)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -93,9 +99,11 @@ class ConnectService : Service() {
         main.removeCallbacksAndMessages(null)
         transferTicking = false
         runCatching { multicast?.takeIf { it.isHeld }?.release() }
-        BluetoothLink.stop()
         ClipboardSync.stopReader()
-        Connect.stop()
+        Work.run {
+            BluetoothLink.stop()
+            Connect.stop()
+        }
         super.onDestroy()
     }
 
