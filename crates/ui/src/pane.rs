@@ -497,12 +497,12 @@ impl Pane {
     /// Select the entries with these names; the cursor goes to the first. False if none found.
     pub fn select_names(&mut self, names: &[OsString]) -> bool {
         let Some(l) = self.loaded.clone() else { return false };
-        let want: HashSet<&OsString> = names.iter().collect();
+        let want: HashSet<&std::ffi::OsStr> = names.iter().map(OsString::as_os_str).collect();
         self.clear_selection();
         let mut first = None;
         for p in 0..self.order.len() {
             let i = self.order[p] as usize;
-            if want.contains(&l.listing.name(i).to_os_string()) {
+            if want.contains(l.listing.name(i)) {
                 file_list::set_bit(&mut self.selected, i, true);
                 first.get_or_insert(p);
             }
