@@ -1224,6 +1224,46 @@ fn find_cmd(args: &[String], ctx: &Ctx) -> u8 {
     0
 }
 
+fn clip_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_clipboard {
+        return fail(ctx, 3, OFF_CLIP);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    let to_set = c.set.or_else(|| (!c.positional.is_empty()).then(|| c.positional.join(" ")));
+    if let Some(text) = to_set {
+        let (link, id, name) = match resolve_online(c.phone.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(ctx, 1, e),
+        };
+        if let Err(e) = link.send_clipboard(&id, &text) {
+            return fail(ctx, 1, format!("couldn't send clipboard to {name}: {e}"));
+        }
+        if c.json {
+            outln!(ctx, "{}", json!({"phone": name, "phone_id": id, "sent": true, "bytes": text.len()}));
+        } else {
+            outln!(ctx, "sent {} bytes to {name} clipboard", text.len());
+        }
+        return 0;
+    }
+    let Some(link) = crate::phone::link() else {
+        return fail(ctx, 1, "EchoFiles isn't running, so phone clipboard isn't available");
+    };
+    match link.last_clipboard() {
+        Some(text) => {
+            if c.json {
+                outln!(ctx, "{}", json!({"text": text}));
+            } else {
+                outln!(ctx, "{text}");
+            }
+            0
+        }
+        None => fail(ctx, 1, "no non-sensitive clipboard text received from phone yet"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
