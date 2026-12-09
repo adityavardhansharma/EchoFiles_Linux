@@ -48,6 +48,25 @@ fn crawl_options(app: &App, dirs_only: bool, own_client: bool) -> crawl::Options
     }
 }
 
+/// Cached newline count of an account's catalog file keyed by its mtime (avoids reading
+/// a multi-MB catalog file from disk on the UI thread every frame).
+fn cached_catalog_count(account: &str, mtime: Option<SystemTime>) -> usize {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, (Option<SystemTime>, usize)>>> = OnceLock::new();
+    let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(g) = map.lock()
+        && let Some(&(cached_mt, n)) = g.get(account)
+        && cached_mt == mtime
+    {
+        return n;
+    }
+    let count = std::fs::read(paths::catalog(account)).map(|b| b.iter().filter(|&&c| c == b'\n').count()).unwrap_or(0);
+    if let Ok(mut g) = map.lock() {
+        g.insert(account.to_string(), (mtime, count));
+    }
+    count
+}
+
 fn age(account: &str) -> Option<Duration> {
     std::fs::metadata(paths::catalog(account)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok())
 }
@@ -258,8 +277,9 @@ impl App {
                 Some(IndexRun::Failed(e)) => failed = Some(e),
                 _ => {
                     if let Ok(m) = std::fs::metadata(paths::catalog(&a.id)) {
-                        newest = newest.max(m.modified().ok());
-                        items += std::fs::read(paths::catalog(&a.id)).map(|b| b.iter().filter(|&&c| c == b'\n').count()).unwrap_or(0);
+                        let mt = m.modified().ok();
+                        newest = newest.max(mt);
+                        items += cached_catalog_count(&a.id, mt);
                     }
                 }
             }
