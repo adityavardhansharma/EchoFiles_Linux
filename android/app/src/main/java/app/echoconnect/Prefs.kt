@@ -49,7 +49,10 @@ object Prefs {
     fun setPairedOnce(ctx: Context) = sp(ctx).edit().putBoolean("paired.once", true).apply()
 
     fun backupCursor(ctx: Context, laptop: String): Pair<Long, Long> = sp(ctx).getLong("backup.$laptop.date", 0L) to sp(ctx).getLong("backup.$laptop.id", 0L)
-    fun setBackupCursor(ctx: Context, laptop: String, date: Long, id: Long) = sp(ctx).edit().putLong("backup.$laptop.date", date).putLong("backup.$laptop.id", id).commit()
+    fun setBackupCursor(ctx: Context, laptop: String, date: Long, id: Long): Boolean {
+        sp(ctx).edit().putLong("backup.$laptop.date", date).putLong("backup.$laptop.id", id).apply()
+        return true
+    }
 
     /** The laptop's Bluetooth address, from its pairing code. */
     fun laptopBluetooth(ctx: Context): String? = sp(ctx).getString("laptop.bt", null)
