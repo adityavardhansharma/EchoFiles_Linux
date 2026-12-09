@@ -471,7 +471,13 @@ fn index_walk(
                     let ids = finder.find_iter(hay).filter_map(move |pos| {
                         let at = (lo + pos) as u32;
                         if at >= foff[cur + 1] {
-                            cur += foff[cur + 1..=b as usize].partition_point(|&o| o <= at);
+                            let mut step = 1usize;
+                            while cur + 1 + step <= b as usize && foff[cur + 1 + step] <= at {
+                                cur += step;
+                                step <<= 1;
+                            }
+                            let hi = (cur + 1 + step).min(b as usize);
+                            cur += foff[cur + 1..=hi].partition_point(|&o| o <= at);
                         }
                         (cur != prev && cur < b as usize).then(|| {
                             prev = cur;
@@ -600,11 +606,16 @@ fn walk_chunk(
     let mut next = 0;
     // With `keep`, hits past the best `k` so far are only counted.
     let mut cutoff = u64::MAX;
+    let mut chain: Vec<u32> = Vec::with_capacity(16);
+    let mut local_dropped: usize = 0;
     for c in candidates {
         if c < next {
             continue;
         }
         if stop.load(Ordering::Relaxed) || s.cancel.load(Ordering::Relaxed) {
+            if local_dropped > 0 {
+                tally.dropped.fetch_add(local_dropped, Ordering::Relaxed);
+            }
             return;
         }
         while states.last().is_some_and(|t| t.end <= c) {
@@ -612,7 +623,7 @@ fn walk_chunk(
         }
         // Judge the folders between the innermost accepted one and `c`.
         let top = states.last().unwrap().id;
-        let mut chain = Vec::new();
+        chain.clear();
         let mut a = v.parent[c as usize];
         while a != top && a != NONE {
             chain.push(a);
@@ -658,7 +669,7 @@ fn walk_chunk(
         let matched = match hit_for(w, c, abs.as_deref(), &p.abs, d, root, cutoff) {
             Judged::No => false,
             Judged::Counted => {
-                tally.dropped.fetch_add(1, Ordering::Relaxed);
+                local_dropped += 1;
                 true
             }
             Judged::Hit(h) => {
@@ -666,13 +677,16 @@ fn walk_chunk(
                 if let Some(k) = tally.keep
                     && hits.len() >= 2 * k.max(1)
                 {
-                    tally.dropped.fetch_add(keep_best(hits, k), Ordering::Relaxed);
+                    local_dropped += keep_best(hits, k);
                     cutoff = hits.iter().map(|h| h.rank).max().unwrap_or(u64::MAX);
                 }
                 if let Some(max) = s.max_results
                     && found.fetch_add(1, Ordering::Relaxed) + 1 >= max
                 {
                     stop.store(true, Ordering::Relaxed);
+                    if local_dropped > 0 {
+                        tally.dropped.fetch_add(local_dropped, Ordering::Relaxed);
+                    }
                     return;
                 }
                 true
@@ -686,6 +700,9 @@ fn walk_chunk(
             }
             states.push(st);
         }
+    }
+    if local_dropped > 0 {
+        tally.dropped.fetch_add(local_dropped, Ordering::Relaxed);
     }
 }
 
