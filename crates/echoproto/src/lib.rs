@@ -10,6 +10,7 @@
 pub mod fs;
 pub mod media;
 pub mod mux;
+pub mod relay;
 pub mod transport;
 
 use std::io;
