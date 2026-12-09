@@ -325,19 +325,36 @@ pub fn fill_metadata(listing: &mut Listing, fd: &OwnedFd) {
     } else {
         stat_range(0, &mut listing.size, &mut listing.mtime, &mut listing.mode, &mut listing.flags, &mut listing.kind);
     }
-    // Symlinks: where do they point? One more statx, following the link, for links only.
+    // Symlinks: where do they point? Skip rayon completely for small symlink counts.
     let links: Vec<usize> = (0..n).filter(|&i| listing.kind[i] == Kind::Symlink).collect();
-    let targets: Vec<(usize, Option<u32>)> = links
-        .par_iter()
-        .map(|&i| {
-            (
-                i,
-                rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), AtFlags::STATX_DONT_SYNC, StatxFlags::TYPE)
-                    .ok()
-                    .map(|st| st.stx_mode as u32),
-            )
-        })
-        .collect();
+    if links.is_empty() {
+        return;
+    }
+    let targets: Vec<(usize, Option<u32>)> = if links.len() >= 64 {
+        links
+            .par_iter()
+            .map(|&i| {
+                (
+                    i,
+                    rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), AtFlags::STATX_DONT_SYNC, StatxFlags::TYPE)
+                        .ok()
+                        .map(|st| st.stx_mode as u32),
+                )
+            })
+            .collect()
+    } else {
+        links
+            .iter()
+            .map(|&i| {
+                (
+                    i,
+                    rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), AtFlags::STATX_DONT_SYNC, StatxFlags::TYPE)
+                        .ok()
+                        .map(|st| st.stx_mode as u32),
+                )
+            })
+            .collect()
+    };
     for (i, mode) in targets {
         match mode {
             Some(m) if kind_from_mode(m) == Kind::Dir => listing.flags[i] |= flags::LINK_DIR,
