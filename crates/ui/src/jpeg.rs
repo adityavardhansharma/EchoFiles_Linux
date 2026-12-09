@@ -585,6 +585,83 @@ pub fn exif_thumbnail(data: &[u8]) -> Option<&[u8]> {
     (t.starts_with(&[0xFF, 0xD8])).then_some(t)
 }
 
+/// EXIF orientation tag (`0x0112`, values 1..=8) from APP1 IFD0, or `1` (normal) if absent.
+pub fn exif_orientation(data: &[u8]) -> u16 {
+    if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+        return 1;
+    }
+    let mut pos = 2;
+    let tiff = loop {
+        let Some(&0xFF) = data.get(pos) else { return 1 };
+        let Some(&m) = data.get(pos + 1) else { return 1 };
+        let Some(&hi) = data.get(pos + 2) else { return 1 };
+        let Some(&lo) = data.get(pos + 3) else { return 1 };
+        let len = u16::from_be_bytes([hi, lo]) as usize;
+        if m == 0xE1 && data.get(pos + 4..pos + 10) == Some(b"Exif\0\0") {
+            match data.get(pos + 10..pos + 2 + len) {
+                Some(t) => break t,
+                None => return 1,
+            }
+        }
+        if m == 0xDA || !(0xE0..=0xFE).contains(&m) && m != 0xDB && m != 0xC4 {
+            return 1;
+        }
+        pos = pos.saturating_add(2 + len);
+    };
+    let le = match tiff.get(..2) {
+        Some(b"II") => true,
+        Some(b"MM") => false,
+        _ => return 1,
+    };
+    let u16_at = |o: usize| -> Option<u16> {
+        let b = tiff.get(o..o + 2)?;
+        Some(if le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) })
+    };
+    let u32_at = |o: usize| -> Option<u32> {
+        let b: [u8; 4] = tiff.get(o..o + 4)?.try_into().ok()?;
+        Some(if le { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) })
+    };
+    let Some(ifd0) = u32_at(4).map(|v| v as usize) else { return 1 };
+    let Some(n0) = u16_at(ifd0).map(|v| v as usize) else { return 1 };
+    for i in 0..n0.min(64) {
+        let e = ifd0 + 2 + 12 * i;
+        if u16_at(e) == Some(0x0112) {
+            let val = u16_at(e + 8).unwrap_or(1);
+            return if (1..=8).contains(&val) { val } else { 1 };
+        }
+    }
+    1
+}
+
+/// Apply EXIF orientation (1..=8) to a small RGBA thumbnail buffer (< 10 µs for 128×128).
+pub fn apply_orientation(w: u32, h: u32, rgba: Vec<u8>, orient: u16) -> (u32, u32, Vec<u8>) {
+    if orient <= 1 || orient > 8 || w == 0 || h == 0 {
+        return (w, h, rgba);
+    }
+    let (wu, hu) = (w as usize, h as usize);
+    let swapped = orient >= 5;
+    let (ow, oh) = if swapped { (hu, wu) } else { (wu, hu) };
+    let mut out = vec![0u8; ow * oh * 4];
+    for y in 0..hu {
+        for x in 0..wu {
+            let (dx, dy) = match orient {
+                2 => (wu - 1 - x, y),
+                3 => (wu - 1 - x, hu - 1 - y),
+                4 => (x, hu - 1 - y),
+                5 => (y, x),
+                6 => (hu - 1 - y, x),
+                7 => (hu - 1 - y, wu - 1 - x),
+                8 => (y, wu - 1 - x),
+                _ => (x, y),
+            };
+            let src = (y * wu + x) * 4;
+            let dst = (dy * ow + dx) * 4;
+            out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+        }
+    }
+    (ow as u32, oh as u32, out)
+}
+
 /// Fit `s` into `size`×`size` (keeping its shape) by averaging the pixels each output
 /// pixel covers; RGBA out.
 pub fn shrink(s: &Small, size: u32) -> (u32, u32, Vec<u8>) {

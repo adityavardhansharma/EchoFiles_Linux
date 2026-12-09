@@ -338,27 +338,41 @@ pub(crate) fn head_preview(p: &Path) -> Option<Pixels> {
 }
 
 fn decode(p: &Path) -> Option<Pixels> {
-    // Big JPEGs (photos): their 1/8-scale DC image is enough for a thumbnail and many
-    // times faster to get than a full decode.
+    use std::io::Read;
+    // Big JPEGs (photos): inspect the first 128 KiB head first for an embedded EXIF
+    // thumbnail + orientation before reading the whole file into RAM.
     if matches!(ext(p).as_str(), "jpg" | "jpeg" | "jfif")
-        && std::fs::metadata(p).is_ok_and(|m| m.len() <= 64 << 20)
-        && let Ok(data) = std::fs::read(p)
+        && let Ok(mut file) = std::fs::File::open(p)
+        && let Ok(meta) = file.metadata()
+        && meta.len() <= 64 << 20
     {
-        // The camera's own preview, when it is big enough and has the photo's shape (an
-        // edited photo can keep a stale one; then the shapes usually differ).
-        if let (Some(t), Some((w, h))) = (crate::jpeg::exif_thumbnail(&data), crate::jpeg::dimensions(&data))
-            && let Ok(img) = image::load_from_memory_with_format(t, image::ImageFormat::Jpeg)
-            && img.width().max(img.height()) >= SIZE
-            && ((img.width() as f64 / img.height().max(1) as f64) - (w as f64 / h.max(1) as f64)).abs() < 0.02
-        {
-            let t = img.thumbnail(SIZE, SIZE).to_rgba8();
-            return Some(Pixels { width: t.width(), height: t.height(), rgba: std::sync::Arc::new(t.into_raw()) });
-        }
-        if let Some(small) = crate::jpeg::decode_eighth(&data)
-            && small.width.max(small.height) >= SIZE
-        {
-            let (width, height, rgba) = crate::jpeg::shrink(&small, SIZE);
-            return Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) });
+        let mut head = Vec::with_capacity((meta.len() as usize).min(128 << 10));
+        if (&mut file).take(128 << 10).read_to_end(&mut head).is_ok() {
+            let orient = crate::jpeg::exif_orientation(&head);
+            if let (Some(t), Some((w, h))) = (crate::jpeg::exif_thumbnail(&head), crate::jpeg::dimensions(&head))
+                && let Ok(img) = image::load_from_memory_with_format(t, image::ImageFormat::Jpeg)
+                && img.width().max(img.height()) >= SIZE
+                && ((img.width() as f64 / img.height().max(1) as f64) - (w as f64 / h.max(1) as f64)).abs() < 0.02
+            {
+                let t = img.thumbnail(SIZE, SIZE).to_rgba8();
+                let (width, height, rgba) = crate::jpeg::apply_orientation(t.width(), t.height(), t.into_raw(), orient);
+                return Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) });
+            }
+            // Read the remainder of the JPEG into `head` without reopening the file.
+            if file.read_to_end(&mut head).is_ok() {
+                if let Some(small) = crate::jpeg::decode_eighth(&head)
+                    && small.width.max(small.height) >= SIZE
+                {
+                    let (w, h, rgba) = crate::jpeg::shrink(&small, SIZE);
+                    let (width, height, rgba) = crate::jpeg::apply_orientation(w, h, rgba, orient);
+                    return Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) });
+                }
+                if let Ok(img) = image::load_from_memory_with_format(&head, image::ImageFormat::Jpeg) {
+                    let t = img.thumbnail(SIZE, SIZE).to_rgba8();
+                    let (width, height, rgba) = crate::jpeg::apply_orientation(t.width(), t.height(), t.into_raw(), orient);
+                    return Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) });
+                }
+            }
         }
     }
     let mut reader = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?;
