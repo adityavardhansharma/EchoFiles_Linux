@@ -32,11 +32,13 @@ pub enum Slot {
 
 #[derive(Default)]
 pub struct Thumbs {
-    /// Path → (the file's mtime when made, thumbnail).
-    map: HashMap<PathBuf, (i64, Slot)>,
+    /// Path → (the file's mtime when made, LRU generation, thumbnail).
+    map: HashMap<PathBuf, (i64, u64, Slot)>,
     /// Secondary directory-grouped view of ready handles for zero-alloc per-tile lookup in `draw()`.
     by_dir: HashMap<PathBuf, HashMap<std::ffi::OsString, Handle>>,
-    lru: VecDeque<PathBuf>,
+    /// O(1) lazy LRU queue of `(gen, path)`; stale generations are skipped on pop.
+    lru: VecDeque<(u64, PathBuf)>,
+    lru_clock: u64,
     queue: VecDeque<(PathBuf, i64)>,
     running: usize,
     cancels: HashMap<PathBuf, Arc<AtomicBool>>,
@@ -87,7 +89,7 @@ impl Thumbs {
 
     pub fn get(&self, path: &Path) -> Option<Handle> {
         match self.map.get(path) {
-            Some((_, Slot::Ready(h))) => Some(h.clone()),
+            Some((_, _, Slot::Ready(h))) => Some(h.clone()),
             _ => None,
         }
     }
@@ -97,16 +99,24 @@ impl Thumbs {
         // What's on screen now matters more than what was on screen before.
         self.queue.clear();
         for (path, cancel) in &self.cancels {
-            if !items.iter().any(|(p, m)| p == path && self.map.get(path).is_some_and(|(old, _)| old == m)) {
+            if !items.iter().any(|(p, m)| p == path && self.map.get(path).is_some_and(|(old, _, _)| old == m)) {
                 cancel.store(true, Ordering::Relaxed);
             }
         }
         for (p, m) in items {
             // A changed file (new mtime) gets a new thumbnail.
-            let fresh = self.map.get(&p).is_some_and(|(t, _)| *t == m);
+            if let Some((t, g, _)) = self.map.get_mut(&p)
+                && *t == m
+            {
+                // Touch recency in O(1) for true LRU behavior.
+                self.lru_clock = self.lru_clock.wrapping_add(1);
+                *g = self.lru_clock;
+                self.lru.push_back((self.lru_clock, p));
+                continue;
+            }
             // Like Nautilus: no thumbnails for network or Drive files (each one reads the
             // whole file).
-            if !fresh && thumbnailable(&p) && !crate::remote::is_remote(&p) {
+            if thumbnailable(&p) && !crate::remote::is_remote(&p) {
                 self.queue.push_back((p, m));
             }
         }
@@ -115,9 +125,11 @@ impl Thumbs {
 
     fn start(&mut self) -> Vec<Job> {
         let mut jobs = Vec::new();
-        while self.running < MAX_JOBS {
+        let max_jobs = ef_core::hw::logical_cpus().clamp(2, 6).max(MAX_JOBS);
+        while self.running < max_jobs {
             let Some((p, m)) = self.queue.pop_front() else { break };
-            self.map.insert(p.clone(), (m, Slot::Pending));
+            self.lru_clock = self.lru_clock.wrapping_add(1);
+            self.map.insert(p.clone(), (m, self.lru_clock, Slot::Pending));
             self.running += 1;
             let cancel = Arc::new(AtomicBool::new(false));
             self.cancels.insert(p.clone(), cancel.clone());
@@ -139,7 +151,9 @@ impl Thumbs {
         }
         let slot = match px {
             Some(px) => {
-                let h = Handle::from_rgba(px.width, px.height, (*px.rgba).clone());
+                // Zero-copy transfer out of Arc when uniquely owned (eliminates 64 KiB UI-thread clone).
+                let rgba = Arc::try_unwrap(px.rgba).unwrap_or_else(|a| (*a).clone());
+                let h = Handle::from_rgba(px.width, px.height, rgba);
                 self.insert_by_dir(&path, h.clone());
                 Slot::Ready(h)
             }
@@ -148,12 +162,14 @@ impl Thumbs {
                 Slot::Failed
             }
         };
-        self.map.insert(path.clone(), (mtime, slot));
-        self.lru.retain(|p| p != &path);
-        self.lru.push_back(path);
+        self.lru_clock = self.lru_clock.wrapping_add(1);
+        let stamp = self.lru_clock;
+        self.map.insert(path.clone(), (mtime, stamp, slot));
+        self.lru.push_back((stamp, path));
         let keep = ef_core::hw::thumb_cache_entries().min(KEEP);
-        while self.lru.len() > keep {
-            if let Some(old) = self.lru.pop_front() {
+        while self.map.len() > keep {
+            let Some((old_gen, old)) = self.lru.pop_front() else { break };
+            if self.map.get(&old).is_some_and(|(_, cur_gen, _)| *cur_gen == old_gen) {
                 self.remove_by_dir(&old);
                 self.map.remove(&old);
             }
