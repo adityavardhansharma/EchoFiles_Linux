@@ -962,6 +962,54 @@ fn resolve_online(wanted: Option<&str>) -> Result<(&'static dyn Link, String, St
     Ok((link, id, name))
 }
 
+fn send_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_send {
+        return fail(ctx, 3, OFF_SEND);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    if c.positional.is_empty() {
+        return fail(ctx, 2, "usage: ef phone send <file…> [--phone NAME] [--json]");
+    }
+    let mut files = Vec::with_capacity(c.positional.len());
+    let mut total_bytes = 0u64;
+    for raw in &c.positional {
+        let p = ctx.abs(raw);
+        match std::fs::metadata(&p) {
+            Ok(m) if m.is_file() => {
+                total_bytes = total_bytes.saturating_add(m.len());
+                files.push(p);
+            }
+            Ok(_) => return fail(ctx, 2, format!("{}: only regular files can be sent to the phone", p.display())),
+            Err(e) => return fail(ctx, 1, format!("{}: {e}", p.display())),
+        }
+    }
+    let (link, id, name) = match resolve_online(c.phone.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return fail(ctx, 1, e),
+    };
+    let wait = Duration::from_secs(60 + total_bytes / (1 << 20));
+    match link.send_files(&id, files, wait) {
+        Ok(sent) => {
+            if c.json {
+                let arr: Vec<Value> = sent
+                    .iter()
+                    .map(|p| json!({"phone": name, "phone_id": id, "sent": p.to_string_lossy()}))
+                    .collect();
+                outln!(ctx, "{}", serde_json::to_string_pretty(&arr).unwrap_or_default());
+            } else {
+                for p in &sent {
+                    outln!(ctx, "sent {} → {name}", p.display());
+                }
+            }
+            0
+        }
+        Err(e) => fail(ctx, 1, format!("couldn't send to {name}: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
