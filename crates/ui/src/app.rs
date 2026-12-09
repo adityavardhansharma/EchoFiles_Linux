@@ -1937,23 +1937,26 @@ impl App {
         Task::none()
     }
 
-    /// Anything moving on screen: menus, dialogs, toasts entering, transfers running.
+    /// Smooth UI transitions that genuinely need display refresh rate (140–240 ms popups).
     fn animating(&self) -> bool {
-        let fresh = |t: Instant| t.elapsed() < Duration::from_millis(400);
+        let fresh = |t: Instant, ms: u64| t.elapsed() < Duration::from_millis(ms);
+        self.animations
+            && (self.menu.as_ref().is_some_and(|m| fresh(m.opened, 150))
+                || self.dialog.as_ref().is_some_and(|d| fresh(d.opened(), 190))
+                || self.toasts.iter().any(|t| fresh(t.at, 250))
+                || self.command.as_ref().is_some_and(|c| fresh(c.opened, 190))
+                || self.net.form.as_ref().is_some_and(|f| fresh(f.opened, 190))
+                || self.cloud.dialog.as_ref().is_some_and(|d| fresh(d.opened, 190)))
+    }
+
+    /// Background progress bars & counters: 8 Hz (125 ms) is smooth without 240fps CPU burn.
+    fn progress_polling(&self) -> bool {
         self.transfers.iter().any(|t| t.running())
             || !self.jobs.is_empty()
             || self.preview_counting()
             || self.props_counting()
             || self.sel_size.as_ref().is_some_and(|s| !s.1.done.load(Ordering::Relaxed))
-            || self.drag.is_some()
             || self.phone_animating()
-            || (self.animations
-                && (self.menu.as_ref().is_some_and(|m| fresh(m.opened))
-                    || self.dialog.as_ref().is_some_and(|d| fresh(d.opened()))
-                    || self.toasts.iter().any(|t| fresh(t.at))
-                    || self.command.as_ref().is_some_and(|c| fresh(c.opened))
-                    || self.net.form.as_ref().is_some_and(|f| fresh(f.opened))
-                    || self.cloud.dialog.as_ref().is_some_and(|d| fresh(d.opened))))
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -1997,6 +2000,8 @@ impl App {
         }
         if self.bench.is_some() || !self.first_frame_logged || self.animating() {
             subs.push(window::frames().map(Message::Frame));
+        } else if self.window.is_some() && self.progress_polling() {
+            subs.push(iced::time::every(Duration::from_millis(125)).map(|_| Message::Frame(Instant::now())));
         }
         Subscription::batch(subs)
     }
