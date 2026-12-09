@@ -453,6 +453,8 @@ pub struct Phone {
     pub auto_accept: bool,
     pub save_to: String,
     pub picture: PhonePicture,
+    /// Optional remote access outside local Wi-Fi/USB (off by default: zero cloud dependency).
+    pub remote_relay: bool,
 }
 
 impl Default for Phone {
@@ -472,6 +474,7 @@ impl Default for Phone {
             auto_accept: false,
             save_to: "~/Downloads/Phone".into(),
             picture: PhonePicture::Photo,
+            remote_relay: false,
         }
     }
 }
