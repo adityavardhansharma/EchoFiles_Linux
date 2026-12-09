@@ -364,6 +364,40 @@ pub fn fill_metadata(listing: &mut Listing, fd: &OwnedFd) {
     }
 }
 
+/// Viewport-first Phase B: stat only a specific slice of entry indices (e.g. the first
+/// ~64 visible rows in display order) so sizes and dates paint in < 0.5 ms before the rest
+/// of a 100k or remote folder finishes.
+pub fn fill_metadata_subset(listing: &mut Listing, fd: &OwnedFd, indices: &[u32]) {
+    let mask = StatxFlags::SIZE | StatxFlags::MTIME | StatxFlags::TYPE | StatxFlags::MODE;
+    let at = AtFlags::SYMLINK_NOFOLLOW | AtFlags::STATX_DONT_SYNC;
+    for &idx in indices {
+        let i = idx as usize;
+        if i >= listing.len() || (listing.flags[i] & (flags::STATED | flags::STAT_FAILED)) != 0 {
+            continue;
+        }
+        match rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), at, mask) {
+            Ok(st) => {
+                listing.size[i] = st.stx_size;
+                listing.mtime[i] = st.stx_mtime.tv_sec;
+                let mode = st.stx_mode as u32;
+                listing.mode[i] = mode;
+                listing.flags[i] |= flags::STATED;
+                if listing.kind[i] == Kind::Unknown {
+                    listing.kind[i] = kind_from_mode(mode);
+                }
+                if listing.kind[i] == Kind::Symlink {
+                    match rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), AtFlags::STATX_DONT_SYNC, StatxFlags::TYPE) {
+                        Ok(t) if kind_from_mode(t.stx_mode as u32) == Kind::Dir => listing.flags[i] |= flags::LINK_DIR,
+                        Ok(_) => {}
+                        Err(_) => listing.flags[i] |= flags::BROKEN,
+                    }
+                }
+            }
+            Err(_) => listing.flags[i] |= flags::STAT_FAILED,
+        }
+    }
+}
+
 /// Hide Windows' own bookkeeping files the way Explorer does (names phase, no I/O).
 pub fn mark_windows_junk(listing: &mut Listing) {
     for i in 0..listing.len() {
