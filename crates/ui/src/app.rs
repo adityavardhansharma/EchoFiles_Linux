@@ -456,6 +456,7 @@ impl App {
         .map(Arc::new);
         if let Some(w) = &watcher {
             w.watch_landing_folders();
+            w.watch_theme();
             w.watch_open(std::slice::from_ref(&start));
         }
 
@@ -817,9 +818,7 @@ impl App {
         background(move || search::run(&settings, &text, hidden, &cancel), move |results| Message::SearchDone { generation, results })
     }
 
-    /// Toasts, dates, the theme and the phone, then the index's own timers.
-    fn on_tick(&mut self) -> Task<Message> {
-        self.dates = DateFormatter::new();
+    pub(crate) fn check_theme_change(&mut self) {
         let stamp = theme_stamp();
         if stamp != self.theme_stamp {
             self.theme_stamp = stamp;
@@ -827,7 +826,30 @@ impl App {
             self.palette_rev = self.palette_rev.wrapping_add(1).max(1);
             self.iced_theme = iced_theme(&self.palette);
             self.icons = Icons::new(&self.palette);
+            self.phone_tick();
         }
+    }
+
+    /// True only when a transient 1-second timer is actually needed (toasts, index settle,
+    /// active pairing/ringing/uploads). At idle, the app drops to a low-frequency timer.
+    fn needs_fast_tick(&self) -> bool {
+        !self.toasts.is_empty()
+            || self.index_dirty.is_some()
+            || self.index_stale.is_some()
+            || self.phone.ringing.is_some()
+            || self.phone.dialog.is_some()
+            || !self.phone.thumb_wait.is_empty()
+            || self.phone.index_scan.is_some()
+            || self.phone.away_since.is_some()
+            || self.cloud.dialog.is_some()
+            || self.cloud.reopen.is_some()
+            || self.cloud.status.values().any(|s| s.mounted && s.uploads.pending() > 0)
+    }
+
+    /// Toasts, dates, the theme and the phone, then the index's own timers.
+    fn on_tick(&mut self) -> Task<Message> {
+        self.dates = DateFormatter::new();
+        self.check_theme_change();
         self.expire_toasts();
         self.phone_tick();
         let space = self.refresh_drive_space();
@@ -1913,9 +1935,17 @@ impl App {
                 iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Some(Message::MouseUp),
                 _ => None,
             }),
-            // Toasts, dates and the theme need a second's resolution only on screen; in the
-            // background the timers only drive debounced work.
-            iced::time::every(Duration::from_secs(if self.window.is_some() { 1 } else { 30 })).map(|_| Message::Tick),
+            // Only tick at 1 Hz when transient work (toasts, debounces, uploads, pairing)
+            // needs it; otherwise stay quiet (60 s visible, 300 s daemon) to avoid idle GPU
+            // frames and CPU wakeups. Theme updates arrive immediately via inotify.
+            iced::time::every(Duration::from_secs(if self.needs_fast_tick() {
+                1
+            } else if self.window.is_some() {
+                60
+            } else {
+                300
+            }))
+            .map(|_| Message::Tick),
             window::close_requests().map(Message::CloseRequested),
             window::close_events().map(Message::WindowClosed),
             window::resize_events().map(|(_, s)| Message::Resized(s)),

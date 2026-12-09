@@ -432,6 +432,21 @@ impl Watcher {
         }
     }
 
+    /// Watch the Omarchy active theme directory (and its parent, where the `theme` symlink
+    /// is swapped) so theme updates arrive immediately via inotify without 1 Hz polling.
+    pub fn watch_theme(&self) {
+        if let Some(dir) = ef_theme::omarchy_theme_dir() {
+            if dir.is_dir() {
+                self.add(&dir);
+            }
+            if let Some(parent) = dir.parent()
+                && parent.is_dir()
+            {
+                self.add(parent);
+            }
+        }
+    }
+
     /// Follow the folders that are open (every visible pane), dropping the ones no longer
     /// shown unless they're landing folders.
     pub fn watch_open(&self, paths: &[PathBuf]) {
