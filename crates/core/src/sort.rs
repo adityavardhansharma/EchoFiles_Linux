@@ -96,10 +96,66 @@ impl NameKeys {
 
 /// Append the natural sort key for `name` to `out`.
 ///
-/// Letters are casefolded (ASCII fast path; full Unicode lowercase for non-ASCII UTF-8).
-/// A run of digits becomes `0x1F, len, digits…` with leading zeros stripped, so shorter
-/// numbers sort first and runs sort before letters.
+/// Letters are casefolded (runtime-dispatched AVX2 fast path for ASCII non-digit runs;
+/// full Unicode lowercase for non-ASCII UTF-8). A run of digits becomes `0x1F, len, digits…`
+/// with leading zeros stripped, so shorter numbers sort first and runs sort before letters.
 pub fn push_key(out: &mut Vec<u8>, name: &[u8]) {
+    #[cfg(target_arch = "x86_64")]
+    if name.len() >= 16 && crate::hw::simd_level() >= crate::hw::SimdLevel::Avx2 {
+        // SAFETY: `simd_level() >= Avx2` checked at runtime.
+        if unsafe { try_push_ascii_nodigit_avx2(out, name) } {
+            return;
+        }
+    }
+    push_key_scalar(out, name);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn try_push_ascii_nodigit_avx2(out: &mut Vec<u8>, name: &[u8]) -> bool {
+    use std::arch::x86_64::*;
+    let n = name.len();
+    // Quick scan: if any byte is non-ASCII (>= 0x80) or an ASCII digit ('0'..='9'), fall back.
+    let mut i = 0;
+    let v_zero = _mm256_set1_epi8(b'0' as i8);
+    let v_nine = _mm256_set1_epi8(b'9' as i8);
+    let v_a = _mm256_set1_epi8(b'A' as i8);
+    let v_z = _mm256_set1_epi8(b'Z' as i8);
+    let v_case = _mm256_set1_epi8(0x20);
+    let orig_len = out.len();
+    out.reserve(n);
+    while i + 32 <= n {
+        let v = unsafe { _mm256_loadu_si256(name.as_ptr().add(i).cast()) };
+        if _mm256_movemask_epi8(v) != 0 {
+            out.truncate(orig_len);
+            return false;
+        }
+        let ge0 = _mm256_cmpgt_epi8(v, _mm256_sub_epi8(v_zero, _mm256_set1_epi8(1)));
+        let le9 = _mm256_cmpgt_epi8(_mm256_add_epi8(v_nine, _mm256_set1_epi8(1)), v);
+        if _mm256_movemask_epi8(_mm256_and_si256(ge0, le9)) != 0 {
+            out.truncate(orig_len);
+            return false;
+        }
+        let ge_a = _mm256_cmpgt_epi8(v, _mm256_sub_epi8(v_a, _mm256_set1_epi8(1)));
+        let le_z = _mm256_cmpgt_epi8(_mm256_add_epi8(v_z, _mm256_set1_epi8(1)), v);
+        let is_upper = _mm256_and_si256(ge_a, le_z);
+        let lowered = _mm256_or_si256(v, _mm256_and_si256(is_upper, v_case));
+        let mut tmp = [0u8; 32];
+        unsafe { _mm256_storeu_si256(tmp.as_mut_ptr().cast(), lowered) };
+        out.extend_from_slice(&tmp);
+        i += 32;
+    }
+    for &b in &name[i..] {
+        if !b.is_ascii() || b.is_ascii_digit() {
+            out.truncate(orig_len);
+            return false;
+        }
+        out.push(b.to_ascii_lowercase());
+    }
+    true
+}
+
+fn push_key_scalar(out: &mut Vec<u8>, name: &[u8]) {
     let mut i = 0;
     while i < name.len() {
         let b = name[i];
