@@ -865,11 +865,52 @@ fn copy_tree_inner(
         progress.files_done.fetch_add(1, Ordering::Relaxed);
     } else if ft.is_dir() {
         fs::create_dir(dst)?;
+        let mut subdirs: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut plain_files: Vec<(PathBuf, PathBuf, fs::Metadata)> = Vec::new();
+        let mut other_entries: Vec<(PathBuf, PathBuf)> = Vec::new();
         for e in fs::read_dir(src)? {
             let e = e?;
             let from = e.path();
             let name = fixes.get(from.as_path()).map(OsString::from).unwrap_or_else(|| e.file_name());
-            copy_tree_inner(&from, &dst.join(name), fixes, progress, (links.0, &mut *links.1), opts)?;
+            let to = dst.join(name);
+            let cm = fs::symlink_metadata(&from)?;
+            let cft = cm.file_type();
+            if cft.is_file() && cm.nlink() <= 1 && !links.0.contains_key(&(cm.dev(), cm.ino())) && !links.1.contains_key(&(cm.dev(), cm.ino())) {
+                plain_files.push((from, to, cm));
+            } else if cft.is_dir() {
+                subdirs.push((from, to));
+            } else {
+                other_entries.push((from, to));
+            }
+        }
+        // Adaptive parallelism for regular files without hard links: saturates NVMe/SSD
+        // while staying single-threaded on rotational HDDs.
+        let threads = crate::hw::copy_threads(crate::hw::storage_class(dst));
+        if threads > 1 && plain_files.len() >= 16 {
+            plain_files.par_iter().try_for_each(|(from, to, cm)| -> io::Result<()> {
+                if !progress.proceed() {
+                    return Err(cancelled_err());
+                }
+                progress.set_current(from);
+                copy_file(from, to, cm, progress, opts)?;
+                progress.files_done.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            })?;
+        } else {
+            for (from, to, cm) in plain_files {
+                if !progress.proceed() {
+                    return Err(cancelled_err());
+                }
+                progress.set_current(&from);
+                copy_file(&from, &to, &cm, progress, opts)?;
+                progress.files_done.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        for (from, to) in other_entries {
+            copy_tree_inner(&from, &to, fixes, progress, (links.0, &mut *links.1), opts)?;
+        }
+        for (from, to) in subdirs {
+            copy_tree_inner(&from, &to, fixes, progress, (links.0, &mut *links.1), opts)?;
         }
         best_effort(fs::set_permissions(dst, fs::Permissions::from_mode(copied_mode(&m))), opts.strict)?;
         set_times(dst, &m)?;
@@ -1141,9 +1182,38 @@ fn copy_file(src: &Path, dst: &Path, m: &fs::Metadata, progress: &Progress, opts
     Ok(())
 }
 
+fn remove_dir_all_par(dir: &Path) -> io::Result<()> {
+    let mut files = Vec::new();
+    let mut subdirs = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let p = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            subdirs.push(p);
+        } else {
+            files.push(p);
+        }
+    }
+    if files.len() >= 32 {
+        files.par_iter().try_for_each(|p| fs::remove_file(p))?;
+    } else {
+        for p in &files {
+            fs::remove_file(p)?;
+        }
+    }
+    if subdirs.len() >= 4 {
+        subdirs.par_iter().try_for_each(|d| remove_dir_all_par(d))?;
+    } else {
+        for d in &subdirs {
+            remove_dir_all_par(d)?;
+        }
+    }
+    fs::remove_dir(dir)
+}
+
 fn remove_any(p: &Path) -> io::Result<()> {
     match fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => fs::remove_dir_all(p),
+        Ok(m) if m.is_dir() => remove_dir_all_par(p),
         Ok(_) => fs::remove_file(p),
         Err(e) => Err(e),
     }
