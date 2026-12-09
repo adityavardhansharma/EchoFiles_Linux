@@ -251,6 +251,11 @@ impl App {
                 self.phone.notifications.retain(|x| x.key != n.key);
                 self.phone.notifications.push(n);
                 self.phone.notifications.sort_by_key(|n| std::cmp::Reverse(n.time));
+                self.phone.notifications.truncate(200);
+                if self.phone.expanded.len() > 256 {
+                    let active: HashSet<&str> = self.phone.notifications.iter().map(|n| n.key.as_str()).collect();
+                    self.phone.expanded.retain(|k| active.contains(k.as_str()));
+                }
                 Task::none()
             }
             Event::NotificationGone { key, .. } => {
@@ -305,6 +310,10 @@ impl App {
                         list.push(m);
                     }
                     list.sort_by_key(|x| x.date);
+                    if list.len() > 500 {
+                        let drop_n = list.len() - 500;
+                        list.drain(..drop_n);
+                    }
                 }
                 Task::none()
             }
@@ -430,6 +439,9 @@ impl App {
                     ef_core::fmt::size(size, &mut sz);
                     let phone = self.phone_name(&id);
                     self.phone.offers.push((transfer, id, name.clone(), size));
+                    if self.phone.offers.len() > 64 {
+                        self.phone.offers.drain(..self.phone.offers.len() - 64);
+                    }
                     self.push_toast(
                         Tone::Accent,
                         format!("{phone} wants to send “{name}”"),

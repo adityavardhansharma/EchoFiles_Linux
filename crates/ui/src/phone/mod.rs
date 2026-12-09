@@ -119,7 +119,8 @@ pub struct PhoneState {
     pub import_pending: HashMap<PathBuf, String>,
     pub clip_sensitive: bool,
 
-    pub last_image: Vec<u8>,
+    /// SHA-256 digest of the last clipboard image (avoids holding up to 16 MiB permanently in RAM).
+    pub last_image_hash: Option<[u8; 32]>,
     pub started: bool,
     pub error: Option<String>,
     pub port: u16,
@@ -553,6 +554,11 @@ fn watch_images() {
         }
         let _ = child.wait();
     }
+}
+
+fn image_hash(bytes: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).into()
 }
 
 fn normal_image(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -1028,6 +1034,12 @@ impl App {
         self.phone.photo_thumb_files.clear();
         self.phone.photo_thumbs_lru.clear();
         self.phone.photo_jobs = 0;
+        self.phone.payloads.clear();
+        self.phone.backup_requests.clear();
+        self.phone.captures.clear();
+        self.phone.photo_requests.clear();
+        self.phone.remote_thumb.clear();
+        self.phone.thumb_wait.clear();
         self.phone.sftp = None;
         self.phone.mounting = false;
         self.phone.space = None;

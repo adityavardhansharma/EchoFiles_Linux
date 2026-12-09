@@ -40,7 +40,7 @@ impl App {
             PhoneMsg::Scoped(..) => unreachable!(),
             PhoneMsg::RemoteImage(bytes) => {
                 if self.settings.phone.clipboard {
-                    self.phone.last_image = bytes.clone();
+                    self.phone.last_image_hash = Some(image_hash(&bytes));
                     std::thread::spawn(move || set_image(&bytes));
                 }
                 Task::none()
@@ -204,10 +204,11 @@ impl App {
             }
             PhoneMsg::Event(e) => self.phone_event(e),
             PhoneMsg::LocalImage(bytes) => {
-                if !self.settings.phone.clipboard || bytes == self.phone.last_image {
+                let hash = image_hash(&bytes);
+                if !self.settings.phone.clipboard || self.phone.last_image_hash == Some(hash) {
                     return Task::none();
                 }
-                self.phone.last_image = bytes.clone();
+                self.phone.last_image_hash = Some(hash);
                 if let Some(s) = service() {
                     for d in self.phone.devices.values().filter(|d| d.paired) {
                         if bytes.len() <= 48 * 1024 {
