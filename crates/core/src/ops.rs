@@ -402,9 +402,13 @@ pub fn plan(kind: Kind, sources: &[PathBuf], dest: &Path, progress: &Progress) -
             dst = unique_path(&dst, Naming::Copy);
         }
         let same_dev = sm.dev() == dest_meta.dev();
-        let t = if kind == Kind::Move && same_dev {
-            // Count the same leaf entries as copies and merged moves, while a
-            // same-device rename needs no byte-copy budget.
+        let existing_dst = fs::symlink_metadata(&dst).ok();
+        let t = if kind == Kind::Move && same_dev && !check_names && existing_dst.is_none() {
+            // Same-device move with no conflict or Windows name validation is an O(1) rename:
+            // skip walking a 100k-entry tree just to count leaf files.
+            progress.files_total.fetch_add(1, Ordering::Relaxed);
+            Tally { bytes: 0, files: 1, bad: Vec::new() }
+        } else if kind == Kind::Move && same_dev {
             let mut t = tally(src, check_names, &Progress::default()).map_err(|e| e.to_string())?;
             progress.files_total.fetch_add(t.files, Ordering::Relaxed);
             t.bytes = 0;
@@ -417,7 +421,7 @@ pub fn plan(kind: Kind, sources: &[PathBuf], dest: &Path, progress: &Progress) -
         totals.bytes += t.bytes;
         totals.files += t.files;
         totals.bad.extend(t.bad);
-        if let Ok(dm) = fs::symlink_metadata(&dst)
+        if let Some(dm) = existing_dst.as_ref()
             && (!same_file(src, &dst) || kind == Kind::Copy)
         {
             conflicts.push(Conflict {
@@ -434,7 +438,7 @@ pub fn plan(kind: Kind, sources: &[PathBuf], dest: &Path, progress: &Progress) -
             src: src.clone(),
             files: t.files,
             source_identity: Identity::of(&sm),
-            destination_identity: fs::symlink_metadata(&dst).ok().map(|m| Identity::of(&m)),
+            destination_identity: existing_dst.as_ref().map(Identity::of),
             dst,
         });
         if progress.cancelled() {
