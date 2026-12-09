@@ -117,8 +117,9 @@ impl Listing {
 
     fn name_cstr(&self, i: usize) -> &CStr {
         let (a, b) = (self.name_off[i] as usize, self.name_off[i + 1] as usize);
-        // Safety net: every stored name ends with exactly one NUL and holds no interior NUL.
-        CStr::from_bytes_with_nul(&self.names[a..b]).expect("name arena is NUL-terminated")
+        // SAFETY: `push` writes raw `getdents64` names (guaranteed NUL-free by kernel)
+        // followed by a single NUL terminator.
+        unsafe { CStr::from_bytes_with_nul_unchecked(&self.names[a..b]) }
     }
 
     pub fn path(&self, i: usize) -> PathBuf {
@@ -225,35 +226,45 @@ pub fn read_names(dir: &Path, fd: &OwnedFd) -> io::Result<Listing> {
     read_names_with(dir, fd, std::time::Duration::MAX, |_| {})
 }
 
+thread_local! {
+    static DENTS_SCRATCH: std::cell::RefCell<Vec<MaybeUninit<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Phase A, handing `partial` the names read so far every `every` while reading takes
 /// that long — a phone folder arrives in batches over Wi-Fi, so it can be painted as it
 /// comes. A local folder is read long before the first hand-over.
 pub fn read_names_with(dir: &Path, fd: &OwnedFd, every: std::time::Duration, mut partial: impl FnMut(&Listing)) -> io::Result<Listing> {
+    let timed = every != std::time::Duration::MAX;
     let started = std::time::Instant::now();
     let mut next = every;
     let mut listing = Listing { dir: dir.to_path_buf(), ..Default::default() };
-    let mut buf: Vec<MaybeUninit<u8>> = Vec::with_capacity(DENTS_BUF);
-    buf.resize(DENTS_BUF, MaybeUninit::uninit());
-    let mut raw = RawDir::new(fd.as_fd(), &mut buf);
-    while let Some(entry) = raw.next() {
-        let entry = entry?;
-        let name = entry.file_name().to_bytes();
-        if name == b"." || name == b".." {
-            continue;
+    DENTS_SCRATCH.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        if buf.len() < DENTS_BUF {
+            buf.resize(DENTS_BUF, MaybeUninit::uninit());
         }
-        let kind = match entry.file_type() {
-            rustix::fs::FileType::Directory => Kind::Dir,
-            rustix::fs::FileType::RegularFile => Kind::File,
-            rustix::fs::FileType::Symlink => Kind::Symlink,
-            rustix::fs::FileType::Unknown => Kind::Unknown,
-            _ => Kind::Other,
-        };
-        listing.push(name, kind);
-        if listing.len().is_multiple_of(64) && started.elapsed() >= next {
-            partial(&listing);
-            next = started.elapsed() + every;
+        let mut raw = RawDir::new(fd.as_fd(), &mut buf[..DENTS_BUF]);
+        while let Some(entry) = raw.next() {
+            let entry = entry?;
+            let name = entry.file_name().to_bytes();
+            if name == b"." || name == b".." {
+                continue;
+            }
+            let kind = match entry.file_type() {
+                rustix::fs::FileType::Directory => Kind::Dir,
+                rustix::fs::FileType::RegularFile => Kind::File,
+                rustix::fs::FileType::Symlink => Kind::Symlink,
+                rustix::fs::FileType::Unknown => Kind::Unknown,
+                _ => Kind::Other,
+            };
+            listing.push(name, kind);
+            if timed && listing.len().is_multiple_of(64) && started.elapsed() >= next {
+                partial(&listing);
+                next = started.elapsed() + every;
+            }
         }
-    }
+        Ok::<(), io::Error>(())
+    })?;
     if listing.name_off.is_empty() {
         listing.name_off.push(0);
     }
