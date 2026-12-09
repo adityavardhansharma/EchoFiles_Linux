@@ -236,6 +236,11 @@ object Connect {
         core?.acceptFile(transfer.toULong(), dir.absolutePath)
     }
 
+    fun acceptFileFd(transfer: Long, fd: Int, label: String, owner: Plugin? = null) {
+        owner?.let { owners[transfer] = it }
+        core?.acceptFileFd(transfer.toULong(), fd, label)
+    }
+
     fun stopSftp() = core?.stopSftp()
 
     fun cancelTransfer(id: Long) { core?.cancelTransfer(id.toULong()) }
