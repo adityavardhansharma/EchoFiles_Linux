@@ -413,8 +413,8 @@ struct Fs {
     /// The phone-side folder the root shows, without a trailing slash (`""` for `/`).
     base: String,
     nodes: Arc<Mutex<Nodes>>,
-    /// Open file handle → the server's handle.
-    open: Arc<Mutex<HashMap<u64, String>>>,
+    /// Open file handle → (server's handle, written flag).
+    open: Arc<Mutex<HashMap<u64, (String, bool)>>>,
     /// Open directory → its listing, filling in as the phone answers.
     dirs: Arc<Mutex<HashMap<u64, Arc<Dir>>>>,
     next_fh: AtomicU64,
@@ -595,7 +595,7 @@ impl Fs {
     }
 
     fn handle(&self, fh: FileHandle) -> Option<String> {
-        self.open.lock().unwrap().get(&fh.0).cloned()
+        self.open.lock().unwrap().get(&fh.0).map(|(h, _)| h.clone())
     }
 
     fn new_fh(&self) -> u64 {
@@ -837,7 +837,8 @@ impl Filesystem for Fs {
                     if flags.0 & libc::O_TRUNC != 0 {
                         ctx.nodes.lock().unwrap().attrs.remove(&path);
                     }
-                    open.lock().unwrap().insert(fh, h.handle);
+                    let wrote = (flags.0 & libc::O_TRUNC) != 0;
+                    open.lock().unwrap().insert(fh, (h.handle, wrote));
                     let read_only = (flags.0 & libc::O_ACCMODE) == libc::O_RDONLY && (flags.0 & libc::O_TRUNC) == 0;
                     let fopen = if read_only { FopenFlags::FOPEN_KEEP_CACHE } else { FopenFlags::empty() };
                     reply.opened(FileHandle(fh), fopen)
@@ -860,7 +861,7 @@ impl Filesystem for Fs {
                 Ok(h) => h.handle,
                 Err(e) => return reply.error(errno(&e)),
             };
-            open.lock().unwrap().insert(fh, h);
+            open.lock().unwrap().insert(fh, (h, true));
             ctx.changed(&path);
             match ctx.entry(&path).await {
                 Ok(attr) => reply.created(&TTL, &attr, Generation(0), FileHandle(fh), FopenFlags::empty()),
@@ -927,15 +928,25 @@ impl Filesystem for Fs {
         _lock_owner: Option<fuser::LockOwner>,
         reply: ReplyWrite,
     ) {
-        let Some(handle) = self.handle(fh) else { return reply.error(Errno::EBADF) };
+        let handle = {
+            let mut map = self.open.lock().unwrap();
+            let Some((h, dirty)) = map.get_mut(&fh.0) else { return reply.error(Errno::EBADF) };
+            *dirty = true;
+            h.clone()
+        };
         let path = self.path(ino);
         let ctx = self.ctx();
-        let data = data.to_vec();
+        let total = data.len() as u32;
+        // Split directly into piece buffers once (eliminates the previous whole-buffer double-copy).
+        let chunks: Vec<(u64, Vec<u8>)> = data
+            .chunks(WRITE_PIECE)
+            .enumerate()
+            .map(|(i, c)| (offset + (i * WRITE_PIECE) as u64, c.to_vec()))
+            .collect();
         self.spawn(async move {
             let mut pieces = tokio::task::JoinSet::new();
-            for (i, chunk) in data.chunks(WRITE_PIECE).enumerate() {
-                let (s, h, chunk) = (ctx.sftp.clone(), handle.clone(), chunk.to_vec());
-                let off = offset + (i * WRITE_PIECE) as u64;
+            for (off, chunk) in chunks {
+                let (s, h) = (ctx.sftp.clone(), handle.clone());
                 pieces.spawn(async move { s.write(h, off, chunk).await });
             }
             while let Some(done) = pieces.join_next().await {
@@ -947,9 +958,8 @@ impl Filesystem for Fs {
             }
             if let Some(p) = path {
                 ctx.nodes.lock().unwrap().attrs.remove(&p);
-                ctx.changed(&p);
             }
-            reply.written(data.len() as u32);
+            reply.written(total);
         });
     }
 
@@ -972,13 +982,16 @@ impl Filesystem for Fs {
         _flush: bool,
         reply: ReplyEmpty,
     ) {
-        let Some(handle) = self.open.lock().unwrap().remove(&fh.0) else { return reply.ok() };
+        let Some((handle, dirty)) = self.open.lock().unwrap().remove(&fh.0) else { return reply.ok() };
         let path = self.path(ino);
         let ctx = self.ctx();
         self.spawn(async move {
             let _ = ctx.sftp.close(handle).await;
-            if let Some(p) = path {
+            if dirty
+                && let Some(p) = path
+            {
                 ctx.nodes.lock().unwrap().attrs.remove(&p);
+                ctx.changed(&p);
             }
             reply.ok();
         });
