@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, Read};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ef_config::{self as config, PhoneNotifications};
@@ -431,25 +431,63 @@ pub fn start() {
         }
         STARTING.store(false, Ordering::Release);
     });
-    static WATCHERS: std::sync::Once = std::sync::Once::new();
-    WATCHERS.call_once(|| {
+    start_dnd_watcher();
+}
+
+static DND_GATE: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+static CLIP_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn dnd_gate() -> &'static (Mutex<bool>, Condvar) {
+    DND_GATE.get_or_init(|| (Mutex::new(false), Condvar::new()))
+}
+
+fn set_dnd_polling(active: bool) {
+    let (lock, cvar) = dnd_gate();
+    let mut on = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if *on != active {
+        *on = active;
+        cvar.notify_all();
+    }
+}
+
+fn ensure_clipboard_watchers() {
+    if !CLIP_STARTED.swap(true, Ordering::AcqRel) {
         let tx = event_tx();
-        std::thread::spawn(move || watch_clipboard(tx));
-        std::thread::spawn(watch_images);
-        std::thread::spawn(|| {
-            let mut previous = None;
-            loop {
-                if let Some(state) = crate::connect::dnd_state()
-                    && previous != Some(state)
-                {
-                    previous = Some(state);
-                    if event_tx().unbounded_send(PhoneMsg::LocalDnd(state)).is_err() {
-                        break;
+        std::thread::Builder::new().name("ef-clip-text".into()).spawn(move || watch_clipboard(tx)).ok();
+        std::thread::Builder::new().name("ef-clip-img".into()).spawn(watch_images).ok();
+    }
+}
+
+fn start_dnd_watcher() {
+    static DND_STARTED: std::sync::Once = std::sync::Once::new();
+    DND_STARTED.call_once(|| {
+        std::thread::Builder::new()
+            .name("ef-dnd".into())
+            .spawn(|| {
+                let mut previous = None;
+                let (lock, cvar) = dnd_gate();
+                loop {
+                    {
+                        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while !*active {
+                            active = cvar.wait(active).unwrap_or_else(|e| e.into_inner());
+                        }
+                    }
+                    if let Some(state) = crate::connect::dnd_state()
+                        && previous != Some(state)
+                    {
+                        previous = Some(state);
+                        if event_tx().unbounded_send(PhoneMsg::LocalDnd(state)).is_err() {
+                            break;
+                        }
+                    }
+                    let active = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if *active {
+                        let _ = cvar.wait_timeout(active, Duration::from_secs(2));
                     }
                 }
-                std::thread::sleep(Duration::from_secs(2));
-            }
-        });
+            })
+            .ok();
     });
 }
 
@@ -1124,8 +1162,17 @@ impl App {
         }
     }
 
+    pub(crate) fn sync_phone_watchers(&self) {
+        let has_paired_online = self.phone.devices.values().any(|d| d.paired && (d.lan || d.bluetooth));
+        set_dnd_polling(has_paired_online && self.settings.phone.dnd_sync);
+        if has_paired_online && self.settings.phone.clipboard {
+            ensure_clipboard_watchers();
+        }
+    }
+
     /// Expire the ringing state; refresh discovery while the Connect dialog is open.
     pub(crate) fn phone_tick(&mut self) {
+        self.sync_phone_watchers();
         let stale: Vec<_> =
             self.phone.thumb_wait.iter().filter(|(_, (_, at))| at.elapsed() > Duration::from_secs(30)).map(|(id, _)| *id).collect();
         for id in &stale {
