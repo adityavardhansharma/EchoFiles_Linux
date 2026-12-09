@@ -124,6 +124,29 @@ pub fn set_startup_fonts(paths: Vec<std::path::PathBuf>) -> bool {
     STARTUP_FONTS.set(paths).is_ok() && FONT_SYSTEM.get().is_none()
 }
 
+/// EchoFiles patch: load only targeted fallback font files (UI + emoji/CJK/symbols)
+/// without holding the lock, instead of parsing all 700+ system fonts into RAM.
+pub fn load_fallback_fonts_deferred(paths: Vec<std::path::PathBuf>) {
+    if paths.is_empty() {
+        load_system_fonts_deferred();
+        return;
+    }
+    let mut db = cosmic_text::fontdb::Database::new();
+    for path in paths {
+        let _ = db.load_font_file(path);
+    }
+    for source in embedded_fonts() {
+        let _ = db.load_font_source(source);
+    }
+    let mut system = font_system().write().expect("Write font system");
+    for source in &system.binaries {
+        let _ = db.load_font_source(source.clone());
+    }
+    set_generic_families(&mut db);
+    system.raw = cosmic_text::FontSystem::new_with_locale_and_db(locale(), db);
+    system.version = Version(system.version.0 + 1);
+}
+
 /// EchoFiles patch: parse every system font without holding the lock, then swap the full
 /// database in and bump the [`Version`] so cached text is shaped again.
 pub fn load_system_fonts_deferred() {
