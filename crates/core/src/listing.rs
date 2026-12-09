@@ -271,7 +271,8 @@ pub fn read_names_with(dir: &Path, fd: &OwnedFd, every: std::time::Duration, mut
     Ok(listing)
 }
 
-/// Phase B: size, mtime and mode for every entry, in parallel, relative to the dirfd.
+/// Phase B: size, mtime and mode for every entry, writing directly into disjoint SoA slices
+/// with storage-class-adaptive concurrency (avoiding HDD head thrashing while saturating NVMe).
 pub fn fill_metadata(listing: &mut Listing, fd: &OwnedFd) {
     let n = listing.len();
     if n == 0 {
@@ -279,28 +280,50 @@ pub fn fill_metadata(listing: &mut Listing, fd: &OwnedFd) {
     }
     let mask = StatxFlags::SIZE | StatxFlags::MTIME | StatxFlags::TYPE | StatxFlags::MODE;
     let at = AtFlags::SYMLINK_NOFOLLOW | AtFlags::STATX_DONT_SYNC;
-    let results: Vec<Option<(u64, i64, u32)>> = (0..n)
-        .into_par_iter()
-        .with_min_len(STAT_CHUNK)
-        .map(|i| {
-            rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), at, mask)
-                .ok()
-                .map(|st| (st.stx_size, st.stx_mtime.tv_sec, st.stx_mode as u32))
-        })
-        .collect();
-    for (i, r) in results.into_iter().enumerate() {
-        match r {
-            Some((size, mtime, mode)) => {
-                listing.size[i] = size;
-                listing.mtime[i] = mtime;
-                listing.mode[i] = mode;
-                listing.flags[i] |= flags::STATED;
-                if listing.kind[i] == Kind::Unknown {
-                    listing.kind[i] = kind_from_mode(mode);
+    let class = crate::hw::storage_class(&listing.dir);
+    let parallel = n >= STAT_CHUNK && crate::hw::stat_threads(class) > 1;
+    let names = &listing.names;
+    let name_off = &listing.name_off;
+    let stat_range = |base: usize,
+                      sizes: &mut [u64],
+                      mtimes: &mut [i64],
+                      modes: &mut [u32],
+                      flags_col: &mut [u16],
+                      kinds: &mut [Kind]| {
+        for off in 0..sizes.len() {
+            let i = base + off;
+            let (a, b) = (name_off[i] as usize, name_off[i + 1] as usize);
+            // SAFETY: `push` guarantees NUL-free bytes terminated by a single NUL.
+            let cname = unsafe { CStr::from_bytes_with_nul_unchecked(&names[a..b]) };
+            match rustix::fs::statx(fd.as_fd(), cname, at, mask) {
+                Ok(st) => {
+                    sizes[off] = st.stx_size;
+                    mtimes[off] = st.stx_mtime.tv_sec;
+                    let mode = st.stx_mode as u32;
+                    modes[off] = mode;
+                    flags_col[off] |= flags::STATED;
+                    if kinds[off] == Kind::Unknown {
+                        kinds[off] = kind_from_mode(mode);
+                    }
                 }
+                Err(_) => flags_col[off] |= flags::STAT_FAILED,
             }
-            None => listing.flags[i] |= flags::STAT_FAILED,
         }
+    };
+    if parallel {
+        listing
+            .size
+            .par_chunks_mut(STAT_CHUNK)
+            .zip(listing.mtime.par_chunks_mut(STAT_CHUNK))
+            .zip(listing.mode.par_chunks_mut(STAT_CHUNK))
+            .zip(listing.flags.par_chunks_mut(STAT_CHUNK))
+            .zip(listing.kind.par_chunks_mut(STAT_CHUNK))
+            .enumerate()
+            .for_each(|(chunk_idx, ((((sizes, mtimes), modes), flags_col), kinds))| {
+                stat_range(chunk_idx * STAT_CHUNK, sizes, mtimes, modes, flags_col, kinds);
+            });
+    } else {
+        stat_range(0, &mut listing.size, &mut listing.mtime, &mut listing.mode, &mut listing.flags, &mut listing.kind);
     }
     // Symlinks: where do they point? One more statx, following the link, for links only.
     let links: Vec<usize> = (0..n).filter(|&i| listing.kind[i] == Kind::Symlink).collect();
