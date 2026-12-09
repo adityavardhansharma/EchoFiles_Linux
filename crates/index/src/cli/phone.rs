@@ -32,7 +32,7 @@ const DEFAULT_COUNT: usize = 10;
 /// Pages of 100 the phone is asked for in one run, at most (30,000 photos).
 const MAX_PAGES: usize = 300;
 /// Copies running at once (the phone link allows 8 transfers).
-const PARALLEL: usize = 4;
+const PARALLEL: usize = 6;
 /// Saved list entries kept per phone.
 const MAX_SAVED: usize = 100_000;
 
@@ -778,15 +778,16 @@ fn photos(args: &[String], ctx: &Ctx, kind: Kind) -> u8 {
         return report(ctx, &o, &device, &name, chosen.iter().map(|i| (*i, cached(&device, i).ok_or(String::new()), false)).collect());
     }
 
-    // Safeguards: how many, and how many bytes, one run copies.
+    // Safeguards: how many, and how many bytes, one run copies (stat each candidate once).
     let matched = chosen.len();
     if chosen.len() > o.max {
         chosen.truncate(o.max);
     }
+    let mut cached_paths: Vec<Option<PathBuf>> = chosen.iter().map(|i| cached(&device, i)).collect();
     let mut bytes = 0u64;
     let mut keep = 0;
-    for i in &chosen {
-        let new = if cached(&device, i).is_some() { 0 } else { i.size };
+    for (i, hit) in chosen.iter().zip(&cached_paths) {
+        let new = if hit.is_some() { 0 } else { i.size };
         if keep > 0 && bytes + new > o.max_bytes {
             break;
         }
@@ -794,11 +795,12 @@ fn photos(args: &[String], ctx: &Ctx, kind: Kind) -> u8 {
         keep += 1;
     }
     chosen.truncate(keep);
+    cached_paths.truncate(keep);
     if chosen.len() < matched {
         errln!(ctx, "ef: {matched} match; copying the newest {} (raise --max / --max-size for more)", chosen.len());
     }
 
-    let already: Vec<bool> = chosen.iter().map(|i| cached(&device, i).is_some()).collect();
+    let already: Vec<bool> = cached_paths.iter().map(Option::is_some).collect();
     let missing = already.iter().filter(|c| !**c).count();
     if missing > 0 && (!reachable || !ctx.settings.phone.files) {
         let why = if !ctx.settings.phone.files {
@@ -823,7 +825,7 @@ fn photos(args: &[String], ctx: &Ctx, kind: Kind) -> u8 {
                 loop {
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     let Some(item) = chosen.get(n) else { break };
-                    let r = match cached(&device, item) {
+                    let r = match cached_paths[n].clone() {
                         Some(p) => Ok(p),
                         None if can_fetch => fetch(link.unwrap(), &device, item),
                         None => Err("not on the laptop yet".to_string()),
