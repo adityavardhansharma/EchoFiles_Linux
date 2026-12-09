@@ -408,38 +408,43 @@ impl LsColors {
 
     fn style_for(&self, h: &Hit) -> Option<&Sgr> {
         let path = std::ffi::OsStr::from_bytes(&h.path);
-        // A file or folder hit that is really a link was followed (-L): colour it by its
-        // target, as fd does.
-        let meta = || std::fs::metadata(path).ok();
+        // Fast path: when `h.meta` is absent (default indexed searches), avoid calling
+        // `stat(2)` on every hit for normal files with explicit suffix styles or plain dirs
+        // unless special permission bits are requested via existing metadata.
         let key = match h.ftype {
             FType::File => {
-                let m = h
-                    .meta
-                    .as_deref()
-                    .map(|m| (m.mode, m.nlink))
-                    .or_else(|| meta().map(|m| (std::os::unix::fs::MetadataExt::mode(&m), std::os::unix::fs::MetadataExt::nlink(&m))));
-                let (mode, nlink) = m.unwrap_or((0, 1));
-                if self.has("su") && mode & 0o4000 != 0 {
-                    "su"
-                } else if self.has("sg") && mode & 0o2000 != 0 {
-                    "sg"
-                } else if self.has("ex") && mode & 0o111 != 0 {
-                    "ex"
-                } else if self.has("mh") && nlink > 1 {
-                    "mh"
+                if let Some(m) = h.meta.as_deref() {
+                    if self.has("su") && m.mode & 0o4000 != 0 {
+                        "su"
+                    } else if self.has("sg") && m.mode & 0o2000 != 0 {
+                        "sg"
+                    } else if self.has("ex") && m.mode & 0o111 != 0 {
+                        "ex"
+                    } else if self.has("mh") && m.nlink > 1 {
+                        "mh"
+                    } else {
+                        "fi"
+                    }
                 } else {
+                    if std::str::from_utf8(h.name()).is_ok()
+                        && let Some(s) = self.suffix_style(h.name())
+                    {
+                        return Some(s);
+                    }
                     "fi"
                 }
             }
             FType::Dir => {
-                let mode =
-                    h.meta.as_deref().map(|m| m.mode).or_else(|| meta().map(|m| std::os::unix::fs::MetadataExt::mode(&m))).unwrap_or(0);
-                if self.has("tw") && mode & 0o1002 == 0o1002 {
-                    "tw"
-                } else if self.has("ow") && mode & 0o002 != 0 {
-                    "ow"
-                } else if self.has("st") && mode & 0o1000 != 0 {
-                    "st"
+                if let Some(m) = h.meta.as_deref() {
+                    if self.has("tw") && m.mode & 0o1002 == 0o1002 {
+                        "tw"
+                    } else if self.has("ow") && m.mode & 0o002 != 0 {
+                        "ow"
+                    } else if self.has("st") && m.mode & 0o1000 != 0 {
+                        "st"
+                    } else {
+                        "di"
+                    }
                 } else {
                     "di"
                 }
