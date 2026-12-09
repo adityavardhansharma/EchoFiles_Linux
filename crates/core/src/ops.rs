@@ -1068,15 +1068,19 @@ fn copy_file(src: &Path, dst: &Path, m: &fs::Metadata, progress: &Progress, opts
                 Err(_) => {}
             }
         }
+        if size >= 1 << 20 {
+            let _ = rustix::fs::fallocate(&to, rustix::fs::FallocateFlags::KEEP_SIZE, 0, size);
+        }
         if size > 64 << 20 {
             let _ = rustix::fs::fadvise(&from, 0, None, rustix::fs::Advice::Sequential);
         }
+        let chunk = crate::hw::copy_chunk_bytes().max(CHUNK);
         loop {
             if !progress.proceed() {
                 return Err(cancelled_err());
             }
             let n = if kernel {
-                match rustix::fs::copy_file_range(&from, None, &to, None, CHUNK) {
+                match rustix::fs::copy_file_range(&from, None, &to, None, chunk) {
                     Ok(n) => n,
                     Err(rustix::io::Errno::XDEV | rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP) => {
                         kernel = false;
@@ -1097,6 +1101,10 @@ fn copy_file(src: &Path, dst: &Path, m: &fs::Metadata, progress: &Progress, opts
                 })?
             };
             if n == 0 {
+                if size > 256 << 20 {
+                    // Avoid evicting the user's working set from page cache on huge copies.
+                    let _ = rustix::fs::fadvise(&from, 0, None, rustix::fs::Advice::DontNeed);
+                }
                 return Ok(());
             }
             progress.bytes_done.fetch_add(n as u64, Ordering::Relaxed);
