@@ -408,17 +408,32 @@ pub fn mark_windows_junk(listing: &mut Listing) {
     }
 }
 
-/// NTFS: read each entry's attributes; Hidden/System entries become hidden like dotfiles,
-/// cloud placeholders and EFS files get their badges.
-pub fn fill_windows_attributes(listing: &mut Listing, _fd: &OwnedFd) {
+/// NTFS: read each entry's attributes using dirfd-relative `/proc/self/fd/<fd>/<name>`
+/// in a reusable stack buffer (zero per-entry `PathBuf`/`CString` heap allocations).
+pub fn fill_windows_attributes(listing: &mut Listing, fd: &OwnedFd) {
+    use std::os::fd::AsRawFd;
     let n = listing.len();
-    let dir = listing.dir.clone();
+    let prefix = format!("/proc/self/fd/{}/", fd.as_raw_fd());
+    let prefix_bytes = prefix.as_bytes();
     let attrs: Vec<u32> = (0..n)
         .into_par_iter()
         .with_min_len(STAT_CHUNK)
         .map(|i| {
+            let name = listing.name_bytes(i);
+            let mut path_buf = [0u8; 512];
+            let need = prefix_bytes.len() + name.len() + 1;
             let mut buf = [0u8; 4];
-            match rustix::fs::lgetxattr(dir.join(listing.name(i)), "system.ntfs_attrib", &mut buf) {
+            let res = if need <= path_buf.len() {
+                path_buf[..prefix_bytes.len()].copy_from_slice(prefix_bytes);
+                path_buf[prefix_bytes.len()..prefix_bytes.len() + name.len()].copy_from_slice(name);
+                path_buf[need - 1] = 0;
+                // SAFETY: `prefix_bytes` and `name` are NUL-free, terminated by 0 at `need - 1`.
+                let cpath = unsafe { CStr::from_bytes_with_nul_unchecked(&path_buf[..need]) };
+                rustix::fs::lgetxattr(cpath, "system.ntfs_attrib", &mut buf)
+            } else {
+                rustix::fs::lgetxattr(listing.dir.join(listing.name(i)), "system.ntfs_attrib", &mut buf)
+            };
+            match res {
                 Ok(4) => u32::from_le_bytes(buf),
                 _ => 0,
             }
