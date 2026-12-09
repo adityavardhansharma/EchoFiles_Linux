@@ -8,6 +8,7 @@
 //! - bytes 6..10: big-endian `u32` payload byte length (capped at `MAX_FRAME_BYTES`)
 
 pub mod fs;
+pub mod media;
 
 use std::io;
 
