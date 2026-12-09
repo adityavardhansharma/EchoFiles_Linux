@@ -302,15 +302,41 @@ pub fn derive(name: &str, colors_toml: &str) -> Result<Palette, Error> {
 }
 
 impl Palette {
-    /// Recolour a colour-icon SVG authored with the default slot hexes.
+    /// Recolour a colour-icon SVG authored with the default slot hexes in a single pass.
     pub fn recolor_icon(&self, svg: &str) -> String {
-        let mut out = svg.to_string();
-        for (slot, default_hex) in ICON_SLOT_DEFAULTS {
-            if let Some((_, c)) = self.icon_slots.iter().find(|(s, _)| *s == slot) {
-                out = out.replace(default_hex, &c.to_hex());
+        let mut pairs: Vec<(&[u8; 7], [u8; 7])> = Vec::with_capacity(ICON_SLOT_DEFAULTS.len());
+        for &(slot, default_hex) in ICON_SLOT_DEFAULTS {
+            if default_hex.len() == 7
+                && let Some((_, c)) = self.icon_slots.iter().find(|(s, _)| *s == slot)
+            {
+                let hex = c.to_hex();
+                if hex.len() == 7 && hex != default_hex {
+                    let from: &[u8; 7] = default_hex.as_bytes().try_into().unwrap();
+                    let to: [u8; 7] = hex.as_bytes().try_into().unwrap();
+                    pairs.push((from, to));
+                }
             }
         }
-        out
+        if pairs.is_empty() {
+            return svg.to_string();
+        }
+        let bytes = svg.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'#'
+                && i + 7 <= bytes.len()
+                && let Some((_, to)) = pairs.iter().find(|(from, _)| &bytes[i..i + 7] == *from)
+            {
+                out.extend_from_slice(to);
+                i += 7;
+                continue;
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        // SAFETY: input is valid UTF-8 and every replacement is 7 ASCII bytes.
+        unsafe { String::from_utf8_unchecked(out) }
     }
 }
 

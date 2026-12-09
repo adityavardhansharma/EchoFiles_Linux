@@ -95,10 +95,12 @@ pub fn find_fallback_fonts(mut seed: Vec<std::path::PathBuf>) -> Vec<std::path::
 
 /// Theme-coloured SVG handles, rebuilt when the Omarchy theme changes.
 pub struct Icons {
+    palette: Palette,
     color: HashMap<&'static str, svg::Handle>,
     glyph: HashMap<&'static str, svg::Handle>,
-    /// Folder icons in the colours people can give folders, in `folders::COLORS` order.
-    tinted: HashMap<&'static str, Vec<svg::Handle>>,
+    /// Folder icons in the colours people can give folders, built lazily on first use
+    /// instead of generating 120 SVG variants eagerly on startup.
+    tinted: std::sync::Mutex<HashMap<(String, usize), svg::Handle>>,
 }
 
 /// The glyph ink on a coloured folder: its back shade at 45% brightness.
@@ -117,27 +119,29 @@ impl Icons {
         let color =
             embedded::COLOR.iter().map(|(name, svg)| (*name, svg::Handle::from_memory(palette.recolor_icon(svg).into_bytes()))).collect();
         let glyph = embedded::GLYPHS.iter().map(|(name, svg)| (*name, svg::Handle::from_memory(svg.as_bytes()))).collect();
-        let tinted = embedded::COLOR
-            .iter()
-            .filter(|(n, _)| *n == "folder" || crate::folders::ICONS.iter().any(|i| i.0 == *n))
-            .map(|(name, svg)| {
-                let shades = crate::folders::COLORS
-                    .iter()
-                    .map(|(_, _, front, back)| {
-                        let svg = svg.replace("#FFC83D", front).replace("#F2AE1C", back).replace("#7A5306", &darken(back));
-                        svg::Handle::from_memory(palette.recolor_icon(&svg).into_bytes())
-                    })
-                    .collect();
-                (*name, shades)
-            })
-            .collect();
-        Self { color, glyph, tinted }
+        Self { palette: palette.clone(), color, glyph, tinted: std::sync::Mutex::new(HashMap::new()) }
     }
 
     /// A folder's icon: its chosen colour icon (`folder` by default), in its chosen colour.
     pub fn folder(&self, icon: &str, tint: Option<&str>) -> svg::Handle {
-        let shade = tint.and_then(|t| crate::folders::COLORS.iter().position(|c| c.0 == t));
-        shade.and_then(|i| self.tinted.get(icon)?.get(i)).cloned().unwrap_or_else(|| self.color(icon))
+        let Some(shade) = tint.and_then(|t| crate::folders::COLORS.iter().position(|c| c.0 == t)) else {
+            return self.color(icon);
+        };
+        if let Ok(g) = self.tinted.lock()
+            && let Some(h) = g.get(&(icon.to_string(), shade))
+        {
+            return h.clone();
+        }
+        let Some((_, raw)) = embedded::COLOR.iter().find(|(n, _)| *n == icon) else {
+            return self.color(icon);
+        };
+        let (_, _, front, back) = crate::folders::COLORS[shade];
+        let svg = raw.replace("#FFC83D", front).replace("#F2AE1C", back).replace("#7A5306", &darken(back));
+        let handle = svg::Handle::from_memory(self.palette.recolor_icon(&svg).into_bytes());
+        if let Ok(mut g) = self.tinted.lock() {
+            g.insert((icon.to_string(), shade), handle.clone());
+        }
+        handle
     }
 
     /// Colour icon by name, falling back to the generic file icon.
