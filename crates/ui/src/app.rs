@@ -168,6 +168,7 @@ pub struct Tab {
 /// Files being dragged inside the window.
 pub struct Drag {
     pub paths: Vec<PathBuf>,
+    pub is_dir: bool,
     pub from: u64,
     pub at: Point,
 }
@@ -189,6 +190,8 @@ pub struct App {
     pub(crate) tab: usize,
     pub(crate) show_hidden: bool,
     pub(crate) volumes: Vec<Volume>,
+    /// Cached Linux sidebar places (checked on boot & `$HOME` changes, never `is_dir()` in `view()`).
+    pub(crate) places: Vec<(&'static str, &'static str, PathBuf)>,
     /// The `files/` folders of other drives' trashes that hold something (sidebar entries).
     pub(crate) trashes: Vec<PathBuf>,
     /// The `files/` folders of every other drive's trash, empty or not (watched for changes).
@@ -293,6 +296,20 @@ impl App {
     pub fn theme(&self, _window: window::Id) -> iced::Theme {
         self.iced_theme.clone()
     }
+}
+
+fn scan_places() -> Vec<(&'static str, &'static str, PathBuf)> {
+    let home = config::home();
+    let candidates = [
+        ("home", "Home", home.clone()),
+        ("file", "Documents", home.join("Documents")),
+        ("download", "Downloads", home.join("Downloads")),
+        ("image", "Pictures", home.join("Pictures")),
+        ("music", "Music", home.join("Music")),
+        ("video", "Videos", home.join("Videos")),
+        ("trash", "Trash", ef_core::trash::home_trash().join("files")),
+    ];
+    candidates.into_iter().filter(|(_, label, path)| *label == "Trash" || path.is_dir()).collect()
 }
 
 fn theme_stamp() -> Option<SystemTime> {
@@ -490,6 +507,7 @@ impl App {
             tab: 0,
             show_hidden: settings.general.show_hidden,
             volumes: Vec::new(),
+            places: scan_places(),
             trashes: Vec::new(),
             drive_trashes: Vec::new(),
             root_fs: None,
@@ -1625,7 +1643,8 @@ impl App {
                 let Some(pane) = self.pane_by_id(id) else { return Task::none() };
                 let paths = pane.targets();
                 if !paths.is_empty() {
-                    self.drag = Some(Drag { paths, from: id, at: self.mouse });
+                    let is_dir = paths.len() == 1 && self.visible_dir(&paths[0]);
+                    self.drag = Some(Drag { paths, is_dir, from: id, at: self.mouse });
                 }
                 Task::none()
             }
