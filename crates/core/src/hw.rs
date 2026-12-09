@@ -188,3 +188,68 @@ fn is_rotational_dev(dev: u64) -> bool {
     }
     false
 }
+
+/// Recommended worker thread count for parallel `statx` on `class`.
+pub fn stat_threads(class: StorageClass) -> usize {
+    let cpus = logical_cpus();
+    match class {
+        StorageClass::NvmeOrSsd => cpus.clamp(1, 16),
+        StorageClass::RotationalHdd => cpus.min(2).max(1),
+        StorageClass::RemoteFuse => cpus.min(4).max(1),
+    }
+}
+
+/// Recommended worker thread count for parallel small-file copies on `class`.
+pub fn copy_threads(class: StorageClass) -> usize {
+    let cpus = logical_cpus();
+    match class {
+        StorageClass::NvmeOrSsd => (cpus / 2).clamp(2, 8).min(cpus),
+        StorageClass::RotationalHdd => 1,
+        StorageClass::RemoteFuse => cpus.min(4).max(1),
+    }
+}
+
+/// Recommended worker thread count for low-priority background indexing.
+pub fn index_threads() -> usize {
+    (logical_cpus() / 2).clamp(1, 4)
+}
+
+/// Recommended decoded RGBA thumbnail cache capacity (entries) scaled by host RAM tier.
+pub fn thumb_cache_entries() -> usize {
+    match mem_tier() {
+        MemTier::Low => 128,
+        MemTier::Medium => 256,
+        MemTier::High => 512,
+    }
+}
+
+/// Recommended `copy_file_range` chunk size scaled by host RAM tier.
+pub fn copy_chunk_bytes() -> usize {
+    match mem_tier() {
+        MemTier::Low => 8 << 20,
+        MemTier::Medium => 16 << 20,
+        MemTier::High => 32 << 20,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_caps_are_sane() {
+        let caps = host();
+        assert!(caps.logical_cpus >= 1);
+        assert!(stat_threads(StorageClass::NvmeOrSsd) >= 1);
+        assert!(stat_threads(StorageClass::RotationalHdd) <= 2);
+        assert_eq!(copy_threads(StorageClass::RotationalHdd), 1);
+        assert!(index_threads() >= 1 && index_threads() <= 4);
+        assert!(thumb_cache_entries() >= 128);
+        assert!(copy_chunk_bytes() >= (8 << 20));
+    }
+
+    #[test]
+    fn simd_level_detects_consistently() {
+        assert_eq!(simd_level(), simd_level());
+    }
+}
