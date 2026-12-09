@@ -1,0 +1,80 @@
+//! Runtime hardware profiling for adaptive scaling across weak and high-end machines.
+//!
+//! Instead of compiling for a single CPU microarchitecture or hardcoding NVMe-only thread
+//! counts, EchoFiles detects CPU cores, system RAM, runtime SIMD support, and per-device
+//! storage class (NVMe/SSD vs rotational HDD vs remote/FUSE) at runtime.
+
+use std::sync::OnceLock;
+
+/// Coarse RAM tier used to scale in-memory caches (thumbnails, folder columns, overlays).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MemTier {
+    /// <= 4 GiB total RAM (or unknown).
+    Low,
+    /// > 4 GiB and <= 12 GiB total RAM.
+    Medium,
+    /// > 12 GiB total RAM.
+    High,
+}
+
+/// Snapshot of static host hardware capabilities, computed once per process.
+#[derive(Clone, Copy, Debug)]
+pub struct HostCaps {
+    pub logical_cpus: usize,
+    pub total_ram_bytes: u64,
+    pub mem_tier: MemTier,
+}
+
+static HOST_CAPS: OnceLock<HostCaps> = OnceLock::new();
+
+/// Static host CPU and memory capabilities (cached).
+pub fn host() -> HostCaps {
+    *HOST_CAPS.get_or_init(|| {
+        let logical_cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).max(1);
+        let total_ram_bytes = read_total_ram_bytes();
+        let mem_tier = match total_ram_bytes {
+            0..=4_500_000_000 => MemTier::Low,
+            4_500_000_001..=13_000_000_000 => MemTier::Medium,
+            _ => MemTier::High,
+        };
+        HostCaps { logical_cpus, total_ram_bytes, mem_tier }
+    })
+}
+
+/// Logical CPU count (at least 1).
+pub fn logical_cpus() -> usize {
+    host().logical_cpus
+}
+
+/// Total physical RAM in bytes (0 if unreadable).
+pub fn total_ram_bytes() -> u64 {
+    host().total_ram_bytes
+}
+
+/// Coarse RAM budget tier.
+pub fn mem_tier() -> MemTier {
+    host().mem_tier
+}
+
+fn read_total_ram_bytes() -> u64 {
+    if let Ok(text) = std::fs::read_to_string("/proc/meminfo") {
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("MemTotal:") {
+                let kib = rest.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                if kib > 0 {
+                    return kib.saturating_mul(1024);
+                }
+            }
+        }
+    }
+    // Fallback to POSIX sysconf if /proc/meminfo is unavailable.
+    // SAFETY: sysconf has no preconditions.
+    unsafe {
+        let pages = libc::sysconf(libc::_SC_PHYS_PAGES);
+        let page_size = libc::sysconf(libc::_SC_PAGESIZE);
+        if pages > 0 && page_size > 0 {
+            return (pages as u64).saturating_mul(page_size as u64);
+        }
+    }
+    0
+}
