@@ -44,6 +44,8 @@ pub mod flags {
     pub const CLOUD: u16 = 1 << 5;
     /// NTFS: EFS-encrypted; unreadable without the Windows certificate.
     pub const LOCKED: u16 = 1 << 6;
+    /// Tombstone: entry was removed incrementally by the watcher without shifting SoA arrays.
+    pub const DELETED: u16 = 1 << 7;
 }
 
 /// NTFS attribute bits (`FILE_ATTRIBUTE_*`), read through ntfs3's `system.ntfs_attrib`.
@@ -139,6 +141,46 @@ impl Listing {
 
     pub fn is_hidden(&self, i: usize) -> bool {
         self.flags[i] & flags::HIDDEN != 0
+    }
+
+    pub fn is_deleted(&self, i: usize) -> bool {
+        self.flags[i] & flags::DELETED != 0
+    }
+
+    /// Find an active (non-deleted) entry index by exact raw name bytes.
+    pub fn find_name(&self, name: &[u8]) -> Option<usize> {
+        (0..self.len()).find(|&i| !self.is_deleted(i) && self.name_bytes(i) == name)
+    }
+
+    /// Mark an entry as removed without shifting columns or invalidating existing indices.
+    pub fn mark_deleted(&mut self, i: usize) {
+        if i < self.flags.len() {
+            self.flags[i] |= flags::DELETED;
+        }
+    }
+
+    /// Update an existing entry in place or append a new one from a single `statx` result.
+    /// Returns `(entry_index, is_new_entry)`.
+    pub fn upsert_stat(&mut self, name: &[u8], kind: Kind, size: u64, mtime: i64, mode: u32, extra_flags: u16) -> (usize, bool) {
+        let base_flags = (if name.first() == Some(&b'.') { flags::HIDDEN } else { 0 }) | flags::STATED | extra_flags;
+        if let Some(i) = self.find_name(name) {
+            self.kind[i] = kind;
+            self.size[i] = size;
+            self.mtime[i] = mtime;
+            self.mode[i] = mode;
+            self.flags[i] = base_flags;
+            return (i, false);
+        }
+        let i = self.len();
+        self.push(name, kind);
+        self.size[i] = size;
+        self.mtime[i] = mtime;
+        self.mode[i] = mode;
+        self.flags[i] = base_flags;
+        if !self.attrs.is_empty() {
+            self.attrs.push(0);
+        }
+        (i, true)
     }
 
     /// Bytes held by this listing's buffers.
@@ -318,6 +360,25 @@ fn kind_from_mode(mode: u32) -> Kind {
         0o120000 => Kind::Symlink,
         _ => Kind::Other,
     }
+}
+
+/// Stat a single entry inside `dir_fd` for incremental watcher updates.
+pub fn stat_one(dir_fd: &OwnedFd, name: &[u8]) -> Option<(Kind, u64, i64, u32, u16)> {
+    let cname = std::ffi::CString::new(name).ok()?;
+    let mask = StatxFlags::SIZE | StatxFlags::MTIME | StatxFlags::TYPE | StatxFlags::MODE;
+    let at = AtFlags::SYMLINK_NOFOLLOW | AtFlags::STATX_DONT_SYNC;
+    let st = rustix::fs::statx(dir_fd.as_fd(), cname.as_c_str(), at, mask).ok()?;
+    let mode = st.stx_mode as u32;
+    let kind = kind_from_mode(mode);
+    let mut extra = 0u16;
+    if kind == Kind::Symlink {
+        match rustix::fs::statx(dir_fd.as_fd(), cname.as_c_str(), AtFlags::STATX_DONT_SYNC, StatxFlags::TYPE) {
+            Ok(t) if kind_from_mode(t.stx_mode as u32) == Kind::Dir => extra |= flags::LINK_DIR,
+            Ok(_) => {}
+            Err(_) => extra |= flags::BROKEN,
+        }
+    }
+    Some((kind, st.stx_size, st.stx_mtime.tv_sec, mode, extra))
 }
 
 /// Both phases, back to back. Callers that paint between phases call them separately.

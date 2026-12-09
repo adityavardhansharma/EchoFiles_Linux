@@ -35,6 +35,7 @@ impl Default for SortSpec {
 }
 
 /// Natural-order name keys for a whole listing, stored in one arena.
+#[derive(Clone, Debug)]
 pub struct NameKeys {
     bytes: Vec<u8>,
     off: Vec<u32>,
@@ -71,6 +72,15 @@ impl NameKeys {
 
     pub fn get(&self, i: usize) -> &[u8] {
         &self.bytes[self.off[i] as usize..self.off[i + 1] as usize]
+    }
+
+    /// Append a single key for a newly inserted listing entry.
+    pub fn push_one(&mut self, name: &[u8]) {
+        if self.off.is_empty() {
+            self.off.push(0);
+        }
+        push_key(&mut self.bytes, name);
+        self.off.push(self.bytes.len() as u32);
     }
 
     /// First 8 key bytes packed big-endian: comparing prefixes orders like comparing keys,
@@ -139,9 +149,9 @@ fn utf8_len(b: u8) -> usize {
     }
 }
 
-/// Order of entries under `spec`, optionally skipping hidden files.
+/// Order of entries under `spec`, optionally skipping hidden files (and tombstones).
 pub fn order(listing: &Listing, keys: &NameKeys, spec: SortSpec, show_hidden: bool) -> Vec<u32> {
-    let visible = |i: usize| show_hidden || !listing.is_hidden(i);
+    let visible = |i: usize| !listing.is_deleted(i) && (show_hidden || !listing.is_hidden(i));
     let parallel = listing.len() >= PARALLEL_SORT_MIN;
     if spec.by == SortBy::Name {
         // Fast path: sort (group, prefix, index) triples; full keys only break prefix ties.
@@ -184,6 +194,21 @@ pub fn order(listing: &Listing, keys: &NameKeys, spec: SortSpec, show_hidden: bo
         idx.sort_unstable_by(cmp)
     }
     idx
+}
+
+/// Compare two entries under `spec` (used for incremental binary insertion into `order`).
+pub fn compare_entries(l: &Listing, keys: &NameKeys, spec: SortSpec, a: usize, b: usize) -> Ordering {
+    if spec.by == SortBy::Name {
+        if spec.folders_first {
+            let (da, db) = (l.is_folderish(a), l.is_folderish(b));
+            if da != db {
+                return db.cmp(&da);
+            }
+        }
+        let ord = keys.get(a).cmp(keys.get(b)).then_with(|| l.name_bytes(a).cmp(l.name_bytes(b)));
+        return if spec.descending { ord.reverse() } else { ord };
+    }
+    compare(l, keys, spec, a, b)
 }
 
 fn compare(l: &Listing, keys: &NameKeys, spec: SortSpec, a: usize, b: usize) -> Ordering {
