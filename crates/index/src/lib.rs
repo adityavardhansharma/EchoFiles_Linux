@@ -27,6 +27,7 @@ pub mod gitignore;
 pub mod glob;
 pub mod live;
 pub(crate) mod matcher;
+pub mod overlay;
 pub mod pattern;
 mod store;
 pub mod suggest;
