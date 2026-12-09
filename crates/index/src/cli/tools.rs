@@ -807,31 +807,32 @@ pub fn batch(args: &[String], ctx: &Ctx) -> u8 {
 // dupes
 // ---------------------------------------------------------------------------------------
 
-/// Two independent 64-bit FNV-style hashes of a file's bytes (or its first `limit`).
-fn hash_file(path: &[u8], limit: Option<u64>) -> Option<(u64, u64)> {
-    let mut f = std::fs::File::open(OsStr::from_bytes(path)).ok()?;
-    let mut buf = vec![0u8; 1 << 16];
-    let (mut a, mut b) = (0xcbf2_9ce4_8422_2325u64, 0x8422_2325_cbf2_9ce4u64);
-    let mut read = 0u64;
-    loop {
-        let want = limit.map_or(buf.len(), |l| (l - read).min(buf.len() as u64) as usize);
-        if want == 0 {
-            break;
-        }
-        let n = f.read(&mut buf[..want]).ok()?;
-        if n == 0 {
-            break;
-        }
-        for chunk in buf[..n].chunks(8) {
-            let mut w = [0u8; 8];
-            w[..chunk.len()].copy_from_slice(chunk);
-            let v = u64::from_le_bytes(w);
-            a = (a ^ v).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(29);
-            b = (b ^ v.rotate_left(17)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(31);
-        }
-        read += n as u64;
+/// Hardware-accelerated BLAKE3 digest of a file's bytes (or its first `limit`), reusing a
+/// thread-local 64 KiB scratch buffer to avoid per-file heap allocations.
+fn hash_file(path: &[u8], limit: Option<u64>) -> Option<[u8; 32]> {
+    use std::cell::RefCell;
+    thread_local! {
+        static BUF: RefCell<Vec<u8>> = RefCell::new(vec![0u8; 64 * 1024]);
     }
-    Some((a ^ read, b))
+    let mut f = std::fs::File::open(OsStr::from_bytes(path)).ok()?;
+    let mut hasher = blake3::Hasher::new();
+    let mut read = 0u64;
+    BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        loop {
+            let want = limit.map_or(buf.len(), |l| (l - read).min(buf.len() as u64) as usize);
+            if want == 0 {
+                break;
+            }
+            let n = f.read(&mut buf[..want]).ok()?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            read += n as u64;
+        }
+        Some(*hasher.finalize().as_bytes())
+    })
 }
 
 /// `ef dupes [PATH] [--min-size 1k]`: files with identical contents, biggest waste first.
@@ -869,11 +870,11 @@ pub fn dupes(args: &[String], ctx: &Ctx) -> u8 {
         }
     }
     let candidates: Vec<(u64, Vec<&Hit>)> = by_size.into_iter().filter(|(_, v)| v.len() > 1).collect();
-    // First 64 KiB, then (for files still colliding) the whole file.
+    // First 64 KiB, then (for files > 64 KiB still colliding) the whole file with SIMD BLAKE3.
     let mut groups: Vec<(u64, Vec<Vec<u8>>)> = candidates
         .par_iter()
         .flat_map_iter(|(size, hs)| {
-            let mut by_head: HashMap<(u64, u64), Vec<&Hit>> = HashMap::new();
+            let mut by_head: HashMap<[u8; 32], Vec<&Hit>> = HashMap::new();
             for h in hs {
                 if let Some(k) = hash_file(&h.path, Some(64 * 1024)) {
                     by_head.entry(k).or_default().push(h);
@@ -881,10 +882,13 @@ pub fn dupes(args: &[String], ctx: &Ctx) -> u8 {
             }
             let mut out = Vec::new();
             for (_, hs) in by_head.into_iter().filter(|(_, v)| v.len() > 1) {
-                let mut by_full: HashMap<(u64, u64), Vec<Vec<u8>>> = HashMap::new();
+                if *size <= 64 * 1024 {
+                    out.push((*size, hs.into_iter().map(|h| h.path.clone()).collect()));
+                    continue;
+                }
+                let mut by_full: HashMap<[u8; 32], Vec<Vec<u8>>> = HashMap::new();
                 for h in hs {
-                    let k = if *size <= 64 * 1024 { Some((0, 0)) } else { hash_file(&h.path, None) };
-                    if let Some(k) = k {
+                    if let Some(k) = hash_file(&h.path, None) {
                         by_full.entry(k).or_default().push(h.path.clone());
                     }
                 }
