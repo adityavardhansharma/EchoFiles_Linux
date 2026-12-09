@@ -84,6 +84,17 @@ impl Rcd {
             .arg(&log)
             .arg("--log-level")
             .arg("NOTICE")
+            // Bound rclone's resident memory and transfer concurrency so background Drive
+            // mounts stay lean on 4 GB machines and return freed buffers via mmap.
+            .arg("--use-mmap")
+            .arg("--buffer-size")
+            .arg("16M")
+            .arg("--vfs-read-ahead")
+            .arg("32M")
+            .arg("--transfers")
+            .arg("4")
+            .arg("--checkers")
+            .arg("8")
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let child = cmd.spawn().map_err(|e| Error::new(Kind::NotRunning, format!("couldn't start rclone: {e}")))?;
