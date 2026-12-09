@@ -7,8 +7,10 @@ description: >
   files, folder maps, change tracking, duplicates. Use it instead of find/fd/locate/ls -R.
   Triggers: find a file, where is, search files, locate, which folder, all PDFs, recent
   files, what changed, tests for this file, project layout, duplicates, large files.
-  Also pulls photos/videos from the user's paired phone (`ef phone photos today`, `… 5`):
-  triggers: photos from my phone, the picture I just took, today's screenshots, last N pics.
+  Also provides a two-way bridge to the user's paired phone (`ef phone photos today`,
+  `ef phone send`, `ef phone get`, `ef phone ls`, `ef phone find`, `ef phone clip`,
+  `ef phone notify`, `ef phone capture`): triggers: photos from my phone, send to my phone,
+  files on my phone, phone clipboard, notify my phone, scan a document on my phone.
 ---
 
 # EchoFiles — `ef`
@@ -39,24 +41,32 @@ ef phone photos today                # copy today's photos from the paired phone
 ef phone photos 5                    # the newest 5 (also: yesterday, week, 3d, 2026-10-20, A..B)
 ef phone photos today --screenshots  # only screenshots (--camera, --chats); --videos adds videos
 ef phone photos week --list          # see what's there first, copy nothing
+ef phone send report.pdf             # send local files to your phone's Downloads
+ef phone ls Download                 # list a folder on your phone (offline index fallback)
+ef phone find invoice                # search indexed phone files instantly
+ef phone get Download/notes.txt      # fetch a file from your phone into local cache [--to DIR]
+ef phone clip [--set "text"]         # read latest phone clipboard or push text to phone
+ef phone notify "Build done"         # alert your phone when a long task finishes
+ef phone capture [--scan]            # request a camera photo or PDF document scan from the phone
 ```
 
-## Photos from the phone
+## Two-way phone bridge (`ef phone`)
 
-`ef phone photos [WHEN…]` copies photos from the user's paired phone and prints one local
-path per line, newest first — then open those paths to look at them. Read the full section
-in [reference.md](reference.md#ef-phone) before using flags beyond the examples above.
+`ef phone` talks directly to the user's paired Android phone through EchoFiles over Wi-Fi
+or USB (fast local loopback tunnel). Every capability is individually opt-in in
+**EchoFiles → Settings → AI agents** (all default off; exit `3` when disabled):
 
-- Be specific: ask for the window or count you need (`today`, `3`, `yesterday --camera`);
-  with no WHEN it returns the newest 10. One run copies at most 50 files / 1 GB unless
-  you pass `--max` / `--max-size` — raise them only when the user asked for that many.
-- Use `--list` first when you don't know how many there are; `--json` gives paths, dates,
-  sizes and folders.
-- Copies live in EchoFiles' cache; pass `--to DIR` only when the user wants them somewhere.
-- If it says the feature is off (exit 3), the user hasn't turned on Settings → AI agents →
-  "Let ef fetch phone photos": tell them; don't try to turn it on. If the phone isn't
-  nearby, `ef` answers from the saved list and returns only photos copied before — say so.
-- Photos are personal: don't upload, share or describe them beyond what the user asked.
+- **Photos & videos** (`ef phone photos [WHEN…]`): prints one local path per line, newest
+  first. Use `--list` first when unsure how many match; `--max` / `--max-size` guard bulk
+  copies (50 files / 1 GiB default).
+- **Files two-way** (`ef phone send`, `ef phone ls`, `ef phone find`, `ef phone get`):
+  push build artifacts/PDFs/images to the phone or browse/search/fetch files from it.
+- **Clipboard, alerts & capture** (`ef phone clip`, `ef phone notify`, `ef phone capture`):
+  read/write non-sensitive clipboard text, send a notification alert when a long job ends,
+  or request a fresh camera photo / PDF document scan (`--scan`).
+- If any `ef phone` verb exits `3`, tell the user which Settings → AI agents switch to turn
+  on — never try to enable it yourself. Phone data is personal: don't upload, share or
+  inspect beyond what the user asked. Read [reference.md](reference.md#ef-phone) for every flag.
 
 ## Rules of thumb
 
