@@ -74,8 +74,11 @@ pub fn fresh_token(rc: &Rc, account: &str) -> Result<Option<Token>, Error> {
     Ok(read_token(account))
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).build().into()
+fn agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).build().into()
+    })
 }
 
 fn get(token: &Token, url: &str) -> Result<Value, Error> {
