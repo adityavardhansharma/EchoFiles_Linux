@@ -260,15 +260,83 @@ pub fn order(listing: &Listing, keys: &NameKeys, spec: SortSpec, show_hidden: bo
         out.extend(files.into_iter().map(|(_, i)| i));
         return out;
     }
-    let mut idx: Vec<u32> = (0..listing.len() as u32).filter(|&i| visible(i as usize)).collect();
-    let parallel = idx.len() >= PARALLEL_SORT_MIN;
-    let cmp = |a: &u32, b: &u32| compare(listing, keys, spec, *a as usize, *b as usize);
-    if parallel {
-        idx.par_sort_unstable_by(cmp)
-    } else {
-        idx.sort_unstable_by(cmp)
+    // Cache-local packed `(primary_u64, idx)` fast path for Size, Modified, and Kind:
+    // eliminates random SoA cache misses during comparisons and fixes Kind case-sensitivity.
+    let mut folders: Vec<(u64, u32)> = Vec::new();
+    let mut files: Vec<(u64, u32)> = Vec::with_capacity(listing.len());
+    for i in 0..listing.len() {
+        if !visible(i) {
+            continue;
+        }
+        let dir = listing.is_folderish(i);
+        let key = match spec.by {
+            SortBy::Name => keys.prefix(i),
+            SortBy::Size => {
+                if spec.folders_first && dir {
+                    keys.prefix(i)
+                } else if dir {
+                    0
+                } else {
+                    listing.size[i]
+                }
+            }
+            SortBy::Modified => (listing.mtime[i] as u64) ^ (1u64 << 63),
+            SortBy::Kind => ext_prefix(listing.name_bytes(i)),
+        };
+        if spec.folders_first && dir {
+            folders.push((key, i as u32));
+        } else {
+            files.push((key, i as u32));
+        }
     }
-    idx
+    let sort_folders_as_name = spec.by == SortBy::Size && spec.folders_first;
+    let sort_vec = |v: &mut Vec<(u64, u32)>, as_name: bool| {
+        let cmp = |a: &(u64, u32), b: &(u64, u32)| {
+            let (x, y) = (a.1 as usize, b.1 as usize);
+            if as_name {
+                return a.0.cmp(&b.0).then_with(|| keys.get(x).cmp(keys.get(y)).then_with(|| listing.name_bytes(x).cmp(listing.name_bytes(y))));
+            }
+            let ord = a.0.cmp(&b.0).then_with(|| {
+                let primary_tie = if spec.by == SortBy::Kind {
+                    cmp_ext_ci(extension(listing.name_bytes(x)), extension(listing.name_bytes(y)))
+                } else {
+                    Ordering::Equal
+                };
+                primary_tie.then_with(|| keys.get(x).cmp(keys.get(y))).then_with(|| listing.name_bytes(x).cmp(listing.name_bytes(y)))
+            });
+            if spec.descending { ord.reverse() } else { ord }
+        };
+        if v.len() >= PARALLEL_SORT_MIN {
+            v.par_sort_unstable_by(cmp);
+        } else {
+            v.sort_unstable_by(cmp);
+        }
+    };
+    sort_vec(&mut folders, sort_folders_as_name);
+    sort_vec(&mut files, false);
+    let mut out = Vec::with_capacity(folders.len() + files.len());
+    out.extend(folders.into_iter().map(|(_, i)| i));
+    out.extend(files.into_iter().map(|(_, i)| i));
+    out
+}
+
+fn ext_prefix(name: &[u8]) -> u64 {
+    let ext = extension(name);
+    let mut buf = [0u8; 8];
+    for (dst, &b) in buf.iter_mut().zip(ext.iter()) {
+        *dst = b.to_ascii_lowercase();
+    }
+    u64::from_be_bytes(buf)
+}
+
+fn cmp_ext_ci(a: &[u8], b: &[u8]) -> Ordering {
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        let o = x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase());
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    a.len().cmp(&b.len())
 }
 
 /// Compare two entries under `spec` (used for incremental binary insertion into `order`).
@@ -306,7 +374,7 @@ fn compare(l: &Listing, keys: &NameKeys, spec: SortSpec, a: usize, b: usize) -> 
         SortBy::Name => Ordering::Equal,
         SortBy::Size => size(a, dir_a).cmp(&size(b, dir_b)),
         SortBy::Modified => l.mtime[a].cmp(&l.mtime[b]),
-        SortBy::Kind => extension(l.name_bytes(a)).cmp(extension(l.name_bytes(b))),
+        SortBy::Kind => cmp_ext_ci(extension(l.name_bytes(a)), extension(l.name_bytes(b))),
     };
     let ord = primary.then_with(|| keys.get(a).cmp(keys.get(b))).then_with(|| l.name_bytes(a).cmp(l.name_bytes(b)));
     if spec.descending { ord.reverse() } else { ord }
