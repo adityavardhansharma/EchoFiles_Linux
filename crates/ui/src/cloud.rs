@@ -108,6 +108,7 @@ pub struct CloudState {
     /// A Drive folder from last time, reopened if its mount is back quickly.
     pub reopen: Option<(PathBuf, Instant)>,
     polling: bool,
+    poll_at: Option<Instant>,
     health_at: Option<Instant>,
     /// Folders whose Google types were asked for (no repeat on every reload).
     kinds_asked: HashMap<PathBuf, Instant>,
@@ -358,8 +359,11 @@ impl App {
         }
         let Some(sup) = self.cloud.sup.clone() else { return Task::none() };
         let mounted: Vec<String> = self.cloud.status.iter().filter(|(_, s)| s.mounted).map(|(id, _)| id.clone()).collect();
-        if !mounted.is_empty() && !self.cloud.polling {
+        let active_uploads = self.cloud.status.values().any(|s| s.mounted && s.uploads.pending() > 0);
+        let poll_interval = Duration::from_secs(if active_uploads { 2 } else { 15 });
+        if !mounted.is_empty() && !self.cloud.polling && self.cloud.poll_at.is_none_or(|t| t.elapsed() >= poll_interval) {
             self.cloud.polling = true;
+            self.cloud.poll_at = Some(Instant::now());
             let s2 = sup.clone();
             tasks.push(background(
                 move || {
