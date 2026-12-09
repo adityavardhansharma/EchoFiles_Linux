@@ -428,6 +428,10 @@ struct Inner {
     stopped: AtomicBool,
     /// Wakes sleeping service threads at shutdown (they wait on it instead of polling).
     idle: (Mutex<()>, std::sync::Condvar),
+    /// Pre-serialized identity packet bytes keyed by bound TCP port.
+    identity_cache: Mutex<Option<(u16, Vec<u8>)>>,
+    /// In-memory cache of `trusted/` records (invalidated on pair/unpair).
+    trusted_cache: Mutex<Option<Arc<Vec<Trusted>>>>,
 }
 
 /// The running phone service. Cheap to clone.
@@ -450,7 +454,30 @@ impl Inner {
     }
 
     fn identity_line(&self) -> Vec<u8> {
-        line(&packet("kdeconnect.identity", self.identity_body()))
+        let port = *self.port.lock().unwrap();
+        let mut cache = self.identity_cache.lock().unwrap();
+        if let Some((cached_port, ref bytes)) = *cache
+            && cached_port == port
+        {
+            return bytes.clone();
+        }
+        let bytes = line(&packet("kdeconnect.identity", self.identity_body()));
+        *cache = Some((port, bytes.clone()));
+        bytes
+    }
+
+    fn trusted_list(&self) -> Arc<Vec<Trusted>> {
+        let mut cache = self.trusted_cache.lock().unwrap();
+        if let Some(ref list) = *cache {
+            return list.clone();
+        }
+        let list = Arc::new(identity::trusted(&self.dir));
+        *cache = Some(list.clone());
+        list
+    }
+
+    fn invalidate_trusted(&self) {
+        *self.trusted_cache.lock().unwrap() = None;
     }
 
     fn send(&self, id: &str, kind: &str, body: Value) -> bool {
@@ -586,6 +613,8 @@ impl Service {
             pending: Mutex::new(HashSet::new()),
             stopped: AtomicBool::new(false),
             idle: (Mutex::new(()), std::sync::Condvar::new()),
+            identity_cache: Mutex::new(None),
+            trusted_cache: Mutex::new(None),
         });
         let mut startup = Startup { inner: inner.clone(), complete: false };
         // TCP: 1716 first (what phones try), then the rest of the range.
@@ -652,7 +681,7 @@ impl Service {
                 if again.inner.stopped.load(Ordering::Acquire) {
                     return;
                 }
-                let trusted = identity::trusted(&again.inner.dir);
+                let trusted = again.inner.trusted_list();
                 let links = again.inner.links.lock().unwrap();
                 let missing = trusted.iter().any(|t| !links.get(&t.id).is_some_and(|ls| ls.iter().any(|l| l.via == Via::Lan)));
                 drop(links);
@@ -1131,7 +1160,7 @@ fn run_link<S: Sock>(
         if d.id.is_empty() || d.id.len() > 64 || !d.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
             return false;
         }
-        if identity::trusted(&inner.dir).iter().any(|t| t.id == d.id && t.cert != cert) {
+        if inner.trusted_list().iter().any(|t| t.id == d.id && t.cert != cert) {
             return false;
         }
         let mut links = inner.links.lock().unwrap();
@@ -1221,7 +1250,7 @@ fn run_link<S: Sock>(
             && started.elapsed() > Duration::from_secs(3)
             && let Some(body) = pending_plain.take()
         {
-            let d = device_from(&body, ip, &cert, &identity::trusted(&inner.dir));
+            let d = device_from(&body, ip, &cert, &inner.trusted_list());
             if !d.echoconnect() {
                 break Err(io::Error::other(NOT_OURS));
             }
@@ -1298,7 +1327,7 @@ fn run_link<S: Sock>(
                 let raw: Vec<u8> = buf.drain(..=pos).collect();
                 let Ok(v) = serde_json::from_slice::<Value>(raw.trim_ascii()) else { continue };
                 if v["type"] == "kdeconnect.identity" {
-                    let d = device_from(&v["body"], ip, &cert, &identity::trusted(&inner.dir));
+                    let d = device_from(&v["body"], ip, &cert, &inner.trusted_list());
                     if device.is_some() {
                         continue;
                     }
@@ -1344,7 +1373,7 @@ fn run_link<S: Sock>(
                     let raw: Vec<u8> = buf.drain(..=pos).collect();
                     let Ok(v) = serde_json::from_slice::<Value>(raw.trim_ascii()) else { continue };
                     if v["type"] == "kdeconnect.identity" {
-                        let d = device_from(&v["body"], ip, &cert, &identity::trusted(&inner.dir));
+                        let d = device_from(&v["body"], ip, &cert, &inner.trusted_list());
                         if device.is_some() {
                             continue;
                         }
@@ -1426,6 +1455,7 @@ fn complete_pair(inner: &Arc<Inner>, id: &str, pending: &PendingPair) -> bool {
         if identity::trust(&inner.dir, &t).is_err() {
             return false;
         }
+        inner.invalidate_trusted();
         for l in ls.iter_mut() {
             l.device.paired = l.cert == pending.cert;
         }
@@ -1438,6 +1468,7 @@ fn complete_pair(inner: &Arc<Inner>, id: &str, pending: &PendingPair) -> bool {
 
 fn forget(inner: &Arc<Inner>, id: &str) {
     let _ = identity::forget(&inner.dir, id);
+    inner.invalidate_trusted();
     inner.pairing.lock().unwrap().remove(id);
     inner.offers.lock().unwrap().retain(|_, o| o.device != id);
     if let Some(ls) = inner.links.lock().unwrap().remove(id) {
