@@ -43,15 +43,30 @@ pub struct NameKeys {
 
 impl NameKeys {
     pub fn build(listing: &Listing) -> Self {
+        const CHUNK: usize = 4096;
         let n = listing.len();
-        // Build per-chunk arenas in parallel, then stitch them together.
-        let parts: Vec<(Vec<u8>, Vec<u32>)> = (0..n)
-            .collect::<Vec<_>>()
-            .par_chunks(4096)
-            .map(|chunk| {
-                let mut bytes = Vec::with_capacity(chunk.len() * 20);
-                let mut ends = Vec::with_capacity(chunk.len());
-                for &i in chunk {
+        // Fast sequential path for small/medium folders: single allocation, zero rayon overhead.
+        if n < CHUNK * 2 {
+            let mut bytes = Vec::with_capacity(n * 20);
+            let mut off = Vec::with_capacity(n + 1);
+            off.push(0);
+            for i in 0..n {
+                push_key(&mut bytes, listing.name_bytes(i));
+                off.push(bytes.len() as u32);
+            }
+            return Self { bytes, off };
+        }
+        // Build per-chunk arenas in parallel directly over chunk indices (no `(0..n).collect()`).
+        let num_chunks = n.div_ceil(CHUNK);
+        let parts: Vec<(Vec<u8>, Vec<u32>)> = (0..num_chunks)
+            .into_par_iter()
+            .map(|c| {
+                let start = c * CHUNK;
+                let end = (start + CHUNK).min(n);
+                let len = end - start;
+                let mut bytes = Vec::with_capacity(len * 20);
+                let mut ends = Vec::with_capacity(len);
+                for i in start..end {
                     push_key(&mut bytes, listing.name_bytes(i));
                     ends.push(bytes.len() as u32);
                 }
@@ -96,10 +111,66 @@ impl NameKeys {
 
 /// Append the natural sort key for `name` to `out`.
 ///
-/// Letters are casefolded (ASCII fast path; full Unicode lowercase for non-ASCII UTF-8).
-/// A run of digits becomes `0x1F, len, digits…` with leading zeros stripped, so shorter
-/// numbers sort first and runs sort before letters.
+/// Letters are casefolded (runtime-dispatched AVX2 fast path for ASCII non-digit runs;
+/// full Unicode lowercase for non-ASCII UTF-8). A run of digits becomes `0x1F, len, digits…`
+/// with leading zeros stripped, so shorter numbers sort first and runs sort before letters.
 pub fn push_key(out: &mut Vec<u8>, name: &[u8]) {
+    #[cfg(target_arch = "x86_64")]
+    if name.len() >= 16 && crate::hw::simd_level() >= crate::hw::SimdLevel::Avx2 {
+        // SAFETY: `simd_level() >= Avx2` checked at runtime.
+        if unsafe { try_push_ascii_nodigit_avx2(out, name) } {
+            return;
+        }
+    }
+    push_key_scalar(out, name);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn try_push_ascii_nodigit_avx2(out: &mut Vec<u8>, name: &[u8]) -> bool {
+    use std::arch::x86_64::*;
+    let n = name.len();
+    // Quick scan: if any byte is non-ASCII (>= 0x80) or an ASCII digit ('0'..='9'), fall back.
+    let mut i = 0;
+    let v_zero = _mm256_set1_epi8(b'0' as i8);
+    let v_nine = _mm256_set1_epi8(b'9' as i8);
+    let v_a = _mm256_set1_epi8(b'A' as i8);
+    let v_z = _mm256_set1_epi8(b'Z' as i8);
+    let v_case = _mm256_set1_epi8(0x20);
+    let orig_len = out.len();
+    out.reserve(n);
+    while i + 32 <= n {
+        let v = unsafe { _mm256_loadu_si256(name.as_ptr().add(i).cast()) };
+        if _mm256_movemask_epi8(v) != 0 {
+            out.truncate(orig_len);
+            return false;
+        }
+        let ge0 = _mm256_cmpgt_epi8(v, _mm256_sub_epi8(v_zero, _mm256_set1_epi8(1)));
+        let le9 = _mm256_cmpgt_epi8(_mm256_add_epi8(v_nine, _mm256_set1_epi8(1)), v);
+        if _mm256_movemask_epi8(_mm256_and_si256(ge0, le9)) != 0 {
+            out.truncate(orig_len);
+            return false;
+        }
+        let ge_a = _mm256_cmpgt_epi8(v, _mm256_sub_epi8(v_a, _mm256_set1_epi8(1)));
+        let le_z = _mm256_cmpgt_epi8(_mm256_add_epi8(v_z, _mm256_set1_epi8(1)), v);
+        let is_upper = _mm256_and_si256(ge_a, le_z);
+        let lowered = _mm256_or_si256(v, _mm256_and_si256(is_upper, v_case));
+        let mut tmp = [0u8; 32];
+        unsafe { _mm256_storeu_si256(tmp.as_mut_ptr().cast(), lowered) };
+        out.extend_from_slice(&tmp);
+        i += 32;
+    }
+    for &b in &name[i..] {
+        if !b.is_ascii() || b.is_ascii_digit() {
+            out.truncate(orig_len);
+            return false;
+        }
+        out.push(b.to_ascii_lowercase());
+    }
+    true
+}
+
+fn push_key_scalar(out: &mut Vec<u8>, name: &[u8]) {
     let mut i = 0;
     while i < name.len() {
         let b = name[i];
@@ -152,48 +223,120 @@ fn utf8_len(b: u8) -> usize {
 /// Order of entries under `spec`, optionally skipping hidden files (and tombstones).
 pub fn order(listing: &Listing, keys: &NameKeys, spec: SortSpec, show_hidden: bool) -> Vec<u32> {
     let visible = |i: usize| !listing.is_deleted(i) && (show_hidden || !listing.is_hidden(i));
-    let parallel = listing.len() >= PARALLEL_SORT_MIN;
     if spec.by == SortBy::Name {
-        // Fast path: sort (group, prefix, index) triples; full keys only break prefix ties.
-        let mut v: Vec<(u64, u32)> = (0..listing.len())
-            .filter(|&i| visible(i))
-            .map(|i| {
-                let group = u64::from(spec.folders_first && !listing.is_folderish(i));
-                (group << 63 | keys.prefix(i) >> 1, i as u32)
-            })
-            .collect();
-        let cmp = |a: &(u64, u32), b: &(u64, u32)| {
-            a.0.cmp(&b.0).then_with(|| {
-                let (x, y) = (a.1 as usize, b.1 as usize);
-                keys.get(x).cmp(keys.get(y)).then_with(|| listing.name_bytes(x).cmp(listing.name_bytes(y)))
-            })
-        };
-        if parallel {
-            v.par_sort_unstable_by(cmp)
-        } else {
-            v.sort_unstable_by(cmp)
-        }
-        let mut out: Vec<u32> = v.into_iter().map(|(_, i)| i).collect();
-        if spec.descending {
-            // Keep folders first when reversing the name order.
-            let split = if spec.folders_first {
-                out.iter().position(|&i| !listing.is_folderish(i as usize)).unwrap_or(out.len())
+        // Partition `[folders | files]` up front so every item keeps the full 64-bit name
+        // prefix (no `>> 1` LSB truncation) and descending needs no post-sort scan.
+        let mut folders: Vec<(u64, u32)> = Vec::new();
+        let mut files: Vec<(u64, u32)> = Vec::with_capacity(listing.len());
+        for i in 0..listing.len() {
+            if !visible(i) {
+                continue;
+            }
+            let pair = (keys.prefix(i), i as u32);
+            if spec.folders_first && listing.is_folderish(i) {
+                folders.push(pair);
             } else {
-                out.len()
-            };
-            out[..split].reverse();
-            out[split..].reverse();
+                files.push(pair);
+            }
         }
+        let sort_part = |v: &mut Vec<(u64, u32)>| {
+            let cmp = |a: &(u64, u32), b: &(u64, u32)| {
+                let ord = a.0.cmp(&b.0).then_with(|| {
+                    let (x, y) = (a.1 as usize, b.1 as usize);
+                    keys.get(x).cmp(keys.get(y)).then_with(|| listing.name_bytes(x).cmp(listing.name_bytes(y)))
+                });
+                if spec.descending { ord.reverse() } else { ord }
+            };
+            if v.len() >= PARALLEL_SORT_MIN {
+                v.par_sort_unstable_by(cmp);
+            } else {
+                v.sort_unstable_by(cmp);
+            }
+        };
+        sort_part(&mut folders);
+        sort_part(&mut files);
+        let mut out = Vec::with_capacity(folders.len() + files.len());
+        out.extend(folders.into_iter().map(|(_, i)| i));
+        out.extend(files.into_iter().map(|(_, i)| i));
         return out;
     }
-    let mut idx: Vec<u32> = (0..listing.len() as u32).filter(|&i| visible(i as usize)).collect();
-    let cmp = |a: &u32, b: &u32| compare(listing, keys, spec, *a as usize, *b as usize);
-    if parallel {
-        idx.par_sort_unstable_by(cmp)
-    } else {
-        idx.sort_unstable_by(cmp)
+    // Cache-local packed `(primary_u64, idx)` fast path for Size, Modified, and Kind:
+    // eliminates random SoA cache misses during comparisons and fixes Kind case-sensitivity.
+    let mut folders: Vec<(u64, u32)> = Vec::new();
+    let mut files: Vec<(u64, u32)> = Vec::with_capacity(listing.len());
+    for i in 0..listing.len() {
+        if !visible(i) {
+            continue;
+        }
+        let dir = listing.is_folderish(i);
+        let key = match spec.by {
+            SortBy::Name => keys.prefix(i),
+            SortBy::Size => {
+                if spec.folders_first && dir {
+                    keys.prefix(i)
+                } else if dir {
+                    0
+                } else {
+                    listing.size[i]
+                }
+            }
+            SortBy::Modified => (listing.mtime[i] as u64) ^ (1u64 << 63),
+            SortBy::Kind => ext_prefix(listing.name_bytes(i)),
+        };
+        if spec.folders_first && dir {
+            folders.push((key, i as u32));
+        } else {
+            files.push((key, i as u32));
+        }
     }
-    idx
+    let sort_folders_as_name = spec.by == SortBy::Size && spec.folders_first;
+    let sort_vec = |v: &mut Vec<(u64, u32)>, as_name: bool| {
+        let cmp = |a: &(u64, u32), b: &(u64, u32)| {
+            let (x, y) = (a.1 as usize, b.1 as usize);
+            if as_name {
+                return a.0.cmp(&b.0).then_with(|| keys.get(x).cmp(keys.get(y)).then_with(|| listing.name_bytes(x).cmp(listing.name_bytes(y))));
+            }
+            let ord = a.0.cmp(&b.0).then_with(|| {
+                let primary_tie = if spec.by == SortBy::Kind {
+                    cmp_ext_ci(extension(listing.name_bytes(x)), extension(listing.name_bytes(y)))
+                } else {
+                    Ordering::Equal
+                };
+                primary_tie.then_with(|| keys.get(x).cmp(keys.get(y))).then_with(|| listing.name_bytes(x).cmp(listing.name_bytes(y)))
+            });
+            if spec.descending { ord.reverse() } else { ord }
+        };
+        if v.len() >= PARALLEL_SORT_MIN {
+            v.par_sort_unstable_by(cmp);
+        } else {
+            v.sort_unstable_by(cmp);
+        }
+    };
+    sort_vec(&mut folders, sort_folders_as_name);
+    sort_vec(&mut files, false);
+    let mut out = Vec::with_capacity(folders.len() + files.len());
+    out.extend(folders.into_iter().map(|(_, i)| i));
+    out.extend(files.into_iter().map(|(_, i)| i));
+    out
+}
+
+fn ext_prefix(name: &[u8]) -> u64 {
+    let ext = extension(name);
+    let mut buf = [0u8; 8];
+    for (dst, &b) in buf.iter_mut().zip(ext.iter()) {
+        *dst = b.to_ascii_lowercase();
+    }
+    u64::from_be_bytes(buf)
+}
+
+fn cmp_ext_ci(a: &[u8], b: &[u8]) -> Ordering {
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        let o = x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase());
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    a.len().cmp(&b.len())
 }
 
 /// Compare two entries under `spec` (used for incremental binary insertion into `order`).
@@ -231,7 +374,7 @@ fn compare(l: &Listing, keys: &NameKeys, spec: SortSpec, a: usize, b: usize) -> 
         SortBy::Name => Ordering::Equal,
         SortBy::Size => size(a, dir_a).cmp(&size(b, dir_b)),
         SortBy::Modified => l.mtime[a].cmp(&l.mtime[b]),
-        SortBy::Kind => extension(l.name_bytes(a)).cmp(extension(l.name_bytes(b))),
+        SortBy::Kind => cmp_ext_ci(extension(l.name_bytes(a)), extension(l.name_bytes(b))),
     };
     let ord = primary.then_with(|| keys.get(a).cmp(keys.get(b))).then_with(|| l.name_bytes(a).cmp(l.name_bytes(b)));
     if spec.descending { ord.reverse() } else { ord }

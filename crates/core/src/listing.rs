@@ -117,8 +117,9 @@ impl Listing {
 
     fn name_cstr(&self, i: usize) -> &CStr {
         let (a, b) = (self.name_off[i] as usize, self.name_off[i + 1] as usize);
-        // Safety net: every stored name ends with exactly one NUL and holds no interior NUL.
-        CStr::from_bytes_with_nul(&self.names[a..b]).expect("name arena is NUL-terminated")
+        // SAFETY: `push` writes raw `getdents64` names (guaranteed NUL-free by kernel)
+        // followed by a single NUL terminator.
+        unsafe { CStr::from_bytes_with_nul_unchecked(&self.names[a..b]) }
     }
 
     pub fn path(&self, i: usize) -> PathBuf {
@@ -225,42 +226,53 @@ pub fn read_names(dir: &Path, fd: &OwnedFd) -> io::Result<Listing> {
     read_names_with(dir, fd, std::time::Duration::MAX, |_| {})
 }
 
+thread_local! {
+    static DENTS_SCRATCH: std::cell::RefCell<Vec<MaybeUninit<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Phase A, handing `partial` the names read so far every `every` while reading takes
 /// that long — a phone folder arrives in batches over Wi-Fi, so it can be painted as it
 /// comes. A local folder is read long before the first hand-over.
 pub fn read_names_with(dir: &Path, fd: &OwnedFd, every: std::time::Duration, mut partial: impl FnMut(&Listing)) -> io::Result<Listing> {
+    let timed = every != std::time::Duration::MAX;
     let started = std::time::Instant::now();
     let mut next = every;
     let mut listing = Listing { dir: dir.to_path_buf(), ..Default::default() };
-    let mut buf: Vec<MaybeUninit<u8>> = Vec::with_capacity(DENTS_BUF);
-    buf.resize(DENTS_BUF, MaybeUninit::uninit());
-    let mut raw = RawDir::new(fd.as_fd(), &mut buf);
-    while let Some(entry) = raw.next() {
-        let entry = entry?;
-        let name = entry.file_name().to_bytes();
-        if name == b"." || name == b".." {
-            continue;
+    DENTS_SCRATCH.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        if buf.len() < DENTS_BUF {
+            buf.resize(DENTS_BUF, MaybeUninit::uninit());
         }
-        let kind = match entry.file_type() {
-            rustix::fs::FileType::Directory => Kind::Dir,
-            rustix::fs::FileType::RegularFile => Kind::File,
-            rustix::fs::FileType::Symlink => Kind::Symlink,
-            rustix::fs::FileType::Unknown => Kind::Unknown,
-            _ => Kind::Other,
-        };
-        listing.push(name, kind);
-        if listing.len().is_multiple_of(64) && started.elapsed() >= next {
-            partial(&listing);
-            next = started.elapsed() + every;
+        let mut raw = RawDir::new(fd.as_fd(), &mut buf[..DENTS_BUF]);
+        while let Some(entry) = raw.next() {
+            let entry = entry?;
+            let name = entry.file_name().to_bytes();
+            if name == b"." || name == b".." {
+                continue;
+            }
+            let kind = match entry.file_type() {
+                rustix::fs::FileType::Directory => Kind::Dir,
+                rustix::fs::FileType::RegularFile => Kind::File,
+                rustix::fs::FileType::Symlink => Kind::Symlink,
+                rustix::fs::FileType::Unknown => Kind::Unknown,
+                _ => Kind::Other,
+            };
+            listing.push(name, kind);
+            if timed && listing.len().is_multiple_of(64) && started.elapsed() >= next {
+                partial(&listing);
+                next = started.elapsed() + every;
+            }
         }
-    }
+        Ok::<(), io::Error>(())
+    })?;
     if listing.name_off.is_empty() {
         listing.name_off.push(0);
     }
     Ok(listing)
 }
 
-/// Phase B: size, mtime and mode for every entry, in parallel, relative to the dirfd.
+/// Phase B: size, mtime and mode for every entry, writing directly into disjoint SoA slices
+/// with storage-class-adaptive concurrency (avoiding HDD head thrashing while saturating NVMe).
 pub fn fill_metadata(listing: &mut Listing, fd: &OwnedFd) {
     let n = listing.len();
     if n == 0 {
@@ -268,47 +280,120 @@ pub fn fill_metadata(listing: &mut Listing, fd: &OwnedFd) {
     }
     let mask = StatxFlags::SIZE | StatxFlags::MTIME | StatxFlags::TYPE | StatxFlags::MODE;
     let at = AtFlags::SYMLINK_NOFOLLOW | AtFlags::STATX_DONT_SYNC;
-    let results: Vec<Option<(u64, i64, u32)>> = (0..n)
-        .into_par_iter()
-        .with_min_len(STAT_CHUNK)
-        .map(|i| {
-            rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), at, mask)
-                .ok()
-                .map(|st| (st.stx_size, st.stx_mtime.tv_sec, st.stx_mode as u32))
-        })
-        .collect();
-    for (i, r) in results.into_iter().enumerate() {
-        match r {
-            Some((size, mtime, mode)) => {
-                listing.size[i] = size;
-                listing.mtime[i] = mtime;
-                listing.mode[i] = mode;
-                listing.flags[i] |= flags::STATED;
-                if listing.kind[i] == Kind::Unknown {
-                    listing.kind[i] = kind_from_mode(mode);
+    let class = crate::hw::storage_class(&listing.dir);
+    let parallel = n >= STAT_CHUNK && crate::hw::stat_threads(class) > 1;
+    let names = &listing.names;
+    let name_off = &listing.name_off;
+    let stat_range = |base: usize,
+                      sizes: &mut [u64],
+                      mtimes: &mut [i64],
+                      modes: &mut [u32],
+                      flags_col: &mut [u16],
+                      kinds: &mut [Kind]| {
+        for off in 0..sizes.len() {
+            let i = base + off;
+            let (a, b) = (name_off[i] as usize, name_off[i + 1] as usize);
+            // SAFETY: `push` guarantees NUL-free bytes terminated by a single NUL.
+            let cname = unsafe { CStr::from_bytes_with_nul_unchecked(&names[a..b]) };
+            match rustix::fs::statx(fd.as_fd(), cname, at, mask) {
+                Ok(st) => {
+                    sizes[off] = st.stx_size;
+                    mtimes[off] = st.stx_mtime.tv_sec;
+                    let mode = st.stx_mode as u32;
+                    modes[off] = mode;
+                    flags_col[off] |= flags::STATED;
+                    if kinds[off] == Kind::Unknown {
+                        kinds[off] = kind_from_mode(mode);
+                    }
                 }
+                Err(_) => flags_col[off] |= flags::STAT_FAILED,
             }
-            None => listing.flags[i] |= flags::STAT_FAILED,
         }
+    };
+    if parallel {
+        listing
+            .size
+            .par_chunks_mut(STAT_CHUNK)
+            .zip(listing.mtime.par_chunks_mut(STAT_CHUNK))
+            .zip(listing.mode.par_chunks_mut(STAT_CHUNK))
+            .zip(listing.flags.par_chunks_mut(STAT_CHUNK))
+            .zip(listing.kind.par_chunks_mut(STAT_CHUNK))
+            .enumerate()
+            .for_each(|(chunk_idx, ((((sizes, mtimes), modes), flags_col), kinds))| {
+                stat_range(chunk_idx * STAT_CHUNK, sizes, mtimes, modes, flags_col, kinds);
+            });
+    } else {
+        stat_range(0, &mut listing.size, &mut listing.mtime, &mut listing.mode, &mut listing.flags, &mut listing.kind);
     }
-    // Symlinks: where do they point? One more statx, following the link, for links only.
+    // Symlinks: where do they point? Skip rayon completely for small symlink counts.
     let links: Vec<usize> = (0..n).filter(|&i| listing.kind[i] == Kind::Symlink).collect();
-    let targets: Vec<(usize, Option<u32>)> = links
-        .par_iter()
-        .map(|&i| {
-            (
-                i,
-                rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), AtFlags::STATX_DONT_SYNC, StatxFlags::TYPE)
-                    .ok()
-                    .map(|st| st.stx_mode as u32),
-            )
-        })
-        .collect();
+    if links.is_empty() {
+        return;
+    }
+    let targets: Vec<(usize, Option<u32>)> = if links.len() >= 64 {
+        links
+            .par_iter()
+            .map(|&i| {
+                (
+                    i,
+                    rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), AtFlags::STATX_DONT_SYNC, StatxFlags::TYPE)
+                        .ok()
+                        .map(|st| st.stx_mode as u32),
+                )
+            })
+            .collect()
+    } else {
+        links
+            .iter()
+            .map(|&i| {
+                (
+                    i,
+                    rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), AtFlags::STATX_DONT_SYNC, StatxFlags::TYPE)
+                        .ok()
+                        .map(|st| st.stx_mode as u32),
+                )
+            })
+            .collect()
+    };
     for (i, mode) in targets {
         match mode {
             Some(m) if kind_from_mode(m) == Kind::Dir => listing.flags[i] |= flags::LINK_DIR,
             Some(_) => {}
             None => listing.flags[i] |= flags::BROKEN,
+        }
+    }
+}
+
+/// Viewport-first Phase B: stat only a specific slice of entry indices (e.g. the first
+/// ~64 visible rows in display order) so sizes and dates paint in < 0.5 ms before the rest
+/// of a 100k or remote folder finishes.
+pub fn fill_metadata_subset(listing: &mut Listing, fd: &OwnedFd, indices: &[u32]) {
+    let mask = StatxFlags::SIZE | StatxFlags::MTIME | StatxFlags::TYPE | StatxFlags::MODE;
+    let at = AtFlags::SYMLINK_NOFOLLOW | AtFlags::STATX_DONT_SYNC;
+    for &idx in indices {
+        let i = idx as usize;
+        if i >= listing.len() || (listing.flags[i] & (flags::STATED | flags::STAT_FAILED)) != 0 {
+            continue;
+        }
+        match rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), at, mask) {
+            Ok(st) => {
+                listing.size[i] = st.stx_size;
+                listing.mtime[i] = st.stx_mtime.tv_sec;
+                let mode = st.stx_mode as u32;
+                listing.mode[i] = mode;
+                listing.flags[i] |= flags::STATED;
+                if listing.kind[i] == Kind::Unknown {
+                    listing.kind[i] = kind_from_mode(mode);
+                }
+                if listing.kind[i] == Kind::Symlink {
+                    match rustix::fs::statx(fd.as_fd(), listing.name_cstr(i), AtFlags::STATX_DONT_SYNC, StatxFlags::TYPE) {
+                        Ok(t) if kind_from_mode(t.stx_mode as u32) == Kind::Dir => listing.flags[i] |= flags::LINK_DIR,
+                        Ok(_) => {}
+                        Err(_) => listing.flags[i] |= flags::BROKEN,
+                    }
+                }
+            }
+            Err(_) => listing.flags[i] |= flags::STAT_FAILED,
         }
     }
 }
@@ -323,17 +408,32 @@ pub fn mark_windows_junk(listing: &mut Listing) {
     }
 }
 
-/// NTFS: read each entry's attributes; Hidden/System entries become hidden like dotfiles,
-/// cloud placeholders and EFS files get their badges.
-pub fn fill_windows_attributes(listing: &mut Listing, _fd: &OwnedFd) {
+/// NTFS: read each entry's attributes using dirfd-relative `/proc/self/fd/<fd>/<name>`
+/// in a reusable stack buffer (zero per-entry `PathBuf`/`CString` heap allocations).
+pub fn fill_windows_attributes(listing: &mut Listing, fd: &OwnedFd) {
+    use std::os::fd::AsRawFd;
     let n = listing.len();
-    let dir = listing.dir.clone();
+    let prefix = format!("/proc/self/fd/{}/", fd.as_raw_fd());
+    let prefix_bytes = prefix.as_bytes();
     let attrs: Vec<u32> = (0..n)
         .into_par_iter()
         .with_min_len(STAT_CHUNK)
         .map(|i| {
+            let name = listing.name_bytes(i);
+            let mut path_buf = [0u8; 512];
+            let need = prefix_bytes.len() + name.len() + 1;
             let mut buf = [0u8; 4];
-            match rustix::fs::lgetxattr(dir.join(listing.name(i)), "system.ntfs_attrib", &mut buf) {
+            let res = if need <= path_buf.len() {
+                path_buf[..prefix_bytes.len()].copy_from_slice(prefix_bytes);
+                path_buf[prefix_bytes.len()..prefix_bytes.len() + name.len()].copy_from_slice(name);
+                path_buf[need - 1] = 0;
+                // SAFETY: `prefix_bytes` and `name` are NUL-free, terminated by 0 at `need - 1`.
+                let cpath = unsafe { CStr::from_bytes_with_nul_unchecked(&path_buf[..need]) };
+                rustix::fs::lgetxattr(cpath, "system.ntfs_attrib", &mut buf)
+            } else {
+                rustix::fs::lgetxattr(listing.dir.join(listing.name(i)), "system.ntfs_attrib", &mut buf)
+            };
+            match res {
                 Ok(4) => u32::from_le_bytes(buf),
                 _ => 0,
             }

@@ -47,13 +47,22 @@ struct Agent {
 }
 
 fn user_name(uid: u32) -> Option<String> {
-    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
-    passwd.lines().find_map(|l| {
-        let mut f = l.split(':');
-        let name = f.next()?;
-        let _ = f.next();
-        (f.next()?.parse::<u32>().ok()? == uid).then(|| name.to_string())
-    })
+    static PASSWD: std::sync::OnceLock<HashMap<u32, String>> = std::sync::OnceLock::new();
+    let table = PASSWD.get_or_init(|| {
+        let mut map = HashMap::new();
+        if let Ok(passwd) = std::fs::read_to_string("/etc/passwd") {
+            for l in passwd.lines() {
+                let mut f = l.split(':');
+                if let (Some(name), Some(_), Some(id)) = (f.next(), f.next(), f.next())
+                    && let Ok(u) = id.parse::<u32>()
+                {
+                    map.entry(u).or_insert_with(|| name.to_string());
+                }
+            }
+        }
+        map
+    });
+    table.get(&uid).cloned()
 }
 
 fn identity_uid(id: &(String, HashMap<String, OwnedValue>)) -> Option<u32> {

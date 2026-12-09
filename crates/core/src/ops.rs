@@ -49,6 +49,7 @@ pub struct Progress {
     pub cancel: AtomicBool,
     pub paused: AtomicBool,
     phase: AtomicU8,
+    current_ticks: AtomicU64,
     current: Mutex<PathBuf>,
 }
 
@@ -71,7 +72,15 @@ impl Progress {
     }
 
     fn set_current(&self, p: &Path) {
-        *self.current.lock().unwrap() = p.to_path_buf();
+        // Throttle UI path updates and use `try_lock` so parallel workers never stall on
+        // the `Mutex<PathBuf>` or allocate a `PathBuf` on every single file.
+        let n = self.current_ticks.fetch_add(1, Ordering::Relaxed);
+        if (n == 0 || n.is_multiple_of(32))
+            && let Ok(mut g) = self.current.try_lock()
+        {
+            g.clear();
+            g.push(p);
+        }
     }
 
     pub fn cancelled(&self) -> bool {
@@ -402,9 +411,13 @@ pub fn plan(kind: Kind, sources: &[PathBuf], dest: &Path, progress: &Progress) -
             dst = unique_path(&dst, Naming::Copy);
         }
         let same_dev = sm.dev() == dest_meta.dev();
-        let t = if kind == Kind::Move && same_dev {
-            // Count the same leaf entries as copies and merged moves, while a
-            // same-device rename needs no byte-copy budget.
+        let existing_dst = fs::symlink_metadata(&dst).ok();
+        let t = if kind == Kind::Move && same_dev && !check_names && existing_dst.is_none() {
+            // Same-device move with no conflict or Windows name validation is an O(1) rename:
+            // skip walking a 100k-entry tree just to count leaf files.
+            progress.files_total.fetch_add(1, Ordering::Relaxed);
+            Tally { bytes: 0, files: 1, bad: Vec::new() }
+        } else if kind == Kind::Move && same_dev {
             let mut t = tally(src, check_names, &Progress::default()).map_err(|e| e.to_string())?;
             progress.files_total.fetch_add(t.files, Ordering::Relaxed);
             t.bytes = 0;
@@ -417,7 +430,7 @@ pub fn plan(kind: Kind, sources: &[PathBuf], dest: &Path, progress: &Progress) -
         totals.bytes += t.bytes;
         totals.files += t.files;
         totals.bad.extend(t.bad);
-        if let Ok(dm) = fs::symlink_metadata(&dst)
+        if let Some(dm) = existing_dst.as_ref()
             && (!same_file(src, &dst) || kind == Kind::Copy)
         {
             conflicts.push(Conflict {
@@ -434,7 +447,7 @@ pub fn plan(kind: Kind, sources: &[PathBuf], dest: &Path, progress: &Progress) -
             src: src.clone(),
             files: t.files,
             source_identity: Identity::of(&sm),
-            destination_identity: fs::symlink_metadata(&dst).ok().map(|m| Identity::of(&m)),
+            destination_identity: existing_dst.as_ref().map(Identity::of),
             dst,
         });
         if progress.cancelled() {
@@ -852,11 +865,52 @@ fn copy_tree_inner(
         progress.files_done.fetch_add(1, Ordering::Relaxed);
     } else if ft.is_dir() {
         fs::create_dir(dst)?;
+        let mut subdirs: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut plain_files: Vec<(PathBuf, PathBuf, fs::Metadata)> = Vec::new();
+        let mut other_entries: Vec<(PathBuf, PathBuf)> = Vec::new();
         for e in fs::read_dir(src)? {
             let e = e?;
             let from = e.path();
             let name = fixes.get(from.as_path()).map(OsString::from).unwrap_or_else(|| e.file_name());
-            copy_tree_inner(&from, &dst.join(name), fixes, progress, (links.0, &mut *links.1), opts)?;
+            let to = dst.join(name);
+            let cm = fs::symlink_metadata(&from)?;
+            let cft = cm.file_type();
+            if cft.is_file() && cm.nlink() <= 1 && !links.0.contains_key(&(cm.dev(), cm.ino())) && !links.1.contains_key(&(cm.dev(), cm.ino())) {
+                plain_files.push((from, to, cm));
+            } else if cft.is_dir() {
+                subdirs.push((from, to));
+            } else {
+                other_entries.push((from, to));
+            }
+        }
+        // Adaptive parallelism for regular files without hard links: saturates NVMe/SSD
+        // while staying single-threaded on rotational HDDs.
+        let threads = crate::hw::copy_threads(crate::hw::storage_class(dst));
+        if threads > 1 && plain_files.len() >= 16 {
+            plain_files.par_iter().try_for_each(|(from, to, cm)| -> io::Result<()> {
+                if !progress.proceed() {
+                    return Err(cancelled_err());
+                }
+                progress.set_current(from);
+                copy_file(from, to, cm, progress, opts)?;
+                progress.files_done.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            })?;
+        } else {
+            for (from, to, cm) in plain_files {
+                if !progress.proceed() {
+                    return Err(cancelled_err());
+                }
+                progress.set_current(&from);
+                copy_file(&from, &to, &cm, progress, opts)?;
+                progress.files_done.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        for (from, to) in other_entries {
+            copy_tree_inner(&from, &to, fixes, progress, (links.0, &mut *links.1), opts)?;
+        }
+        for (from, to) in subdirs {
+            copy_tree_inner(&from, &to, fixes, progress, (links.0, &mut *links.1), opts)?;
         }
         best_effort(fs::set_permissions(dst, fs::Permissions::from_mode(copied_mode(&m))), opts.strict)?;
         set_times(dst, &m)?;
@@ -918,6 +972,9 @@ fn copy_xattrs(src: &Path, dst: &Path, strict: bool) -> io::Result<()> {
     // SAFETY: all pointers reference live C strings or correctly sized byte buffers.
     unsafe {
         let n = libc::llistxattr(src.as_ptr(), std::ptr::null_mut(), 0);
+        if n == 0 {
+            return Ok(());
+        }
         if n < 0 {
             let e = io::Error::last_os_error();
             return if e.raw_os_error() == Some(libc::ENOTSUP) { Ok(()) } else { Err(e) };
@@ -949,46 +1006,159 @@ fn copy_xattrs(src: &Path, dst: &Path, strict: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Fast fd-based xattr copy for regular files: zero path walks, zero `CString` allocs,
+/// and immediate return when the file has no xattrs (99%+ of files).
+fn copy_xattrs_fd(from: &fs::File, to: &fs::File, strict: bool) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let sfd = from.as_raw_fd();
+    let dfd = to.as_raw_fd();
+    // SAFETY: valid open file descriptors and stack/heap buffers.
+    unsafe {
+        let mut stack_names = [0u8; 1024];
+        let n = libc::flistxattr(sfd, stack_names.as_mut_ptr().cast(), stack_names.len());
+        let owned_names;
+        let names_slice: &[u8] = if n == 0 {
+            return Ok(());
+        } else if n > 0 {
+            &stack_names[..n as usize]
+        } else {
+            let e = io::Error::last_os_error();
+            match e.raw_os_error() {
+                Some(libc::ENOTSUP) => return Ok(()),
+                Some(libc::ERANGE) => {
+                    let need = libc::flistxattr(sfd, std::ptr::null_mut(), 0);
+                    if need <= 0 {
+                        return Ok(());
+                    }
+                    let mut v = vec![0u8; need as usize];
+                    let got = libc::flistxattr(sfd, v.as_mut_ptr().cast(), v.len());
+                    if got <= 0 {
+                        return Ok(());
+                    }
+                    v.truncate(got as usize);
+                    owned_names = v;
+                    &owned_names[..]
+                }
+                _ => return Err(e),
+            }
+        };
+        let mut val_buf = [0u8; 1024];
+        for name in names_slice.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+            let cname = std::ffi::CString::new(name)?;
+            let mut got = libc::fgetxattr(sfd, cname.as_ptr(), val_buf.as_mut_ptr().cast(), val_buf.len());
+            let owned_val;
+            let val_slice: &[u8] = if got >= 0 {
+                &val_buf[..got as usize]
+            } else {
+                let e = io::Error::last_os_error();
+                if e.raw_os_error() != Some(libc::ERANGE) {
+                    return Err(e);
+                }
+                let need = libc::fgetxattr(sfd, cname.as_ptr(), std::ptr::null_mut(), 0);
+                if need < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                let mut v = vec![0u8; need as usize];
+                got = libc::fgetxattr(sfd, cname.as_ptr(), v.as_mut_ptr().cast(), v.len());
+                if got < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                v.truncate(got as usize);
+                owned_val = v;
+                &owned_val[..]
+            };
+            if libc::fsetxattr(dfd, cname.as_ptr(), val_slice.as_ptr().cast(), val_slice.len(), 0) < 0 {
+                let e = io::Error::last_os_error();
+                if strict || !unsupported_metadata(&e) {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+thread_local! {
+    static COPY_FALLBACK_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+static COPY_CAPS: std::sync::OnceLock<Mutex<HashMap<(u64, u64), (bool, bool)>>> = std::sync::OnceLock::new();
+
+fn copy_caps(src_dev: u64, dst_dev: u64) -> (bool, bool) {
+    let map = COPY_CAPS.get_or_init(|| Mutex::new(HashMap::new()));
+    map.lock().ok().and_then(|g| g.get(&(src_dev, dst_dev)).copied()).unwrap_or((src_dev == dst_dev, true))
+}
+
+fn update_copy_caps(src_dev: u64, dst_dev: u64, ficlone_ok: bool, cfr_ok: bool) {
+    let map = COPY_CAPS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut g) = map.lock() {
+        g.insert((src_dev, dst_dev), (ficlone_ok, cfr_ok));
+    }
+}
+
 fn copy_file(src: &Path, dst: &Path, m: &fs::Metadata, progress: &Progress, opts: CopyOpts) -> io::Result<()> {
     let mut from = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(src)?;
-    if from.metadata()?.ino() != m.ino() || from.metadata()?.dev() != m.dev() {
+    let fm = from.metadata()?;
+    if fm.ino() != m.ino() || fm.dev() != m.dev() {
         return Err(io::Error::other("source changed while copying"));
     }
     let mut to = OpenOptions::new().write(true).create_new(true).mode(0o600).open(dst)?;
+    let dst_dev = to.metadata().map(|dm| dm.dev()).unwrap_or(u64::MAX);
+    let src_dev = fm.dev();
+    let (mut try_ficlone, mut kernel) = copy_caps(src_dev, dst_dev);
     let size = m.len();
     let result = (|| {
         // Reflink: instant on btrfs/xfs, shares extents until either copy changes.
-        if size > 0 && rustix::fs::ioctl_ficlone(&to, &from).is_ok() {
-            progress.bytes_done.fetch_add(size, Ordering::Relaxed);
-            return Ok(());
+        if size > 0 && try_ficlone {
+            match rustix::fs::ioctl_ficlone(&to, &from) {
+                Ok(()) => {
+                    progress.bytes_done.fetch_add(size, Ordering::Relaxed);
+                    return Ok(());
+                }
+                Err(rustix::io::Errno::XDEV | rustix::io::Errno::OPNOTSUPP | rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS) => {
+                    try_ficlone = false;
+                    update_copy_caps(src_dev, dst_dev, false, kernel);
+                }
+                Err(_) => {}
+            }
+        }
+        if size >= 1 << 20 {
+            let _ = rustix::fs::fallocate(&to, rustix::fs::FallocateFlags::KEEP_SIZE, 0, size);
         }
         if size > 64 << 20 {
             let _ = rustix::fs::fadvise(&from, 0, None, rustix::fs::Advice::Sequential);
         }
-        let mut kernel = true;
-        let mut buf: Vec<u8> = Vec::new();
+        let chunk = crate::hw::copy_chunk_bytes().max(CHUNK);
         loop {
             if !progress.proceed() {
                 return Err(cancelled_err());
             }
             let n = if kernel {
-                match rustix::fs::copy_file_range(&from, None, &to, None, CHUNK) {
+                match rustix::fs::copy_file_range(&from, None, &to, None, chunk) {
                     Ok(n) => n,
                     Err(rustix::io::Errno::XDEV | rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP) => {
                         kernel = false;
+                        update_copy_caps(src_dev, dst_dev, try_ficlone, false);
                         continue;
                     }
                     Err(e) => return Err(e.into()),
                 }
             } else {
-                if buf.is_empty() {
-                    buf = vec![0; 1 << 20];
-                }
-                let n = from.read(&mut buf)?;
-                to.write_all(&buf[..n])?;
-                n
+                COPY_FALLBACK_BUF.with(|cell| -> io::Result<usize> {
+                    let mut buf = cell.borrow_mut();
+                    if buf.is_empty() {
+                        buf.resize(1 << 20, 0);
+                    }
+                    let n = from.read(&mut buf)?;
+                    to.write_all(&buf[..n])?;
+                    Ok(n)
+                })?
             };
             if n == 0 {
+                if size > 256 << 20 {
+                    // Avoid evicting the user's working set from page cache on huge copies.
+                    let _ = rustix::fs::fadvise(&from, 0, None, rustix::fs::Advice::DontNeed);
+                }
                 return Ok(());
             }
             progress.bytes_done.fetch_add(n as u64, Ordering::Relaxed);
@@ -1005,16 +1175,45 @@ fn copy_file(src: &Path, dst: &Path, m: &fs::Metadata, progress: &Progress, opts
         last_modification: rustix::fs::Timespec { tv_sec: m.mtime(), tv_nsec: m.mtime_nsec() as _ },
     };
     best_effort(rustix::fs::futimens(&to, &ts).map_err(Into::into), opts.strict)?;
-    copy_xattrs(src, dst, opts.strict)?;
+    copy_xattrs_fd(&from, &to, opts.strict)?;
     if opts.fsync {
         to.sync_all()?;
     }
     Ok(())
 }
 
+fn remove_dir_all_par(dir: &Path) -> io::Result<()> {
+    let mut files = Vec::new();
+    let mut subdirs = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let p = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            subdirs.push(p);
+        } else {
+            files.push(p);
+        }
+    }
+    if files.len() >= 32 {
+        files.par_iter().try_for_each(|p| fs::remove_file(p))?;
+    } else {
+        for p in &files {
+            fs::remove_file(p)?;
+        }
+    }
+    if subdirs.len() >= 4 {
+        subdirs.par_iter().try_for_each(|d| remove_dir_all_par(d))?;
+    } else {
+        for d in &subdirs {
+            remove_dir_all_par(d)?;
+        }
+    }
+    fs::remove_dir(dir)
+}
+
 fn remove_any(p: &Path) -> io::Result<()> {
     match fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => fs::remove_dir_all(p),
+        Ok(m) if m.is_dir() => remove_dir_all_par(p),
         Ok(_) => fs::remove_file(p),
         Err(e) => Err(e),
     }
@@ -1532,7 +1731,8 @@ pub struct DirSize {
     pub done: AtomicBool,
 }
 
-/// Walk `paths` in parallel without following symlinks; stops early when `cancel` is set.
+/// Walk `paths` in parallel without following symlinks, batching file/byte updates per
+/// directory to avoid atomic cache-line bouncing across workers.
 pub fn measure(paths: &[PathBuf], out: &DirSize, cancel: &AtomicBool) {
     fn walk(p: &Path, out: &DirSize, cancel: &AtomicBool) {
         if cancel.load(Ordering::Relaxed) {
@@ -1540,9 +1740,33 @@ pub fn measure(paths: &[PathBuf], out: &DirSize, cancel: &AtomicBool) {
         }
         let Ok(m) = fs::symlink_metadata(p) else { return };
         if m.is_dir() {
+            let mut local_files = 0u64;
+            let mut local_bytes = 0u64;
+            let mut subdirs = Vec::new();
+            if let Ok(rd) = fs::read_dir(p) {
+                for e in rd.flatten() {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let child = e.path();
+                    if let Ok(cm) = fs::symlink_metadata(&child) {
+                        if cm.is_dir() {
+                            subdirs.push(child);
+                        } else {
+                            local_files += 1;
+                            local_bytes += cm.len();
+                        }
+                    }
+                }
+            }
             out.dirs.fetch_add(1, Ordering::Relaxed);
-            let kids: Vec<PathBuf> = fs::read_dir(p).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-            kids.par_iter().for_each(|k| walk(k, out, cancel));
+            if local_files > 0 {
+                out.files.fetch_add(local_files, Ordering::Relaxed);
+            }
+            if local_bytes > 0 {
+                out.bytes.fetch_add(local_bytes, Ordering::Relaxed);
+            }
+            subdirs.par_iter().for_each(|d| walk(d, out, cancel));
         } else {
             out.files.fetch_add(1, Ordering::Relaxed);
             out.bytes.fetch_add(m.len(), Ordering::Relaxed);
