@@ -12,6 +12,8 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -201,22 +203,31 @@ class ActionItem(val icon: String, val label: String, val sub: String, val enabl
     }
 }
 
+@Composable private fun CallTimerBar(c: Call, ctx: Context) {
+    var now by remember(c.since) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(c.since) {
+        while (true) {
+            now = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    val secs = ((now - c.since) / 1000).coerceAtLeast(0)
+    CallBar(c.who.ifBlank { c.number.ifBlank { "Call" } }, "%02d:%02d".format(secs / 60, secs % 60), c.onLaptop) {
+        app.echoconnect.calls.Calls.usePhone(ctx)
+    }
+}
+
 @Composable fun HomeScreen(s: UiState, host: Host, openLink: () -> Unit) {
     val ctx = host.context
     host.revision
     val l = s.laptop
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(s.call != null) { while (s.call != null) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
     Column {
         AppBar("EchoConnect", actions = listOf(BarAction("qr", "Pair another laptop") { host.go("pair") }))
         ScreenBody {
             s.error?.let { Banner("Needs attention.", it, "danger") { Button("Reconnect", size = BtnSize.Sm) { Connect.start(); Connect.announce() } } }
             LaptopCard(l) { host.go("pair") }
             if (l != null && Prefs.on(ctx, "dictation")) DictateCard(l, host)
-            s.call?.let { c ->
-                val secs = ((now - c.since) / 1000).coerceAtLeast(0)
-                CallBar(c.who.ifBlank { c.number.ifBlank { "Call" } }, "%02d:%02d".format(secs / 60, secs % 60), c.onLaptop) { app.echoconnect.calls.Calls.usePhone(ctx) }
-            }
+            s.call?.let { c -> CallTimerBar(c, ctx) }
             val lan = l?.lan == true
             ActionGrid(listOf(
                 ActionItem("upload", "Send files", "Photos, PDFs, anything", lan && Prefs.on(ctx, "files")) { host.pickFiles() },
@@ -274,32 +285,62 @@ fun copyAction(host: Host, c: Clip): (() -> Unit)? =
     val auto = Prefs.clipMode(ctx) == "auto"
     val connected = s.laptop?.connected == true
     val mode = if (!auto) ClipMode.Manual else if (ClipboardSync.automaticActive) ClipMode.Auto else ClipMode.Paused
+    val clips = remember(s.clips, filter) {
+        val cutoff = System.currentTimeMillis() - 86_400_000
+        s.clips.filter { it.at >= cutoff && (filter == "all" || it.toLaptop == (filter == "to")) }
+    }
     Column {
         AppBar("Clipboard", actions = if (s.clips.isEmpty()) emptyList() else listOf(BarAction("trash", "Clear history") { Connect.clearClips(); host.snack(Snack("History cleared", icon = "check")) }))
-        ScreenBody {
-            if (!on) Banner("Clipboard is off.", "Nothing you copy crosses to the laptop, and the laptop's copies stay there.", "warning") {
-                Button("Turn on clipboard", size = BtnSize.Sm) { Prefs.set(ctx, "clipboard", true); host.refresh() }
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!on) item(key = "clip-off") {
+                Banner("Clipboard is off.", "Nothing you copy crosses to the laptop, and the laptop's copies stay there.", "warning") {
+                    Button("Turn on clipboard", size = BtnSize.Sm) { Prefs.set(ctx, "clipboard", true); host.refresh() }
+                }
             }
-            val ready = ClipboardSync.ready(ctx)
-            ClipModeCard(mode,
-                when (mode) {
-                    ClipMode.Auto -> "Copy anything on the phone and it's on the laptop."
-                    ClipMode.Manual -> "Send with Send to laptop in the text menu, the quick-settings tile, Share, or the button below."
-                    ClipMode.Paused -> when {
-                        !connected -> "Paused while the laptop is away. It picks up again when they reconnect."
-                        !ready -> "The phone restarted or a permission changed. Allow log access once to switch automatic sending back on."
-                        else -> "Paused while the screen was off. Resume to start again."
+            item(key = "clip-mode") {
+                val ready = ClipboardSync.ready(ctx)
+                ClipModeCard(mode,
+                    when (mode) {
+                        ClipMode.Auto -> "Copy anything on the phone and it's on the laptop."
+                        ClipMode.Manual -> "Send with Send to laptop in the text menu, the quick-settings tile, Share, or the button below."
+                        ClipMode.Paused -> when {
+                            !connected -> "Paused while the laptop is away. It picks up again when they reconnect."
+                            !ready -> "The phone restarted or a permission changed. Allow log access once to switch automatic sending back on."
+                            else -> "Paused while the screen was off. Resume to start again."
+                        }
+                    },
+                    when { mode == ClipMode.Manual -> "Make it automatic"; mode == ClipMode.Paused && connected -> "Resume automatic"; else -> null }) {
+                    if (mode == ClipMode.Manual || !ready) host.go("clip-setup") else { ClipboardSync.resume(ctx); host.refresh() }
+                }
+            }
+            item(key = "clip-send") {
+                Button("Send clipboard now", if (mode == ClipMode.Manual) Variant.Primary else Variant.Default, BtnSize.Lg, "send", block = true, enabled = connected && on) { sendClipboard(host) }
+            }
+            item(key = "clip-filter") {
+                Segmented(listOf("all" to "All", "to" to "To laptop", "from" to "From laptop"), filter, "Show") { filter = it }
+            }
+            if (clips.isEmpty()) {
+                item(key = "clip-empty") {
+                    ListGroup("Last 24 hours", foot = "History stays on this phone for 24 hours. Passwords from password managers are hidden and never kept.") {
+                        EmptyState(EmptyArt.Clipboard, if (s.clips.isEmpty()) "Nothing copied yet" else "Nothing this way yet", "Copy on either device and it appears here.")
                     }
-                },
-                when { mode == ClipMode.Manual -> "Make it automatic"; mode == ClipMode.Paused && connected -> "Resume automatic"; else -> null }) {
-                if (mode == ClipMode.Manual || !ready) host.go("clip-setup") else { ClipboardSync.resume(ctx); host.refresh() }
-            }
-            Button("Send clipboard now", if (mode == ClipMode.Manual) Variant.Primary else Variant.Default, BtnSize.Lg, "send", block = true, enabled = connected && on) { sendClipboard(host) }
-            Segmented(listOf("all" to "All", "to" to "To laptop", "from" to "From laptop"), filter, "Show") { filter = it }
-            val clips = s.clips.filter { System.currentTimeMillis() - it.at < 86_400_000 && (filter == "all" || it.toLaptop == (filter == "to")) }
-            ListGroup("Last 24 hours", foot = "History stays on this phone for 24 hours. Passwords from password managers are hidden and never kept.") {
-                if (clips.isEmpty()) EmptyState(EmptyArt.Clipboard, if (s.clips.isEmpty()) "Nothing copied yet" else "Nothing this way yet", "Copy on either device and it appears here.")
-                clips.forEach { c -> ClipItem(c, copyAction(host, c)) }
+                }
+            } else {
+                item(key = "clip-head") {
+                    Txt("LAST 24 HOURS", size = 11, line = 14, bold = true, color = token("ink-muted"), modifier = Modifier.padding(top = 4.dp))
+                }
+                items(clips, key = { c -> "${c.at}-${c.toLaptop}-${c.text.hashCode()}" }) { c ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(token("bg-raised")).border(1.dp, token("line"), RoundedCornerShape(4.dp))) {
+                        ClipItem(c, copyAction(host, c))
+                    }
+                }
+                item(key = "clip-foot") {
+                    Txt("History stays on this phone for 24 hours. Passwords from password managers are hidden and never kept.", muted = true, size = 12, line = 17)
+                }
             }
         }
     }
@@ -352,24 +393,55 @@ fun openUri(ctx: Context, uri: String, host: Host) {
         .onFailure { host.snack(Snack("No app on this phone opens this file", icon = "info")) }
 }
 
+private val dayFormatter = ThreadLocal.withInitial { java.text.SimpleDateFormat("EEEE d MMM", java.util.Locale.getDefault()) }
+
 fun dayLabel(at: Long): String = when {
     android.text.format.DateUtils.isToday(at) -> "Today"
     android.text.format.DateUtils.isToday(at + 86_400_000) -> "Yesterday"
-    else -> java.text.SimpleDateFormat("EEEE d MMM", java.util.Locale.getDefault()).format(java.util.Date(at))
+    else -> dayFormatter.get()!!.format(java.util.Date(at))
 }
 
 @Composable fun TransfersScreen(s: UiState, host: Host) {
     host.revision
     val foot = "Files from the laptop save to Download/EchoConnect. Files you send land in ~/Downloads/Phone on the laptop, unless EchoFiles is set to another folder."
-    val now = s.transfers.filter { (!it.finished && it.error == null) || Share.waiting().containsKey(it.id) }
-    val done = s.transfers - now.toSet()
+    val waitingMap = Share.waiting()
+    val (now, days) = remember(s.transfers, waitingMap.size) {
+        val active = s.transfers.filter { (!it.finished && it.error == null) || waitingMap.containsKey(it.id) }
+        val activeIds = active.mapTo(HashSet(active.size)) { it.id }
+        val completed = s.transfers.filter { it.id !in activeIds }
+        active to completed.groupBy { dayLabel(it.at) }.toList()
+    }
     Column {
         AppBar("Transfers", actions = listOf(BarAction("upload", "Send files", s.laptop?.lan == true && Prefs.on(host.context, "files")) { host.pickFiles() }))
-        ScreenBody {
-            if (s.transfers.isEmpty()) ListGroup(foot = foot) { EmptyState(EmptyArt.Transfers, "Nothing sent yet", "Send from Home, Share → EchoConnect, or EchoFiles on the laptop.") }
-            if (now.isNotEmpty()) ListGroup("Now", foot = if (done.isEmpty()) foot else null) { now.forEach { TransferRow(it, host) } }
-            val days = done.groupBy { dayLabel(it.at) }.toList()
-            days.forEachIndexed { i, (day, items) -> ListGroup(day, foot = if (i == days.lastIndex) foot else null) { items.forEach { TransferRow(it, host) } } }
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (s.transfers.isEmpty()) {
+                item(key = "xfer-empty") {
+                    ListGroup(foot = foot) { EmptyState(EmptyArt.Transfers, "Nothing sent yet", "Send from Home, Share → EchoConnect, or EchoFiles on the laptop.") }
+                }
+            }
+            if (now.isNotEmpty()) {
+                item(key = "xfer-now-head") { Txt("NOW", size = 11, line = 14, bold = true, color = token("ink-muted")) }
+                items(now, key = { t -> "now-${t.id}" }) { t ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(token("bg-raised")).border(1.dp, token("line"), RoundedCornerShape(4.dp))) {
+                        TransferRow(t, host)
+                    }
+                }
+            }
+            days.forEach { (day, list) ->
+                item(key = "day-$day") { Txt(day.uppercase(), size = 11, line = 14, bold = true, color = token("ink-muted"), modifier = Modifier.padding(top = 6.dp)) }
+                items(list, key = { t -> "done-${t.id}" }) { t ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(token("bg-raised")).border(1.dp, token("line"), RoundedCornerShape(4.dp))) {
+                        TransferRow(t, host)
+                    }
+                }
+            }
+            if (s.transfers.isNotEmpty()) {
+                item(key = "xfer-foot") { Txt(foot, muted = true, size = 12, line = 17, modifier = Modifier.padding(top = 4.dp)) }
+            }
         }
     }
 }
