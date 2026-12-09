@@ -369,6 +369,18 @@ pub fn copy_within(rc: &Rc, account: &str, from: &str, to: &str) -> Result<(), E
     Ok(())
 }
 
+/// Server-side copy of a whole folder inside one Drive. `operations/copyfile` takes single
+/// files only; `sync/copy` between two paths of the same remote stays on Google's side too.
+pub fn copy_dir_within(rc: &Rc, account: &str, from: &str, to: &str) -> Result<(), Error> {
+    let fs = paths::fs(account);
+    rc.call(
+        "sync/copy",
+        &json!({ "srcFs": format!("{fs}{from}"), "dstFs": format!("{fs}{to}"), "createEmptySrcDirs": true }),
+        rc::SLOW,
+    )?;
+    Ok(())
+}
+
 /// Export a Google Doc in `format` (`pdf`, `docx`, …) to a local folder.
 pub fn export(rc: &Rc, account: &str, doc_path: &str, format: &str, to_dir: &Path, to_name: &str) -> Result<(), Error> {
     let src = format!("{},export_formats={format}:", paths::remote(account));
