@@ -241,6 +241,8 @@ pub struct Command {
     pub query: String,
     pub cursor: usize,
     pub opened: Instant,
+    /// Cached results recomputed only on `OpenCommand` / `CommandQuery` (zero FS I/O in `view()`).
+    pub results: Vec<Found>,
 }
 
 #[derive(Debug, Clone)]
@@ -1133,22 +1135,24 @@ impl App {
             }
             UiMsg::OpenCommand => {
                 self.menu = None;
-                self.command = Some(Command { query: String::new(), cursor: 0, opened: Instant::now() });
+                let results = self.command_results("");
+                self.command = Some(Command { query: String::new(), cursor: 0, opened: Instant::now(), results });
                 iced::widget::operation::focus(COMMAND_ID)
             }
             UiMsg::CommandQuery(q) => {
+                let results = self.command_results(&q);
                 if let Some(c) = &mut self.command {
                     c.query = q;
                     c.cursor = 0;
+                    c.results = results;
                 }
                 Task::none()
             }
             UiMsg::CommandMove(d) => {
-                let n = self.command.as_ref().map(|c| self.command_results(&c.query).len()).unwrap_or(0);
                 if let Some(c) = &mut self.command
-                    && n > 0
+                    && !c.results.is_empty()
                 {
-                    c.cursor = (c.cursor as i32 + d).rem_euclid(n as i32) as usize;
+                    c.cursor = (c.cursor as i32 + d).rem_euclid(c.results.len() as i32) as usize;
                 }
                 Task::none()
             }
@@ -1166,8 +1170,7 @@ impl App {
             }
             UiMsg::CommandRun(i) => {
                 let Some(c) = &self.command else { return Task::none() };
-                let results = self.command_results(&c.query);
-                let Some(found) = results.get(i.unwrap_or(c.cursor)) else { return Task::none() };
+                let Some(found) = c.results.get(i.unwrap_or(c.cursor)) else { return Task::none() };
                 let msg = found.msg.clone();
                 self.command = None;
                 self.update(msg)
@@ -1372,7 +1375,7 @@ impl App {
         let edge = if danger { color(p.danger.base) } else { color(p.accent) };
         let pal = p.clone();
         let panel =
-            container(column![head, body, foot].spacing(style::SPACE_5)).width(540.0 * (0.98 + 0.02 * t)).padding(20).style(move |_| {
+            container(column![head, body, foot].spacing(style::SPACE_5)).width(540.0).padding(20).style(move |_| {
                 container::Style {
                     background: Some(Background::Color(color(pal.bg_raised))),
                     border: Border { color: edge, width: 2.0, radius: 0.0.into() },
@@ -1851,7 +1854,7 @@ impl App {
     pub(crate) fn command_layer(&self) -> Option<Element<'_, Message>> {
         let c = self.command.as_ref()?;
         let p = &self.palette;
-        let results = self.command_results(&c.query);
+        let results = &c.results;
         let field = row![
             text(">").size(16).font(style::FONT_BOLD).color(color(p.accent_ink)),
             text_input("Type a command, a folder, or a path (/ or ~)", &c.query)
