@@ -225,11 +225,31 @@ pub struct Agents {
     /// `ef phone photos` may copy photos and videos from a paired phone. Off until the
     /// user turns it on: it hands personal pictures to whatever runs `ef`.
     pub phone: bool,
+    /// `ef phone send`: allow agents to send files to a paired phone.
+    pub phone_send: bool,
+    /// `ef phone get` / `ls` / `find`: allow agents to browse and fetch arbitrary phone files.
+    pub phone_files: bool,
+    /// `ef phone clip`: allow agents to read or write the phone's shared clipboard.
+    pub phone_clipboard: bool,
+    /// `ef phone notify`: allow agents to push a notification/ping to a paired phone.
+    pub phone_notify: bool,
+    /// `ef phone capture`: allow agents to request a camera photo or document scan from the phone.
+    pub phone_capture: bool,
 }
 
 impl Default for Agents {
     fn default() -> Self {
-        Agents { cli: true, skill: false, gdrive: false, phone: false }
+        Agents {
+            cli: true,
+            skill: false,
+            gdrive: false,
+            phone: false,
+            phone_send: false,
+            phone_files: false,
+            phone_clipboard: false,
+            phone_notify: false,
+            phone_capture: false,
+        }
     }
 }
 
