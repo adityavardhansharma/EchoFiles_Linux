@@ -4,7 +4,7 @@ use crate::image::atlas::{self, Atlas};
 
 use resvg::tiny_skia;
 use resvg::usvg;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::fs;
 use std::panic;
 use std::sync::Arc;
@@ -36,11 +36,15 @@ impl Svg {
 pub struct Cache {
     svgs: FxHashMap<u64, Svg>,
     rasterized: FxHashMap<(u64, u32, u32, ColorFilter), atlas::Entry>,
-    svg_hits: FxHashSet<u64>,
-    rasterized_hits: FxHashSet<(u64, u32, u32, ColorFilter)>,
+    svg_last_used: FxHashMap<u64, u64>,
+    rasterized_last_used: FxHashMap<(u64, u32, u32, ColorFilter), u64>,
+    tick: u64,
     should_trim: bool,
     fontdb: Option<Arc<usvg::fontdb::Database>>,
 }
+
+const MAX_SVGS: usize = 192;
+const MAX_RASTERIZED: usize = 256;
 
 type ColorFilter = Option<[u8; 4]>;
 
@@ -82,9 +86,10 @@ impl Cache {
             }
         };
 
-        self.should_trim = true;
-
+        self.tick = self.tick.wrapping_add(1);
+        let _ = self.svg_last_used.insert(handle.id(), self.tick);
         let _ = self.svgs.insert(handle.id(), svg);
+        self.should_trim = self.svgs.len() > MAX_SVGS || self.rasterized.len() > MAX_RASTERIZED;
         self.svgs.get(&handle.id()).unwrap()
     }
 
@@ -115,8 +120,10 @@ impl Cache {
         // as heck. A GPU rasterizer like `pathfinder` may perform better.
         // It would be cool to be able to smooth resize the `svg` example.
         if self.rasterized.contains_key(&key) {
-            let _ = self.svg_hits.insert(id);
-            let _ = self.rasterized_hits.insert(key);
+            self.tick = self.tick.wrapping_add(1);
+            let now = self.tick;
+            let _ = self.svg_last_used.insert(id, now);
+            let _ = self.rasterized_last_used.insert(key, now);
 
             return self.rasterized.get(&key);
         }
@@ -183,10 +190,12 @@ impl Cache {
 
                 log::debug!("allocating {id} {width}x{height}");
 
-                let _ = self.svg_hits.insert(id);
-                let _ = self.rasterized_hits.insert(key);
+                self.tick = self.tick.wrapping_add(1);
+                let now = self.tick;
+                let _ = self.svg_last_used.insert(id, now);
+                let _ = self.rasterized_last_used.insert(key, now);
                 let _ = self.rasterized.insert(key, allocation);
-                self.should_trim = true;
+                self.should_trim = self.rasterized.len() > MAX_RASTERIZED || self.svgs.len() > MAX_SVGS;
 
                 self.rasterized.get(&key)
             }
@@ -194,27 +203,42 @@ impl Cache {
         }
     }
 
-    /// Load svg and upload raster data
+    /// Evict least-recently-used SVGs and rasterized entries when over budget.
     pub fn trim(&mut self, atlas: &mut Atlas) {
         if !self.should_trim {
             return;
         }
 
-        let svg_hits = &self.svg_hits;
-        let rasterized_hits = &self.rasterized_hits;
-
-        self.svgs.retain(|k, _| svg_hits.contains(k));
-        self.rasterized.retain(|k, entry| {
-            let retain = rasterized_hits.contains(k);
-
-            if !retain {
-                atlas.remove(entry);
+        if self.rasterized.len() > MAX_RASTERIZED {
+            let mut entries: Vec<_> = self
+                .rasterized
+                .keys()
+                .map(|k| (*k, self.rasterized_last_used.get(k).copied().unwrap_or(0)))
+                .collect();
+            entries.sort_unstable_by_key(|&(_, t)| t);
+            let evict = entries.len().saturating_sub(MAX_RASTERIZED);
+            for (k, _) in entries.into_iter().take(evict) {
+                if let Some(entry) = self.rasterized.remove(&k) {
+                    atlas.remove(&entry);
+                }
+                self.rasterized_last_used.remove(&k);
             }
+        }
 
-            retain
-        });
-        self.svg_hits.clear();
-        self.rasterized_hits.clear();
+        if self.svgs.len() > MAX_SVGS {
+            let mut entries: Vec<_> = self
+                .svgs
+                .keys()
+                .map(|k| (*k, self.svg_last_used.get(k).copied().unwrap_or(0)))
+                .collect();
+            entries.sort_unstable_by_key(|&(_, t)| t);
+            let evict = entries.len().saturating_sub(MAX_SVGS);
+            for (k, _) in entries.into_iter().take(evict) {
+                self.svgs.remove(&k);
+                self.svg_last_used.remove(&k);
+            }
+        }
+
         self.should_trim = false;
     }
 }
