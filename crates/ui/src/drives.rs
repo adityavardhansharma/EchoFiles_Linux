@@ -620,8 +620,8 @@ impl App {
 pub(crate) type VolumeScan = (Vec<Volume>, Vec<Option<ef_core::volume::FsInfo>>, Option<ef_core::volume::FsInfo>);
 
 pub(crate) fn read_volumes() -> Result<VolumeScan, String> {
-    let mut volumes = ef_disks::windows_volumes().map_err(|e| e.to_string())?;
-    volumes.extend(ef_disks::linux_volumes().map_err(|e| e.to_string())?);
+    let (mut volumes, linux) = ef_disks::scan_volumes().map_err(|e| e.to_string())?;
+    volumes.extend(linux);
     let fs = volumes.iter().map(|v| v.mount_points.first().and_then(|m| fs_of(Path::new(m)))).collect();
     Ok((volumes, fs, fs_of(Path::new("/"))))
 }

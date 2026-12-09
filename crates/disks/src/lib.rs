@@ -118,32 +118,52 @@ impl From<zbus::Error> for Error {
 
 type Interfaces = HashMap<String, HashMap<String, OwnedValue>>;
 
+/// Cached system D-Bus connection shared across volume scans and mount/unmount calls.
+fn system_bus() -> Result<&'static Connection, zbus::Error> {
+    static BUS: std::sync::OnceLock<Connection> = std::sync::OnceLock::new();
+    if let Some(c) = BUS.get() {
+        return Ok(c);
+    }
+    let conn = Connection::system()?;
+    let _ = BUS.set(conn);
+    Ok(BUS.get().expect("initialized bus"))
+}
+
+/// Scan Windows and Linux volumes in a single UDisks2 `GetManagedObjects` round-trip.
+pub fn scan_volumes() -> Result<(Vec<Volume>, Vec<Volume>), Error> {
+    let all = all_volumes()?;
+    let cache = letters::load();
+    let mut windows = Vec::new();
+    let mut linux = Vec::new();
+    for mut v in all {
+        if v.is_windows() {
+            v.letter = cache.letters.get(&v.part_uuid).copied();
+            v.system = cache.system.contains(&v.part_uuid);
+            windows.push(v);
+        } else if !v.is_system() && v.fs_type != "squashfs" {
+            linux.push(v);
+        }
+    }
+    windows.sort_by(|a, b| (a.letter.is_none(), a.letter, &a.device).cmp(&(b.letter.is_none(), b.letter, &b.device)));
+    linux.sort_by_cached_key(|v| (v.display_name().to_lowercase(), v.device.clone()));
+    Ok((windows, linux))
+}
+
 /// All NTFS and BitLocker volumes of at least 1 GB that udisks doesn't ask us to hide,
 /// with their drive letters when known.
 pub fn windows_volumes() -> Result<Vec<Volume>, Error> {
-    let cache = letters::load();
-    let mut out: Vec<Volume> = all_volumes()?.into_iter().filter(Volume::is_windows).collect();
-    for v in &mut out {
-        v.letter = cache.letters.get(&v.part_uuid).copied();
-        v.system = cache.system.contains(&v.part_uuid);
-    }
-    // Windows order: by drive letter, then the rest by device.
-    out.sort_by(|a, b| (a.letter.is_none(), a.letter, &a.device).cmp(&(b.letter.is_none(), b.letter, &b.device)));
-    Ok(out)
+    Ok(scan_volumes()?.0)
 }
 
 /// Linux drives: every filesystem that isn't Windows' or part of the running system
 /// (mounted at /, /boot, /home, …), plus LUKS partitions still waiting to be unlocked.
 pub fn linux_volumes() -> Result<Vec<Volume>, Error> {
-    let mut out: Vec<Volume> =
-        all_volumes()?.into_iter().filter(|v| !v.is_windows() && !v.is_system() && v.fs_type != "squashfs").collect();
-    out.sort_by_cached_key(|v| (v.display_name().to_lowercase(), v.device.clone()));
-    Ok(out)
+    Ok(scan_volumes()?.1)
 }
 
 /// Every filesystem-bearing block device udisks knows, sorted by device path.
 pub fn all_volumes() -> Result<Vec<Volume>, Error> {
-    let conn = Connection::system()?;
+    let conn = system_bus()?;
     let reply = conn.call_method(
         Some("org.freedesktop.UDisks2"),
         "/org/freedesktop/UDisks2",
@@ -337,7 +357,7 @@ fn call_mount_native(conn: &Connection, object: &str) -> Result<String, MountErr
 /// hibernation) falls back to read-only instead of failing. Reading the registry on the
 /// way records every partition's drive letter.
 pub fn mount(v: &Volume, write_system: bool) -> Result<Mounted, MountError> {
-    let conn = Connection::system().map_err(|e| MountError::Failed(e.to_string()))?;
+    let conn = system_bus().map_err(|e| MountError::Failed(e.to_string()))?;
     if !v.is_windows() {
         let mp = call_mount_native(&conn, &v.object)?;
         return Ok(Mounted { mount_point: mp, read_only: false, forced_read_only: None, system: false });
@@ -384,7 +404,7 @@ pub fn mount(v: &Volume, write_system: bool) -> Result<Mounted, MountError> {
 
 /// Remount read-write (the "Allow writing" action on C:) or read-only.
 pub fn remount(v: &Volume, read_only: bool) -> Result<Mounted, MountError> {
-    let conn = Connection::system().map_err(|e| MountError::Failed(e.to_string()))?;
+    let conn = system_bus().map_err(|e| MountError::Failed(e.to_string()))?;
     if v.is_mounted() {
         call_unmount(&conn, &v.object)?;
     }
@@ -394,7 +414,7 @@ pub fn remount(v: &Volume, read_only: bool) -> Result<Mounted, MountError> {
 
 /// Unmount; fails with udisks' reason when files are still open there.
 pub fn unmount(v: &Volume) -> Result<(), MountError> {
-    let conn = Connection::system().map_err(|e| MountError::Failed(e.to_string()))?;
+    let conn = system_bus().map_err(|e| MountError::Failed(e.to_string()))?;
     call_unmount(&conn, &v.object)
 }
 
