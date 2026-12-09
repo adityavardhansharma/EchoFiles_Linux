@@ -1010,6 +1010,64 @@ fn send_cmd(args: &[String], ctx: &Ctx) -> u8 {
     }
 }
 
+fn get_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_files {
+        return fail(ctx, 3, OFF_FILES);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    if c.positional.is_empty() {
+        return fail(ctx, 2, "usage: ef phone get <remote-path…> [--to DIR] [--phone NAME] [--json]");
+    }
+    let mut remote_paths = Vec::with_capacity(c.positional.len());
+    for raw in &c.positional {
+        match clean_path(raw) {
+            Some(clean) => remote_paths.push(clean),
+            None => return fail(ctx, 2, format!("invalid phone path {raw:?}")),
+        }
+    }
+    let (link, id, name) = match resolve_online(c.phone.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return fail(ctx, 1, e),
+    };
+    if !ctx.settings.phone.files {
+        return fail(ctx, 1, "Settings → Phone → Files is off: EchoFiles won't accept files from the phone.");
+    }
+    let mut rows: Vec<(String, Result<PathBuf, String>)> = Vec::with_capacity(remote_paths.len());
+    for rel in remote_paths {
+        let item = Item { id: None, path: rel.clone(), date: 0, size: 0, video: false };
+        let mut r = fetch(link, &id, &item);
+        if let (Ok(p), Some(to)) = (&r, &c.to) {
+            let dir = ctx.abs(to);
+            r = std::fs::create_dir_all(&dir)
+                .and_then(|_| copy_to(p, &dir, item.name()))
+                .map_err(|e| format!("can't copy into {}: {e}", dir.display()));
+        }
+        rows.push((rel, r));
+    }
+    let failed = rows.iter().filter(|(_, r)| r.is_err()).count();
+    if c.json {
+        let arr: Vec<Value> = rows
+            .iter()
+            .map(|(rel, r)| match r {
+                Ok(p) => json!({"phone": name, "phone_id": id, "phone_path": rel, "path": p.to_string_lossy()}),
+                Err(e) => json!({"phone": name, "phone_id": id, "phone_path": rel, "error": e}),
+            })
+            .collect();
+        outln!(ctx, "{}", serde_json::to_string_pretty(&arr).unwrap_or_default());
+    } else {
+        for (rel, r) in &rows {
+            match r {
+                Ok(p) => outln!(ctx, "{}", p.display()),
+                Err(e) => errln!(ctx, "ef: {rel}: {e}"),
+            }
+        }
+    }
+    if failed > 0 { 1 } else { 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
