@@ -51,12 +51,10 @@ impl Cache {
             return self.svgs.get(&handle.id()).unwrap();
         }
 
-        // TODO: Reuse `cosmic-text` font database
+        // EchoFiles patch: our SVGs contain no `<text>` elements; avoid loading all system
+        // fonts (~450 ms + duplicate font database in RAM) on Frame 1.
         if self.fontdb.is_none() {
-            let mut fontdb = usvg::fontdb::Database::new();
-            fontdb.load_system_fonts();
-
-            self.fontdb = Some(Arc::new(fontdb));
+            self.fontdb = Some(Arc::new(usvg::fontdb::Database::new()));
         }
 
         let options = usvg::Options {
