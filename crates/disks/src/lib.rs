@@ -362,7 +362,8 @@ pub fn mount(v: &Volume, write_system: bool) -> Result<Mounted, MountError> {
         let mp = call_mount_native(&conn, &v.object)?;
         return Ok(Mounted { mount_point: mp, read_only: false, forced_read_only: None, system: false });
     }
-    let want_ro = !write_system;
+    let known_data = !v.system && !v.part_uuid.is_empty() && letters::load().data.contains(&v.part_uuid);
+    let want_ro = !write_system && !known_data;
     let (mp, forced) = match call_mount(&conn, &v.object, want_ro) {
         Ok(mp) => (mp, None),
         Err(MountError::NotAuthorized) => return Err(MountError::NotAuthorized),
@@ -384,7 +385,14 @@ pub fn mount(v: &Volume, write_system: bool) -> Result<Mounted, MountError> {
         if !cache.system.contains(&v.part_uuid) {
             cache.system.push(v.part_uuid.clone());
         }
+        cache.data.retain(|g| g != &v.part_uuid);
         letters::save(&cache);
+    } else if !system && !known_data && !v.part_uuid.is_empty() {
+        let mut cache = letters::load();
+        if !cache.data.contains(&v.part_uuid) {
+            cache.data.push(v.part_uuid.clone());
+            letters::save(&cache);
+        }
     }
     // Identify an unfamiliar volume while read-only. Only a non-system volume is
     // reopened writable automatically; a Windows system volume needs explicit consent.

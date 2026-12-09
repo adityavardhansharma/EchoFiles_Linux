@@ -57,11 +57,13 @@ fn cache_file() -> PathBuf {
     state.join("echofiles/drive-letters")
 }
 
-/// Cached letters (`guid=C` lines), plus which partitions hold Windows itself (`system=guid`).
+/// Cached letters (`guid=C` lines), Windows system partitions (`system=guid`), and
+/// known non-system NTFS data partitions (`data=guid`, skips double RO→RW mount).
 #[derive(Default, Clone, Debug)]
 pub struct Cache {
     pub letters: HashMap<String, char>,
     pub system: Vec<String>,
+    pub data: Vec<String>,
 }
 
 pub fn load() -> Cache {
@@ -70,6 +72,7 @@ pub fn load() -> Cache {
     for line in text.lines() {
         match line.split_once('=') {
             Some(("system", g)) => c.system.push(g.to_string()),
+            Some(("data", g)) => c.data.push(g.to_string()),
             Some((g, l)) => {
                 if let Some(ch) = l.chars().next() {
                     c.letters.insert(g.to_string(), ch);
@@ -89,11 +92,17 @@ pub fn save(c: &Cache) {
     for g in &c.system {
         s.push_str(&format!("system={g}\n"));
     }
+    for g in &c.data {
+        s.push_str(&format!("data={g}\n"));
+    }
     let f = cache_file();
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(f, s);
+    let tmp = f.with_extension(format!("tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, s).is_ok() {
+        let _ = std::fs::rename(&tmp, &f);
+    }
 }
 
 #[cfg(test)]
