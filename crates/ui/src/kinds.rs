@@ -105,11 +105,30 @@ pub fn extension(name: &[u8]) -> &[u8] {
 }
 
 fn lookup(name: &[u8]) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static MAP: OnceLock<HashMap<[u8; 5], usize>> = OnceLock::new();
     let ext = extension(name);
     if ext.is_empty() || ext.len() > 5 {
         return None;
     }
-    TYPES.iter().find(|(e, _, _)| e.as_bytes().eq_ignore_ascii_case(ext))
+    let map = MAP.get_or_init(|| {
+        let mut m = HashMap::with_capacity(TYPES.len() * 2);
+        for (idx, &(e, _, _)) in TYPES.iter().enumerate() {
+            let mut key = [0u8; 5];
+            let b = e.as_bytes();
+            for (k, &c) in key.iter_mut().zip(b.iter()) {
+                *k = c.to_ascii_lowercase();
+            }
+            m.insert(key, idx);
+        }
+        m
+    });
+    let mut key = [0u8; 5];
+    for (k, &c) in key.iter_mut().zip(ext.iter()) {
+        *k = c.to_ascii_lowercase();
+    }
+    map.get(&key).map(|&i| &TYPES[i])
 }
 
 pub fn icon(name: &[u8], kind: Kind) -> &'static str {

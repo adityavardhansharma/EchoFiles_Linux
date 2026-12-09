@@ -1303,25 +1303,32 @@ impl<'a, Message> FileList<'a, Message> {
             // Mark where the search matched (ASCII names: one cell per byte, so the match
             // offset is its position on screen; a name cut short skips the mark).
             let q = self.model.highlight.as_bytes();
-            let shown = format!("{stem}{ext}");
-            if !q.is_empty()
-                && shown.is_ascii()
-                && let Some(at) = shown.as_bytes().windows(q.len()).position(|w| w.eq_ignore_ascii_case(q))
-            {
-                let mark = Rectangle {
-                    x: cols.name + at as f32 * ADVANCE - 1.0,
-                    y: cy - 9.0,
-                    width: q.len() as f32 * ADVANCE + 2.0,
-                    height: 18.0,
+            if !q.is_empty() && stem.is_ascii() && ext.is_ascii() {
+                let total_len = stem.len() + ext.len();
+                let mut joined_buf = [0u8; 256];
+                let shown_bytes: &[u8] = if total_len <= joined_buf.len() {
+                    joined_buf[..stem.len()].copy_from_slice(stem.as_bytes());
+                    joined_buf[stem.len()..total_len].copy_from_slice(ext.as_bytes());
+                    &joined_buf[..total_len]
+                } else {
+                    stem.as_bytes()
                 };
-                if let Some(m) = mark.intersection(&clip) {
-                    let mut c = color(p.accent);
-                    c.a = 0.28 * alpha;
-                    iced::advanced::Renderer::fill_quad(
-                        renderer,
-                        Quad { bounds: m, border: Border { radius: 2.0.into(), ..Border::default() }, ..Quad::default() },
-                        c,
-                    );
+                if let Some(at) = shown_bytes.windows(q.len()).position(|w| w.eq_ignore_ascii_case(q)) {
+                    let mark = Rectangle {
+                        x: cols.name + at as f32 * ADVANCE - 1.0,
+                        y: cy - 9.0,
+                        width: q.len() as f32 * ADVANCE + 2.0,
+                        height: 18.0,
+                    };
+                    if let Some(m) = mark.intersection(&clip) {
+                        let mut c = color(p.accent);
+                        c.a = 0.28 * alpha;
+                        iced::advanced::Renderer::fill_quad(
+                            renderer,
+                            Quad { bounds: m, border: Border { radius: 2.0.into(), ..Border::default() }, ..Quad::default() },
+                            c,
+                        );
+                    }
                 }
             }
             for (content, x, c) in [(stem, cols.name, ink), (ext, cols.name + stem_cells as f32 * ADVANCE, ink_ext)] {
