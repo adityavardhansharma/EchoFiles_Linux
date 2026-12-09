@@ -215,6 +215,7 @@ pub struct App {
     /// Watched folders whose names changed since the last index update.
     pub(crate) index_changed: Vec<PathBuf>,
     pub(crate) last_index_build: Option<Instant>,
+    pub(crate) last_bulk_reload: Option<Instant>,
     watcher: Option<Arc<Watcher>>,
     // files
     pub(crate) clip: Option<Clip>,
@@ -508,6 +509,7 @@ impl App {
             index_stale: None,
             index_changed: Vec::new(),
             last_index_build: None,
+            last_bulk_reload: None,
             watcher,
             clip: None,
             undo: Vec::new(),

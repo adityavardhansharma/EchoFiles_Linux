@@ -21,6 +21,7 @@ use crate::file_list;
 use crate::search::Results;
 
 /// A directory as far as it has been loaded. Shared with the loader thread through `Arc`.
+#[derive(Clone)]
 pub struct Loaded {
     pub listing: Listing,
     pub keys: Arc<NameKeys>,
@@ -393,6 +394,104 @@ impl Pane {
         self.visual = anchor.and_then(|a| order.iter().position(|&i| i == a));
         self.order = order;
         self.cursor = None;
+    }
+
+    /// Surgically apply a small batch of inotify file events directly to an already-loaded
+    /// listing without re-reading or re-sorting the whole directory. Returns `true` if
+    /// patched in place, `false` if a full reload is needed.
+    pub fn try_patch_fs_events(&mut self, events: &[crate::indexer::FileEvent], show_hidden: bool) -> bool {
+        use std::os::unix::ffi::OsStrExt;
+        if self.pending || events.is_empty() || events.len() > 32 {
+            return false;
+        }
+        let Some(loaded_arc) = self.loaded.as_mut() else {
+            return false;
+        };
+        if !loaded_arc.metadata_ready || !loaded_arc.listing.attrs.is_empty() {
+            return false;
+        }
+        // Only patch in place when we hold sole ownership (zero 5 MB listing clone).
+        let Some(loaded) = Arc::get_mut(loaded_arc) else {
+            return false;
+        };
+        let Ok(dir_fd) = listing::open_dir(&loaded.listing.dir) else {
+            return false;
+        };
+        let keys = Arc::make_mut(&mut loaded.keys);
+        let order = Arc::make_mut(&mut self.order);
+        let query = if self.scope == Scope::Folder { self.query.as_str() } else { "" };
+        let spec = self.sort;
+        let matches_filter = |name: &[u8]| {
+            if query.is_empty() {
+                return true;
+            }
+            let q = query.as_bytes();
+            name.windows(q.len()).any(|w| w.eq_ignore_ascii_case(q))
+        };
+        for ev in events {
+            match ev {
+                crate::indexer::FileEvent::Remove(name) => {
+                    let nb = name.as_bytes();
+                    if let Some(i) = loaded.listing.find_name(nb) {
+                        if loaded.listing.is_hidden(i) {
+                            loaded.hidden = loaded.hidden.saturating_sub(1);
+                        }
+                        loaded.listing.mark_deleted(i);
+                        file_list::set_bit(&mut self.selected, i, false);
+                        file_list::set_bit(&mut self.cut, i, false);
+                        if let Some(pos) = order.iter().position(|&idx| idx as usize == i) {
+                            order.remove(pos);
+                            if let Some(c) = self.cursor {
+                                self.cursor = if order.is_empty() {
+                                    None
+                                } else if c > pos {
+                                    Some(c - 1)
+                                } else {
+                                    Some(c.min(order.len() - 1))
+                                };
+                            }
+                        }
+                    }
+                }
+                crate::indexer::FileEvent::Upsert(name) => {
+                    let nb = name.as_bytes();
+                    let Some((kind, size, mtime, mode, extra)) = listing::stat_one(&dir_fd, nb) else {
+                        // Vanished before stat: treat as remove if present.
+                        if let Some(i) = loaded.listing.find_name(nb) {
+                            loaded.listing.mark_deleted(i);
+                            if let Some(pos) = order.iter().position(|&idx| idx as usize == i) {
+                                order.remove(pos);
+                            }
+                        }
+                        continue;
+                    };
+                    let (i, is_new) = loaded.listing.upsert_stat(nb, kind, size, mtime, mode, extra);
+                    if is_new {
+                        keys.push_one(nb);
+                        if loaded.listing.is_hidden(i) {
+                            loaded.hidden += 1;
+                        }
+                        let need_words = loaded.listing.len().div_ceil(64);
+                        if self.selected.len() < need_words {
+                            self.selected.resize(need_words, 0);
+                        }
+                        if self.cut.len() < need_words {
+                            self.cut.resize(need_words, 0);
+                        }
+                    } else if let Some(pos) = order.iter().position(|&idx| idx as usize == i) {
+                        order.remove(pos);
+                    }
+                    let visible = (show_hidden || !loaded.listing.is_hidden(i)) && matches_filter(nb);
+                    if visible {
+                        let at = order
+                            .binary_search_by(|&existing| sort::compare_entries(&loaded.listing, keys, spec, existing as usize, i))
+                            .unwrap_or_else(|p| p);
+                        order.insert(at, i as u32);
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Select the entries with these names; the cursor goes to the first. False if none found.
