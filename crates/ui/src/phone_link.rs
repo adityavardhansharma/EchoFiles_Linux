@@ -23,6 +23,8 @@ enum Waiter {
 static WAITERS: Mutex<Option<HashMap<String, Waiter>>> = Mutex::new(None);
 /// Transfers accepted for `ef`: transfer → (request, where the result goes).
 static TRANSFERS: Mutex<Option<HashMap<u64, (String, SyncSender<Result<PathBuf, String>>)>>> = Mutex::new(None);
+/// Uploads started by `ef phone send`: transfer → completion channel.
+static UPLOADS: Mutex<Option<HashMap<u64, SyncSender<Result<PathBuf, String>>>>> = Mutex::new(None);
 /// Most recent non-sensitive clipboard text received from a paired phone (for `ef phone clip`).
 static LAST_CLIP: Mutex<Option<String>> = Mutex::new(None);
 
@@ -32,6 +34,10 @@ fn with_waiters<R>(f: impl FnOnce(&mut HashMap<String, Waiter>) -> R) -> R {
 
 fn with_transfers<R>(f: impl FnOnce(&mut HashMap<u64, (String, SyncSender<Result<PathBuf, String>>)>) -> R) -> R {
     f(TRANSFERS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new))
+}
+
+fn with_uploads<R>(f: impl FnOnce(&mut HashMap<u64, SyncSender<Result<PathBuf, String>>>) -> R) -> R {
+    f(UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new))
 }
 
 fn new_request() -> String {
@@ -92,8 +98,16 @@ pub fn claim(e: &Event) -> bool {
             true
         }
         Event::TransferStarted { transfer, upload: false, .. } => with_transfers(|t| t.contains_key(transfer)),
+        Event::TransferStarted { transfer, upload: true, .. } => with_uploads(|u| u.contains_key(transfer)),
         Event::TransferDone { transfer, upload: false, result, .. } => match with_transfers(|t| t.remove(transfer)) {
             Some((_, tx)) => {
+                let _ = tx.try_send(result.clone());
+                true
+            }
+            None => false,
+        },
+        Event::TransferDone { transfer, upload: true, result, .. } => match with_uploads(|u| u.remove(transfer)) {
+            Some(tx) => {
                 let _ = tx.try_send(result.clone());
                 true
             }
@@ -178,6 +192,52 @@ impl Link for Bridge {
             }
         }
         r.unwrap_or_else(|_| Err("The phone didn't send the file in time".into()))
+    }
+
+    fn send_files(&self, phone: &str, files: Vec<PathBuf>, wait: Duration) -> Result<Vec<PathBuf>, String> {
+        let s = crate::phone::service().ok_or("The phone connection isn't running in EchoFiles")?;
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let started = Instant::now();
+        // Hold UPLOADS while registering returned transfer IDs so fast completion events cannot race.
+        let (ids, receivers) = with_uploads(|u| {
+            let ids = s.send_files(phone, files);
+            let mut rxs = Vec::with_capacity(ids.len());
+            for &id in &ids {
+                let (tx, rx) = sync_channel(1);
+                u.insert(id, tx);
+                rxs.push((id, rx));
+            }
+            (ids, rxs)
+        });
+        if ids.is_empty() {
+            return Err("Couldn't start file transfer (phone away or transfer slots busy)".into());
+        }
+        let mut sent = Vec::with_capacity(ids.len());
+        let mut first_err: Option<String> = None;
+        for (id, rx) in receivers {
+            let rem = wait.saturating_sub(started.elapsed());
+            match rx.recv_timeout(rem) {
+                Ok(Ok(path)) => sent.push(path),
+                Ok(Err(e)) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+                Err(_) => {
+                    with_uploads(|u| u.remove(&id));
+                    s.cancel_transfer(id);
+                    if first_err.is_none() {
+                        first_err = Some("Timed out waiting for the phone to accept the file".into());
+                    }
+                }
+            }
+        }
+        match first_err {
+            Some(e) if sent.is_empty() => Err(e),
+            _ => Ok(sent),
+        }
     }
 
     fn send_packet(&self, phone: &str, kind: &str, body: Value) -> Result<(), String> {
