@@ -339,7 +339,7 @@ impl App {
 
     /// A folder's own icon in a list, when it was given a colour or an icon.
     pub(crate) fn decor_fn<'a>(&'a self, l: &'a Listing) -> Box<dyn Fn(usize) -> Option<iced::advanced::svg::Handle> + 'a> {
-        if !self.folders.has_decor() {
+        if !self.folders.has_decor_in(&l.dir) {
             return Box::new(|_| None);
         }
         Box::new(move |i| {

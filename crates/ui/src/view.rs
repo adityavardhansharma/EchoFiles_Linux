@@ -929,10 +929,10 @@ impl App {
                 .into()
         });
         let l = &loaded.listing;
-        let thumbs = &self.thumbs;
         let grid = pane.grid();
+        let dir_thumbs = if grid { self.thumbs.dir_map(&l.dir) } else { None };
         let thumb: Box<dyn Fn(usize) -> Option<iced::advanced::image::Handle> + 'a> =
-            Box::new(move |i: usize| if grid { thumbs.get(&l.path(i)) } else { None });
+            Box::new(move |i: usize| dir_thumbs.and_then(|m| m.get(l.name(i)).cloned()));
         let id = pane.id;
         FileList::new(
             file_list::Model {

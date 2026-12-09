@@ -34,6 +34,8 @@ pub enum Slot {
 pub struct Thumbs {
     /// Path → (the file's mtime when made, thumbnail).
     map: HashMap<PathBuf, (i64, Slot)>,
+    /// Secondary directory-grouped view of ready handles for zero-alloc per-tile lookup in `draw()`.
+    by_dir: HashMap<PathBuf, HashMap<std::ffi::OsString, Handle>>,
     lru: VecDeque<PathBuf>,
     queue: VecDeque<(PathBuf, i64)>,
     running: usize,
@@ -57,7 +59,30 @@ impl Thumbs {
         self.cancels.clear();
         self.queue.clear();
         self.map.clear();
+        self.by_dir.clear();
         self.lru.clear();
+    }
+
+    /// Borrow the per-directory ready thumbnail table once per frame (zero `PathBuf` allocs per tile).
+    pub fn dir_map(&self, dir: &Path) -> Option<&HashMap<std::ffi::OsString, Handle>> {
+        self.by_dir.get(dir)
+    }
+
+    fn insert_by_dir(&mut self, path: &Path, handle: Handle) {
+        if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+            self.by_dir.entry(dir.to_path_buf()).or_default().insert(name.to_os_string(), handle);
+        }
+    }
+
+    fn remove_by_dir(&mut self, path: &Path) {
+        if let (Some(dir), Some(name)) = (path.parent(), path.file_name())
+            && let Some(m) = self.by_dir.get_mut(dir)
+        {
+            m.remove(name);
+            if m.is_empty() {
+                self.by_dir.remove(dir);
+            }
+        }
     }
 
     pub fn get(&self, path: &Path) -> Option<Handle> {
@@ -113,8 +138,15 @@ impl Thumbs {
             return self.start();
         }
         let slot = match px {
-            Some(px) => Slot::Ready(Handle::from_rgba(px.width, px.height, (*px.rgba).clone())),
-            None => Slot::Failed,
+            Some(px) => {
+                let h = Handle::from_rgba(px.width, px.height, (*px.rgba).clone());
+                self.insert_by_dir(&path, h.clone());
+                Slot::Ready(h)
+            }
+            None => {
+                self.remove_by_dir(&path);
+                Slot::Failed
+            }
         };
         self.map.insert(path.clone(), (mtime, slot));
         self.lru.retain(|p| p != &path);
@@ -122,6 +154,7 @@ impl Thumbs {
         let keep = ef_core::hw::thumb_cache_entries().min(KEEP);
         while self.lru.len() > keep {
             if let Some(old) = self.lru.pop_front() {
+                self.remove_by_dir(&old);
                 self.map.remove(&old);
             }
         }
