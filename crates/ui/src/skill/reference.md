@@ -136,7 +136,13 @@ Use it when a script or habit expects fd. `ef find`'s extras don't apply.
 | `ef status` | indexed folders, entry counts, index age, whether the app is running | text |
 | `ef index [PATH] [--all]` | rebuild the index now (normally the app does this) | stderr summary |
 | `ef phone photos [WHEN…]` | copy photos from the paired phone (see [below](#ef-phone)) | local paths, newest first |
-| `ef phone status` / `ef phone cache [--clear]` | paired phones and saved photo lists / size of local copies | text |
+| `ef phone send <files…>` | push local files to the paired phone's Downloads | sent paths / JSON |
+| `ef phone get <remote-path…>` | fetch arbitrary files from the phone (`--to DIR`) | local paths / JSON |
+| `ef phone ls [dir]` / `ef phone find <query>` | list a phone folder or search the indexed phone catalog | entries / JSON |
+| `ef phone clip [--set <text>]` | read latest non-sensitive phone clipboard or push text | text / JSON |
+| `ef phone notify <title> [body]` | send an alert notification to the paired phone | text / JSON |
+| `ef phone capture [--scan]` | trigger a camera photo or PDF scan on the phone (`--to DIR`) | local path / JSON |
+| `ef phone status` / `ef phone cache [--clear]` | paired phones, transport (USB/Wi-Fi), permissions / cache size | text |
 
 ## `ef phone`
 
@@ -171,11 +177,26 @@ ef phone photos all --list            # everything, listed, nothing copied
 | `--phone NAME` | which phone, by name or id, when several are paired |
 | `--max N` / `--max-size 2g` | the most files / bytes one run copies (default 50 / 1 GiB); the newest are kept and stderr says how many more matched |
 
-How it's fast: the app keeps a saved list of the phone's photos (newest first). A run asks
-the phone only for pages newer than that list — "the newest 5" is one round trip of a
-few milliseconds on Wi-Fi — and photos already copied come straight from
-`~/.cache/echofiles/phone/<phone id>/<path on the phone>` without touching the phone.
-Four copies run at once.
+How it's fast: the app keeps a binary (`postcard`) saved list of the phone's photos (newest
+first). A run asks the phone only for pages newer than that list — "the newest 5" is one
+round trip of a few milliseconds on Wi-Fi or USB — and photos already copied come straight
+from `~/.cache/echofiles/phone/<phone id>/<path on the phone>` without touching the phone.
+Six parallel copies run at once.
+
+### Two-way phone commands & permission switches
+
+Every capability is individually gated in **EchoFiles → Settings → AI agents** (all default
+off; exit `3` when disabled):
+
+| Command | Settings switch | Flags |
+|---|---|---|
+| `ef phone send <files…>` | **Let ef send files to phone** | `--phone NAME`, `--json` |
+| `ef phone get <remote-path…>` | **Let ef browse phone files** | `--to DIR`, `--phone NAME`, `--json` |
+| `ef phone ls [dir]` | **Let ef browse phone files** | `-a`/`--all`, `-n N`, `--phone NAME`, `--json` |
+| `ef phone find <query>` | **Let ef browse phone files** | `-a`/`--all`, `-n N`, `--phone NAME`, `--json` |
+| `ef phone clip [--set <text>]` | **Let ef use phone clipboard** | `--set TEXT`, `--phone NAME`, `--json` |
+| `ef phone notify <title> [body]` | **Let ef notify phone** | `--phone NAME`, `--json` |
+| `ef phone capture [--scan]` | **Let ef trigger phone capture** | `--scan`, `--to DIR`, `--phone NAME`, `--json` |
 
 When the phone is away (or EchoFiles isn't running), the saved list and the phone file
 index answer; stderr says so, and only photos already on the laptop are returned (the rest

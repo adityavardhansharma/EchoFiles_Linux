@@ -41,30 +41,46 @@ type Parsed = std::sync::Arc<Vec<Cached>>;
 type ParsedFiles = std::collections::HashMap<PathBuf, (u64, std::time::SystemTime, Parsed)>;
 static PARSED: std::sync::Mutex<Option<ParsedFiles>> = std::sync::Mutex::new(None);
 
+#[derive(serde::Deserialize)]
+struct RawIndexLine<'a> {
+    #[serde(borrow)]
+    device: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    path: std::borrow::Cow<'a, str>,
+    #[serde(default)]
+    directory: bool,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    modified: i64,
+}
+
 fn parse(path: &Path) -> Vec<Cached> {
     let Ok(file) = std::fs::File::open(path) else { return Vec::new() };
     let mut out = Vec::new();
-    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
-        let (Some(id), Some(path)) = (v["device"].as_str(), v["path"].as_str()) else { continue };
-        if id.is_empty()
-            || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            || path.starts_with('/')
-            || Path::new(path).components().any(|c| matches!(c, std::path::Component::ParentDir))
-        {
-            continue;
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+        if let Ok(v) = serde_json::from_str::<RawIndexLine<'_>>(line.trim_end()) {
+            let (id, path) = (v.device.as_ref(), v.path.as_ref());
+            if !id.is_empty()
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                && !path.starts_with('/')
+                && !Path::new(path).components().any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                out.push(Cached {
+                    folded: fold::fold(path.rsplit('/').next().unwrap_or(path)),
+                    hidden: path.split('/').any(|p| p.starts_with('.')),
+                    entry: Entry {
+                        uri: PathBuf::from(format!("phone://{id}/{path}")),
+                        directory: v.directory,
+                        size: v.size,
+                        modified: v.modified / 1000,
+                    },
+                });
+            }
         }
-        let directory = v["directory"].as_bool().unwrap_or(false);
-        out.push(Cached {
-            folded: fold::fold(path.rsplit('/').next().unwrap_or(path)),
-            hidden: path.split('/').any(|p| p.starts_with('.')),
-            entry: Entry {
-                uri: PathBuf::from(format!("phone://{id}/{path}")),
-                directory,
-                size: v["size"].as_u64().unwrap_or(0),
-                modified: v["modified"].as_i64().unwrap_or(0) / 1000,
-            },
-        });
+        line.clear();
     }
     out
 }
@@ -162,8 +178,10 @@ mod tests {
 pub struct LinkPhone {
     pub id: String,
     pub name: String,
-    /// Reachable over Wi-Fi now (files don't go over Bluetooth).
+    /// Reachable over Wi-Fi or USB now (files don't go over Bluetooth).
     pub online: bool,
+    /// Connected via local USB tunnel (`127.0.0.1`).
+    pub usb: bool,
     /// Runs EchoConnect, which answers photo and file requests.
     pub echoconnect: bool,
 }
@@ -178,6 +196,22 @@ pub trait Link: Send + Sync {
     /// Send a request the phone answers with a file, save that file into `dir` and return
     /// its path. `wait` bounds the whole exchange; a late transfer is cancelled.
     fn fetch(&self, phone: &str, kind: &str, body: serde_json::Value, dir: &Path, wait: std::time::Duration) -> Result<PathBuf, String>;
+    /// Send local files to a paired phone and wait for completion (up to `wait`).
+    fn send_files(&self, _phone: &str, _files: Vec<PathBuf>, _wait: std::time::Duration) -> Result<Vec<PathBuf>, String> {
+        Err("Sending files isn't supported by this phone link".into())
+    }
+    /// Send a one-way packet (e.g., ping/notification) to a paired phone.
+    fn send_packet(&self, _phone: &str, _kind: &str, _body: serde_json::Value) -> Result<(), String> {
+        Err("Sending packets isn't supported by this phone link".into())
+    }
+    /// Push text to the paired phone's clipboard.
+    fn send_clipboard(&self, _phone: &str, _text: &str) -> Result<(), String> {
+        Err("Clipboard sync isn't supported by this phone link".into())
+    }
+    /// Read the most recent text received from the phone's shared clipboard (if any).
+    fn last_clipboard(&self) -> Option<String> {
+        None
+    }
 }
 
 static LINK: std::sync::OnceLock<Box<dyn Link>> = std::sync::OnceLock::new();

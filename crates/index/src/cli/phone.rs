@@ -23,6 +23,11 @@ use crate::phone::{Link, LinkPhone};
 use crate::units;
 
 const OFF: &str = "ef can't reach phone photos: turn on EchoFiles → Settings → AI agents → Let ef fetch phone photos.";
+const OFF_SEND: &str = "ef can't send files to your phone: turn on EchoFiles → Settings → AI agents → Let ef send files to phone.";
+const OFF_FILES: &str = "ef can't browse/fetch phone files: turn on EchoFiles → Settings → AI agents → Let ef browse phone files.";
+const OFF_CLIP: &str = "ef can't access phone clipboard: turn on EchoFiles → Settings → AI agents → Let ef use phone clipboard.";
+const OFF_NOTIFY: &str = "ef can't notify your phone: turn on EchoFiles → Settings → AI agents → Let ef notify phone.";
+const OFF_CAPTURE: &str = "ef can't request phone camera captures: turn on EchoFiles → Settings → AI agents → Let ef trigger phone capture.";
 /// Most files one run copies unless `--max` says otherwise.
 const DEFAULT_MAX: usize = 50;
 /// Most bytes one run copies unless `--max-size` says otherwise.
@@ -32,7 +37,7 @@ const DEFAULT_COUNT: usize = 10;
 /// Pages of 100 the phone is asked for in one run, at most (30,000 photos).
 const MAX_PAGES: usize = 300;
 /// Copies running at once (the phone link allows 8 transfers).
-const PARALLEL: usize = 4;
+const PARALLEL: usize = 6;
 /// Saved list entries kept per phone.
 const MAX_SAVED: usize = 100_000;
 
@@ -52,6 +57,13 @@ pub fn main(args: &[String], ctx: &Ctx) -> u8 {
         "photos" | "photo" | "pics" | "pictures" => photos(rest, ctx, Kind::Photo),
         "videos" | "video" => photos(rest, ctx, Kind::Video),
         "media" => photos(rest, ctx, Kind::All),
+        "send" | "push" => send_cmd(rest, ctx),
+        "get" | "pull" => get_cmd(rest, ctx),
+        "ls" | "list" => ls_cmd(rest, ctx),
+        "find" | "search" => find_cmd(rest, ctx),
+        "clip" | "clipboard" => clip_cmd(rest, ctx),
+        "notify" | "ping" => notify_cmd(rest, ctx),
+        "capture" | "scan" => capture_cmd(rest, ctx),
         "cache" => cache(rest, ctx),
         "-h" | "--help" | "help" => {
             outln!(ctx, "{}", HELP);
@@ -61,11 +73,18 @@ pub fn main(args: &[String], ctx: &Ctx) -> u8 {
     }
 }
 
-const HELP: &str = "ef phone — photos and videos from your paired phone (needs EchoFiles running to fetch)
+const HELP: &str = "ef phone — two-way bridge to your paired phone (needs EchoFiles running)
 
   ef phone photos [WHEN…] [options]   copy matching photos, print their paths (newest first)
   ef phone videos [WHEN…]             the same for videos;  ef phone media  both
-  ef phone status                     paired phones, reachable or not, saved photo lists
+  ef phone send <files…>              send local files to your phone's Downloads
+  ef phone get <remote-path…>         fetch arbitrary files from your phone [--to DIR]
+  ef phone ls [dir]                   list a folder on your phone (offline index fallback)
+  ef phone find <query>               search indexed phone files instantly [-n N]
+  ef phone clip [--set <text>]        read latest phone clipboard or push text to phone
+  ef phone notify <title> [body]      push a notification alert to your phone
+  ef phone capture [--scan]           request a camera photo or PDF document scan [--to DIR]
+  ef phone status                     paired phones, transport (USB/Wi-Fi), enabled permissions
   ef phone cache [--clear]            size of the local copies (or delete them)
 
 WHEN (combine freely; with none, the newest 10)
@@ -99,7 +118,7 @@ enum From {
 }
 
 /// One picture or video on the phone.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Item {
     /// The phone's media library id (fetch by id); `None` for entries only known from the
     /// file index (fetch by path).
@@ -367,8 +386,24 @@ fn saved_dir() -> PathBuf {
     ef_config::state_dir().join("phone-photo-list")
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedPhotos {
+    bottom: bool,
+    items: Vec<Item>,
+}
+
 /// The saved list for `device`, newest first, and whether it reaches the phone's oldest photo.
+/// Reads the fast binary `postcard` cache first, falling back transparently to legacy `.jsonl`.
 fn load_saved(device: &str) -> (Vec<Item>, bool, Option<SystemTime>) {
+    let bin_path = saved_dir().join(format!("{device}.bin"));
+    if let Ok(bytes) = std::fs::read(&bin_path)
+        && let Ok(mut saved) = postcard::from_bytes::<SavedPhotos>(&bytes)
+    {
+        let when = std::fs::metadata(&bin_path).and_then(|m| m.modified()).ok();
+        saved.items.retain(|i| clean_path(&i.path).is_some());
+        saved.items.sort_by_key(|i| std::cmp::Reverse(i.key()));
+        return (saved.items, saved.bottom, when);
+    }
     let path = saved_dir().join(format!("{device}.jsonl"));
     let Ok(text) = std::fs::read_to_string(&path) else { return (Vec::new(), false, None) };
     let when = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
@@ -382,13 +417,10 @@ fn load_saved(device: &str) -> (Vec<Item>, bool, Option<SystemTime>) {
 fn save(device: &str, items: &[Item], bottom: bool) {
     let dir = saved_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let mut out = json!({"bottom": bottom}).to_string();
-    out.push('\n');
-    for i in items.iter().take(MAX_SAVED) {
-        out.push_str(&i.to_json().to_string());
-        out.push('\n');
+    let payload = SavedPhotos { bottom, items: items.iter().take(MAX_SAVED).cloned().collect() };
+    if let Ok(bytes) = postcard::to_stdvec(&payload) {
+        let _ = ef_config::atomic_write(&dir.join(format!("{device}.bin")), &bytes);
     }
-    let _ = ef_config::atomic_write(&dir.join(format!("{device}.jsonl")), out.as_bytes());
 }
 
 /// Photos and videos the full file index knows about, for when the phone is away.
@@ -557,7 +589,11 @@ fn saved_devices() -> Vec<String> {
     let mut ids: Vec<String> = [saved_dir(), ef_config::state_dir().join("phone-index")]
         .iter()
         .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
-        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".jsonl").map(str::to_owned))
+        .filter_map(|e| {
+            let name = e.file_name();
+            let s = name.to_str()?;
+            s.strip_suffix(".bin").or_else(|| s.strip_suffix(".jsonl")).map(str::to_owned)
+        })
         .filter(|id| valid_device(id))
         .collect();
     ids.sort();
@@ -604,7 +640,9 @@ fn pick(phones: &[LinkPhone], wanted: Option<&str>) -> Result<(String, String, b
 }
 
 fn status(ctx: &Ctx) -> u8 {
-    if !ctx.settings.agents.phone {
+    let ag = &ctx.settings.agents;
+    let any_phone = ag.phone || ag.phone_send || ag.phone_files || ag.phone_clipboard || ag.phone_notify || ag.phone_capture;
+    if !any_phone {
         return fail(ctx, 3, OFF);
     }
     let link = crate::phone::link();
@@ -617,12 +655,32 @@ fn status(ctx: &Ctx) -> u8 {
         let state = if !p.online {
             "away"
         } else if p.echoconnect {
-            "nearby"
+            if p.usb { "nearby (USB)" } else { "nearby (Wi-Fi)" }
         } else {
             "nearby, without EchoConnect (photos need EchoConnect)"
         };
         outln!(ctx, "{}  {}  [{}]", p.name, state, p.id);
     }
+    let mut caps = Vec::new();
+    if ag.phone {
+        caps.push("photos");
+    }
+    if ag.phone_send {
+        caps.push("send");
+    }
+    if ag.phone_files {
+        caps.push("files/ls/find");
+    }
+    if ag.phone_clipboard {
+        caps.push("clip");
+    }
+    if ag.phone_notify {
+        caps.push("notify");
+    }
+    if ag.phone_capture {
+        caps.push("capture");
+    }
+    outln!(ctx, "AI agent permissions: {}", caps.join(", "));
     for id in saved_devices() {
         let (items, bottom, when) = load_saved(&id);
         if items.is_empty() {
@@ -761,15 +819,16 @@ fn photos(args: &[String], ctx: &Ctx, kind: Kind) -> u8 {
         return report(ctx, &o, &device, &name, chosen.iter().map(|i| (*i, cached(&device, i).ok_or(String::new()), false)).collect());
     }
 
-    // Safeguards: how many, and how many bytes, one run copies.
+    // Safeguards: how many, and how many bytes, one run copies (stat each candidate once).
     let matched = chosen.len();
     if chosen.len() > o.max {
         chosen.truncate(o.max);
     }
+    let mut cached_paths: Vec<Option<PathBuf>> = chosen.iter().map(|i| cached(&device, i)).collect();
     let mut bytes = 0u64;
     let mut keep = 0;
-    for i in &chosen {
-        let new = if cached(&device, i).is_some() { 0 } else { i.size };
+    for (i, hit) in chosen.iter().zip(&cached_paths) {
+        let new = if hit.is_some() { 0 } else { i.size };
         if keep > 0 && bytes + new > o.max_bytes {
             break;
         }
@@ -777,11 +836,12 @@ fn photos(args: &[String], ctx: &Ctx, kind: Kind) -> u8 {
         keep += 1;
     }
     chosen.truncate(keep);
+    cached_paths.truncate(keep);
     if chosen.len() < matched {
         errln!(ctx, "ef: {matched} match; copying the newest {} (raise --max / --max-size for more)", chosen.len());
     }
 
-    let already: Vec<bool> = chosen.iter().map(|i| cached(&device, i).is_some()).collect();
+    let already: Vec<bool> = cached_paths.iter().map(Option::is_some).collect();
     let missing = already.iter().filter(|c| !**c).count();
     if missing > 0 && (!reachable || !ctx.settings.phone.files) {
         let why = if !ctx.settings.phone.files {
@@ -806,7 +866,7 @@ fn photos(args: &[String], ctx: &Ctx, kind: Kind) -> u8 {
                 loop {
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     let Some(item) = chosen.get(n) else { break };
-                    let r = match cached(&device, item) {
+                    let r = match cached_paths[n].clone() {
                         Some(p) => Ok(p),
                         None if can_fetch => fetch(link.unwrap(), &device, item),
                         None => Err("not on the laptop yet".to_string()),
@@ -883,6 +943,428 @@ fn report(ctx: &Ctx, o: &Opts, device: &str, name: &str, rows: Vec<(&Item, Resul
     if failed > 0 { 1 } else { 0 }
 }
 
+/// Shared flags parsed by two-way `ef phone` verbs (`send`, `get`, `ls`, `find`, `clip`, `notify`, `capture`).
+struct CommonFlags {
+    phone: Option<String>,
+    to: Option<String>,
+    json: bool,
+    all: bool,
+    scan: bool,
+    limit: Option<usize>,
+    set: Option<String>,
+    positional: Vec<String>,
+}
+
+fn parse_common(args: &[String]) -> Result<CommonFlags, String> {
+    let mut c = CommonFlags {
+        phone: None,
+        to: None,
+        json: false,
+        all: false,
+        scan: false,
+        limit: None,
+        set: None,
+        positional: Vec::new(),
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = |name: &str| it.next().cloned().ok_or_else(|| format!("{name} needs a value"));
+        match a.as_str() {
+            "--phone" | "--device" => c.phone = Some(val(a)?),
+            "--to" => c.to = Some(val(a)?),
+            "--json" => c.json = true,
+            "-a" | "--all" | "-H" => c.all = true,
+            "--scan" => c.scan = true,
+            "-n" | "--limit" | "--last" => c.limit = Some(val(a)?.parse().map_err(|_| format!("{a} needs a number"))?),
+            "--set" => c.set = Some(val(a)?),
+            "--" => {
+                c.positional.extend(it.cloned());
+                break;
+            }
+            w if w.starts_with('-') && w.len() > 1 => return Err(format!("unknown option {w}; see `ef phone help`")),
+            w => c.positional.push(w.to_owned()),
+        }
+    }
+    Ok(c)
+}
+
+fn resolve_online(wanted: Option<&str>) -> Result<(&'static dyn Link, String, String), String> {
+    let link = crate::phone::link().ok_or_else(|| "EchoFiles isn't running, so the phone can't be reached (start EchoFiles first)".to_string())?;
+    let phones = link.phones();
+    let (id, name, reachable) = pick(&phones, wanted)?;
+    if !reachable {
+        return Err(format!("{name} isn't nearby (connect it on Wi-Fi or USB first)"));
+    }
+    Ok((link, id, name))
+}
+
+fn send_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_send {
+        return fail(ctx, 3, OFF_SEND);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    if c.positional.is_empty() {
+        return fail(ctx, 2, "usage: ef phone send <file…> [--phone NAME] [--json]");
+    }
+    let mut files = Vec::with_capacity(c.positional.len());
+    let mut total_bytes = 0u64;
+    for raw in &c.positional {
+        let p = ctx.abs(raw);
+        match std::fs::metadata(&p) {
+            Ok(m) if m.is_file() => {
+                total_bytes = total_bytes.saturating_add(m.len());
+                files.push(p);
+            }
+            Ok(_) => return fail(ctx, 2, format!("{}: only regular files can be sent to the phone", p.display())),
+            Err(e) => return fail(ctx, 1, format!("{}: {e}", p.display())),
+        }
+    }
+    let (link, id, name) = match resolve_online(c.phone.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return fail(ctx, 1, e),
+    };
+    let wait = Duration::from_secs(60 + total_bytes / (1 << 20));
+    match link.send_files(&id, files, wait) {
+        Ok(sent) => {
+            if c.json {
+                let arr: Vec<Value> = sent
+                    .iter()
+                    .map(|p| json!({"phone": name, "phone_id": id, "sent": p.to_string_lossy()}))
+                    .collect();
+                outln!(ctx, "{}", serde_json::to_string_pretty(&arr).unwrap_or_default());
+            } else {
+                for p in &sent {
+                    outln!(ctx, "sent {} → {name}", p.display());
+                }
+            }
+            0
+        }
+        Err(e) => fail(ctx, 1, format!("couldn't send to {name}: {e}")),
+    }
+}
+
+fn get_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_files {
+        return fail(ctx, 3, OFF_FILES);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    if c.positional.is_empty() {
+        return fail(ctx, 2, "usage: ef phone get <remote-path…> [--to DIR] [--phone NAME] [--json]");
+    }
+    let mut remote_paths = Vec::with_capacity(c.positional.len());
+    for raw in &c.positional {
+        match clean_path(raw) {
+            Some(clean) => remote_paths.push(clean),
+            None => return fail(ctx, 2, format!("invalid phone path {raw:?}")),
+        }
+    }
+    let (link, id, name) = match resolve_online(c.phone.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return fail(ctx, 1, e),
+    };
+    if !ctx.settings.phone.files {
+        return fail(ctx, 1, "Settings → Phone → Files is off: EchoFiles won't accept files from the phone.");
+    }
+    let mut rows: Vec<(String, Result<PathBuf, String>)> = Vec::with_capacity(remote_paths.len());
+    for rel in remote_paths {
+        let item = Item { id: None, path: rel.clone(), date: 0, size: 0, video: false };
+        let mut r = fetch(link, &id, &item);
+        if let (Ok(p), Some(to)) = (&r, &c.to) {
+            let dir = ctx.abs(to);
+            r = std::fs::create_dir_all(&dir)
+                .and_then(|_| copy_to(p, &dir, item.name()))
+                .map_err(|e| format!("can't copy into {}: {e}", dir.display()));
+        }
+        rows.push((rel, r));
+    }
+    let failed = rows.iter().filter(|(_, r)| r.is_err()).count();
+    if c.json {
+        let arr: Vec<Value> = rows
+            .iter()
+            .map(|(rel, r)| match r {
+                Ok(p) => json!({"phone": name, "phone_id": id, "phone_path": rel, "path": p.to_string_lossy()}),
+                Err(e) => json!({"phone": name, "phone_id": id, "phone_path": rel, "error": e}),
+            })
+            .collect();
+        outln!(ctx, "{}", serde_json::to_string_pretty(&arr).unwrap_or_default());
+    } else {
+        for (rel, r) in &rows {
+            match r {
+                Ok(p) => outln!(ctx, "{}", p.display()),
+                Err(e) => errln!(ctx, "ef: {rel}: {e}"),
+            }
+        }
+    }
+    if failed > 0 { 1 } else { 0 }
+}
+
+fn ls_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_files {
+        return fail(ctx, 3, OFF_FILES);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    let dir = match c.positional.first().map(|s| s.trim_matches('/')) {
+        None | Some("") => String::new(),
+        Some(raw) => match clean_path(raw) {
+            Some(p) => p,
+            None => return fail(ctx, 2, format!("invalid phone folder {raw:?}")),
+        },
+    };
+    let link = crate::phone::link();
+    let phones = link.map(|l| l.phones()).unwrap_or_default();
+    let (id, name, reachable) = match pick(&phones, c.phone.as_deref()) {
+        Ok(p) => p,
+        Err(e) => return fail(ctx, 1, e),
+    };
+    let mut entries: Vec<(String, bool, u64, i64)> = Vec::new();
+    if reachable
+        && let Some(l) = link
+    {
+        let mut offset = 0i64;
+        for _ in 0..20 {
+            let reply = match l.ask(&id, "echofiles.files.list", json!({"path": dir, "offset": offset}), Duration::from_secs(15)) {
+                Ok(v) => v,
+                Err(e) => return fail(ctx, 1, format!("{name}: {e}")),
+            };
+            if let Some(err) = reply["error"].as_str() {
+                return fail(ctx, 1, format!("{name}: {err}"));
+            }
+            if let Some(arr) = reply["entries"].as_array() {
+                for e in arr {
+                    let Some(p) = e["path"].as_str().and_then(clean_path) else { continue };
+                    let leaf = p.rsplit('/').next().unwrap_or(&p);
+                    if !c.all && leaf.starts_with('.') {
+                        continue;
+                    }
+                    entries.push((
+                        p,
+                        e["directory"].as_bool().unwrap_or(false),
+                        e["size"].as_u64().unwrap_or(0),
+                        e["modified"].as_i64().unwrap_or(0) / 1000,
+                    ));
+                }
+            }
+            match reply["next"].as_i64().filter(|&n| n > offset) {
+                Some(next) if entries.len() < 2000 => offset = next,
+                _ => break,
+            }
+        }
+    } else {
+        // Offline fallback from phone-index snapshot.
+        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+        for (p, size, modified, is_dir) in crate::phone::indexed_files(&id) {
+            let Some(rest) = p.strip_prefix(&prefix) else { continue };
+            if rest.is_empty() || rest.contains('/') {
+                continue;
+            }
+            if !c.all && rest.starts_with('.') {
+                continue;
+            }
+            entries.push((p, is_dir, size, modified));
+        }
+        errln!(ctx, "ef: {name} isn't nearby; listing from saved phone index");
+    }
+    entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    if let Some(lim) = c.limit {
+        entries.truncate(lim);
+    }
+    if c.json {
+        let arr: Vec<Value> = entries
+            .iter()
+            .map(|(p, is_dir, size, m)| json!({"phone": name, "phone_id": id, "path": p, "directory": is_dir, "size": size, "modified": m}))
+            .collect();
+        outln!(ctx, "{}", serde_json::to_string_pretty(&arr).unwrap_or_default());
+    } else {
+        for (p, is_dir, size, _) in &entries {
+            if *is_dir {
+                outln!(ctx, "dir   {:>9}  {p}/", "-");
+            } else {
+                outln!(ctx, "file  {:>9}  {p}", units::human_size(*size));
+            }
+        }
+    }
+    0
+}
+
+fn find_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_files {
+        return fail(ctx, 3, OFF_FILES);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    let query_str = c.positional.join(" ");
+    if query_str.trim().is_empty() {
+        return fail(ctx, 2, "usage: ef phone find <query> [--phone NAME] [-n N] [--all] [--json]");
+    }
+    let filter_id = if let Some(wanted) = c.phone.as_deref() {
+        let phones = crate::phone::link().map(|l| l.phones()).unwrap_or_default();
+        match pick(&phones, Some(wanted)) {
+            Ok((id, _, _)) => Some(id),
+            Err(e) => return fail(ctx, 1, e),
+        }
+    } else {
+        None
+    };
+    let limit = c.limit.unwrap_or(50);
+    let mut q = crate::Query::new(&query_str);
+    q.hidden = c.all;
+    q.limit = Some(if filter_id.is_some() { limit * 4 } else { limit });
+    let (total, mut entries) = crate::phone::results(&q);
+    if let Some(ref fid) = filter_id {
+        let prefix = format!("phone://{fid}/");
+        entries.retain(|e| e.uri.to_string_lossy().starts_with(&prefix));
+        entries.truncate(limit);
+    }
+    if entries.is_empty() {
+        errln!(ctx, "ef: no indexed phone files match {query_str:?} (enable Settings → Phone → Index phone files if empty)");
+        if c.json {
+            outln!(ctx, "[]");
+        }
+        return 1;
+    }
+    if c.json {
+        let arr: Vec<Value> = entries
+            .iter()
+            .map(|e| {
+                let s = e.uri.to_string_lossy();
+                let (phone_id, rel) = s.strip_prefix("phone://").and_then(|r| r.split_once('/')).unwrap_or(("", s.as_ref()));
+                json!({"phone_id": phone_id, "path": rel, "directory": e.directory, "size": e.size, "modified": e.modified})
+            })
+            .collect();
+        outln!(ctx, "{}", serde_json::to_string_pretty(&arr).unwrap_or_default());
+    } else {
+        for e in &entries {
+            let s = e.uri.to_string_lossy();
+            let rel = s.strip_prefix("phone://").and_then(|r| r.split_once('/')).map_or(s.as_ref(), |(_, p)| p);
+            if e.directory {
+                outln!(ctx, "{rel}/");
+            } else {
+                outln!(ctx, "{rel}");
+            }
+        }
+        if total > entries.len() && filter_id.is_none() {
+            errln!(ctx, "ef: showing {} of {total} matches (pass -n to see more)", entries.len());
+        }
+    }
+    0
+}
+
+fn clip_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_clipboard {
+        return fail(ctx, 3, OFF_CLIP);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    let to_set = c.set.or_else(|| (!c.positional.is_empty()).then(|| c.positional.join(" ")));
+    if let Some(text) = to_set {
+        let (link, id, name) = match resolve_online(c.phone.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(ctx, 1, e),
+        };
+        if let Err(e) = link.send_clipboard(&id, &text) {
+            return fail(ctx, 1, format!("couldn't send clipboard to {name}: {e}"));
+        }
+        if c.json {
+            outln!(ctx, "{}", json!({"phone": name, "phone_id": id, "sent": true, "bytes": text.len()}));
+        } else {
+            outln!(ctx, "sent {} bytes to {name} clipboard", text.len());
+        }
+        return 0;
+    }
+    let Some(link) = crate::phone::link() else {
+        return fail(ctx, 1, "EchoFiles isn't running, so phone clipboard isn't available");
+    };
+    match link.last_clipboard() {
+        Some(text) => {
+            if c.json {
+                outln!(ctx, "{}", json!({"text": text}));
+            } else {
+                outln!(ctx, "{text}");
+            }
+            0
+        }
+        None => fail(ctx, 1, "no non-sensitive clipboard text received from phone yet"),
+    }
+}
+
+fn notify_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_notify {
+        return fail(ctx, 3, OFF_NOTIFY);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    if c.positional.is_empty() {
+        return fail(ctx, 2, "usage: ef phone notify <title> [body] [--phone NAME] [--json]");
+    }
+    let title = &c.positional[0];
+    let body = if c.positional.len() > 1 { c.positional[1..].join(" ") } else { String::new() };
+    let message = if body.is_empty() { title.clone() } else { format!("{title}: {body}") };
+    let (link, id, name) = match resolve_online(c.phone.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return fail(ctx, 1, e),
+    };
+    if let Err(e) = link.send_packet(&id, "kdeconnect.ping", json!({"message": message})) {
+        return fail(ctx, 1, format!("couldn't notify {name}: {e}"));
+    }
+    if c.json {
+        outln!(ctx, "{}", json!({"phone": name, "phone_id": id, "sent": true, "message": message}));
+    } else {
+        outln!(ctx, "notified {name}: {message}");
+    }
+    0
+}
+
+fn capture_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_capture {
+        return fail(ctx, 3, OFF_CAPTURE);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    let (link, id, name) = match resolve_online(c.phone.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return fail(ctx, 1, e),
+    };
+    let dest_dir = match c.to {
+        Some(ref to) => ctx.abs(to),
+        None => ef_config::phone_cache_dir().join(&id).join("captures"),
+    };
+    if let Err(e) = private_dir(&dest_dir) {
+        return fail(ctx, 1, format!("can't create {}: {e}", dest_dir.display()));
+    }
+    if !c.json && ctx.out_tty {
+        errln!(ctx, "ef: tap the camera notification on {name}…");
+    }
+    let wait = Duration::from_secs(180);
+    match link.fetch(&id, "echofiles.capture.request", json!({"scan": c.scan}), &dest_dir, wait) {
+        Ok(path) => {
+            if c.json {
+                outln!(ctx, "{}", json!({"phone": name, "phone_id": id, "scan": c.scan, "path": path.to_string_lossy()}));
+            } else {
+                outln!(ctx, "{}", path.display());
+            }
+            0
+        }
+        Err(e) => fail(ctx, 1, format!("capture from {name} failed: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -940,7 +1422,7 @@ mod tests {
     struct Fake(Vec<Item>, AtomicUsize);
     impl Link for Fake {
         fn phones(&self) -> Vec<LinkPhone> {
-            vec![LinkPhone { id: "p1".into(), name: "Pixel".into(), online: true, echoconnect: true }]
+            vec![LinkPhone { id: "p1".into(), name: "Pixel".into(), online: true, usb: false, echoconnect: true }]
         }
         fn ask(&self, _: &str, _: &str, body: Value, _: Duration) -> Result<Value, String> {
             self.1.fetch_add(1, Ordering::Relaxed);
@@ -983,5 +1465,43 @@ mod tests {
         let list = refresh(&phone, "p1", &Want { since: Some(0), until: None, count: None, kind: Kind::Photo, sources: vec![] }).unwrap();
         assert_eq!(list.len(), 455);
         assert_eq!(load_saved("p1").1, true);
+    }
+
+    #[test]
+    fn common_flags_and_permission_gates() {
+        let c = parse_common(&[
+            "--phone".into(),
+            "S24".into(),
+            "--to".into(),
+            "/tmp/out".into(),
+            "--scan".into(),
+            "-n".into(),
+            "15".into(),
+            "--json".into(),
+            "DCIM/Camera/a.jpg".into(),
+        ])
+        .unwrap();
+        assert_eq!(c.phone.as_deref(), Some("S24"));
+        assert_eq!(c.to.as_deref(), Some("/tmp/out"));
+        assert!(c.scan && c.json);
+        assert_eq!(c.limit, Some(15));
+        assert_eq!(c.positional, vec!["DCIM/Camera/a.jpg"]);
+
+        let ctx = Ctx {
+            cwd: PathBuf::from("/tmp"),
+            out: crate::cli::stream(Vec::<u8>::new()),
+            err: crate::cli::stream(Vec::<u8>::new()),
+            out_tty: false,
+            ls_colors: None,
+            no_color: true,
+            settings: std::sync::Arc::new(ef_config::Settings::default()),
+            indexes: std::sync::Arc::default(),
+            served: false,
+            app_running: false,
+        };
+        // All two-way phone agent verbs default to off and must exit 3.
+        for sub in ["send", "get", "ls", "find", "clip", "notify", "capture"] {
+            assert_eq!(main(&[sub.into(), "arg".into()], &ctx), 3, "verb {sub} must require opt-in");
+        }
     }
 }
