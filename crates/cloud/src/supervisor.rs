@@ -153,7 +153,14 @@ fn rotate(log: &Path) {
 }
 
 fn last_log_line(log: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(log).ok()?;
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(log).ok()?;
+    let len = f.metadata().ok()?.len();
+    let tail = len.min(4096);
+    f.seek(SeekFrom::Start(len - tail)).ok()?;
+    let mut buf = Vec::with_capacity(tail as usize);
+    f.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
     text.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.chars().take(300).collect())
 }
 
