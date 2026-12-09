@@ -44,12 +44,14 @@ impl Rc {
         })?;
         s.set_write_timeout(Some(timeout)).map_err(io)?;
         let body = serde_json::to_vec(params).map_err(|e| Error::new(Kind::Io, e.to_string()))?;
-        let head = format!(
+        let mut req = Vec::with_capacity(140 + method.len() + body.len());
+        let _ = write!(
+            req,
             "POST /{method} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         );
-        s.write_all(head.as_bytes()).map_err(io)?;
-        s.write_all(&body).map_err(io)?;
+        req.extend_from_slice(&body);
+        s.write_all(&req).map_err(io)?;
         let mut reply = Vec::new();
         let mut buf = [0u8; 64 * 1024];
         s.set_read_timeout(Some(timeout)).map_err(io)?;
