@@ -287,6 +287,12 @@ impl IndexWalk<'_> {
         if !g.opts.any() {
             return stack.clone();
         }
+        // O(1) skip for 99%+ of directories that have no `.git` or `*ignore` children.
+        if self.v.flags.first().is_some_and(|&f| f & crate::RICH_FLAGS != 0)
+            && self.v.flags[id as usize] & crate::HAS_IGNORE == 0
+        {
+            return stack.clone();
+        }
         let mut names: Vec<&[u8]> = Vec::new();
         for c in self.v.children(id) {
             let n = self.v.name(c);

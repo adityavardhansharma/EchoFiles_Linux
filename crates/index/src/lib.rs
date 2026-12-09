@@ -52,6 +52,12 @@ pub(crate) const NONE: u32 = u32::MAX;
 
 const KIND_MASK: u8 = 0b11;
 pub(crate) const HIDDEN: u8 = 0b100;
+/// Precomputed: this entry or an ancestor below ROOT is dot-named (O(1) hidden check).
+pub(crate) const HIDDEN_ANCESTOR: u8 = 1 << 3;
+/// Precomputed (on directories): direct children contain `.git` or `*ignore`.
+pub(crate) const HAS_IGNORE: u8 = 1 << 4;
+/// Set on `flags[ROOT]` to indicate `HIDDEN_ANCESTOR` and `HAS_IGNORE` are populated.
+pub(crate) const RICH_FLAGS: u8 = 1 << 7;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -385,7 +391,7 @@ fn assemble(root: PathBuf, batches: &[DirBatch], ndirs: usize) -> Index {
         stats: Stats::default(),
         opts: Options::everything(),
     };
-    idx.push(NONE, Kind::Dir as u8, b"");
+    idx.push(NONE, Kind::Dir as u8 | RICH_FLAGS, b"");
 
     // (batch, next child, entry id)
     let mut stack: Vec<(u32, usize, u32)> = vec![(by_dir[0], 0, ROOT)];
@@ -398,7 +404,15 @@ fn assemble(root: PathBuf, batches: &[DirBatch], ndirs: usize) -> Index {
         };
         top.1 += 1;
         let start = if k == 0 { 0 } else { b.ends[k - 1] as usize };
-        let child = idx.push(id, b.flags[k], &b.names[start..b.ends[k] as usize]);
+        let name = &b.names[start..b.ends[k] as usize];
+        let mut f = b.flags[k];
+        if (f & HIDDEN != 0) || (idx.flags[id as usize] & HIDDEN_ANCESTOR != 0) {
+            f |= HIDDEN_ANCESTOR;
+        }
+        if name.first() == Some(&b'.') && (name == b".git" || name.ends_with(b"ignore")) {
+            idx.flags[id as usize] |= HAS_IGNORE;
+        }
+        let child = idx.push(id, f, name);
         if b.sub[k] != NONE {
             stack.push((by_dir[b.sub[k] as usize], 0, child));
         }
