@@ -30,7 +30,7 @@ pub fn background_pool() -> &'static rayon::ThreadPool {
     static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
     POOL.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
-            .num_threads(4)
+            .num_threads(ef_core::hw::index_threads())
             .thread_name(|i| format!("ef-bg-{i}"))
             .start_handler(|_| lower_priority())
             .build()
@@ -228,6 +228,12 @@ fn update_root(cfg: &SearchConfig, root: &Path, folders: &[&PathBuf]) -> std::io
 /// root in scope (an unchanged index file is left alone), exit non-zero on any failure.
 pub fn worker_main() -> std::process::ExitCode {
     use std::io::Read;
+    lower_priority();
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(ef_core::hw::index_threads())
+        .thread_name(|i| format!("ef-idx-{i}"))
+        .start_handler(|_| lower_priority())
+        .build_global();
     let mut input = Vec::new();
     let Some((cfg, scope)) = std::io::stdin().read_to_end(&mut input).ok().and_then(|_| Scope::from_json(&input)) else {
         eprintln!("index worker: invalid settings on stdin");
