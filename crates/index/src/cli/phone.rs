@@ -1159,6 +1159,71 @@ fn ls_cmd(args: &[String], ctx: &Ctx) -> u8 {
     0
 }
 
+fn find_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_files {
+        return fail(ctx, 3, OFF_FILES);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    let query_str = c.positional.join(" ");
+    if query_str.trim().is_empty() {
+        return fail(ctx, 2, "usage: ef phone find <query> [--phone NAME] [-n N] [--all] [--json]");
+    }
+    let filter_id = if let Some(wanted) = c.phone.as_deref() {
+        let phones = crate::phone::link().map(|l| l.phones()).unwrap_or_default();
+        match pick(&phones, Some(wanted)) {
+            Ok((id, _, _)) => Some(id),
+            Err(e) => return fail(ctx, 1, e),
+        }
+    } else {
+        None
+    };
+    let limit = c.limit.unwrap_or(50);
+    let mut q = crate::Query::new(&query_str);
+    q.hidden = c.all;
+    q.limit = Some(if filter_id.is_some() { limit * 4 } else { limit });
+    let (total, mut entries) = crate::phone::results(&q);
+    if let Some(ref fid) = filter_id {
+        let prefix = format!("phone://{fid}/");
+        entries.retain(|e| e.uri.to_string_lossy().starts_with(&prefix));
+        entries.truncate(limit);
+    }
+    if entries.is_empty() {
+        errln!(ctx, "ef: no indexed phone files match {query_str:?} (enable Settings → Phone → Index phone files if empty)");
+        if c.json {
+            outln!(ctx, "[]");
+        }
+        return 1;
+    }
+    if c.json {
+        let arr: Vec<Value> = entries
+            .iter()
+            .map(|e| {
+                let s = e.uri.to_string_lossy();
+                let (phone_id, rel) = s.strip_prefix("phone://").and_then(|r| r.split_once('/')).unwrap_or(("", s.as_ref()));
+                json!({"phone_id": phone_id, "path": rel, "directory": e.directory, "size": e.size, "modified": e.modified})
+            })
+            .collect();
+        outln!(ctx, "{}", serde_json::to_string_pretty(&arr).unwrap_or_default());
+    } else {
+        for e in &entries {
+            let s = e.uri.to_string_lossy();
+            let rel = s.strip_prefix("phone://").and_then(|r| r.split_once('/')).map_or(s.as_ref(), |(_, p)| p);
+            if e.directory {
+                outln!(ctx, "{rel}/");
+            } else {
+                outln!(ctx, "{rel}");
+            }
+        }
+        if total > entries.len() && filter_id.is_none() {
+            errln!(ctx, "ef: showing {} of {total} matches (pass -n to see more)", entries.len());
+        }
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
