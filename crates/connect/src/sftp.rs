@@ -157,7 +157,10 @@ enum Open {
         names: std::collections::VecDeque<std::ffi::OsString>,
         sent: usize,
     },
-    File(std::fs::File),
+    File {
+        file: Arc<std::fs::File>,
+        written: bool,
+    },
 }
 
 /// The first reply is small so the laptop can show something at once; later ones are big
@@ -294,7 +297,7 @@ impl russh_sftp::server::Handler for Sftp {
 
     async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, StatusReply> {
         match self.open.get(&handle) {
-            Some(Open::File(f)) => Ok(Attrs { id, attrs: attrs(&f.metadata().map_err(code)?) }),
+            Some(Open::File { file, .. }) => Ok(Attrs { id, attrs: attrs(&file.metadata().map_err(code)?) }),
             _ => Err(StatusCode::Failure.into()),
         }
     }
@@ -339,15 +342,16 @@ impl russh_sftp::server::Handler for Sftp {
             o.create(true);
         }
         let f = blocking(|| o.open(&p)).map_err(code)?;
-        Ok(Handle { id, handle: self.handle(Open::File(f)) })
+        Ok(Handle { id, handle: self.handle(Open::File { file: Arc::new(f), written: false }) })
     }
 
     async fn read(&mut self, id: u32, handle: String, offset: u64, len: u32) -> Result<Data, StatusReply> {
-        let Some(Open::File(f)) = self.open.get_mut(&handle) else { return Err(StatusCode::Failure.into()) };
+        let Some(Open::File { file, .. }) = self.open.get(&handle) else { return Err(StatusCode::Failure.into()) };
+        let f = file.clone();
         let mut data = vec![0u8; len.min(256 * 1024) as usize];
         let n = blocking(|| {
-            f.seek(SeekFrom::Start(offset))?;
-            f.read(&mut data)
+            use std::os::unix::fs::FileExt;
+            f.read_at(&mut data, offset)
         })
         .map_err(code)?;
         if n == 0 {
@@ -358,18 +362,22 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn write(&mut self, id: u32, handle: String, offset: u64, data: Vec<u8>) -> Result<Status, StatusReply> {
-        let Some(Open::File(f)) = self.open.get_mut(&handle) else { return Err(StatusCode::Failure.into()) };
+        let Some(Open::File { file, written }) = self.open.get_mut(&handle) else { return Err(StatusCode::Failure.into()) };
+        *written = true;
+        let f = file.clone();
         blocking(|| {
-            f.seek(SeekFrom::Start(offset))?;
-            f.write_all(&data)
+            use std::os::unix::fs::FileExt;
+            f.write_all_at(&data, offset)
         })
         .map_err(code)?;
         Ok(ok(id))
     }
 
     async fn close(&mut self, id: u32, handle: String) -> Result<Status, StatusReply> {
-        if let Some(Open::File(f)) = self.open.remove(&handle) {
-            let _ = blocking(|| f.sync_all());
+        if let Some(Open::File { file, written }) = self.open.remove(&handle)
+            && written
+        {
+            let _ = blocking(|| file.sync_data());
         }
         Ok(ok(id))
     }
@@ -404,8 +412,9 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn fsetstat(&mut self, id: u32, handle: String, a: FileAttributes) -> Result<Status, StatusReply> {
-        if let Some(Open::File(f)) = self.open.get(&handle) {
-            set(f, &a).map_err(code)?;
+        if let Some(Open::File { file, written }) = self.open.get_mut(&handle) {
+            *written = true;
+            set(file, &a).map_err(code)?;
         }
         Ok(ok(id))
     }
