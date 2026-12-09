@@ -116,6 +116,8 @@ impl Atlas {
         height: u32,
         pixels: &[u8],
     ) -> Option<Entry> {
+        self.maybe_shrink(device, encoder);
+
         let entry = {
             let current_size = self.layers.len();
             let entry = self.allocate(width, height)?;
@@ -436,6 +438,102 @@ impl Atlas {
                 depth_or_array_layers: 1,
             },
         );
+    }
+
+    /// Reclaim trailing empty 16 MiB atlas layers when at least two trailing layers are unused.
+    pub fn maybe_shrink(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        let min_layers = match self.backend {
+            wgpu::Backend::Gl => 2,
+            _ => 1,
+        };
+        let used_layers = self
+            .layers
+            .iter()
+            .rposition(|l| !l.is_empty())
+            .map_or(min_layers, |last| (last + 1).max(min_layers));
+        if self.layers.len().saturating_sub(used_layers) < 2 {
+            return;
+        }
+        self.layers.truncate(used_layers);
+        let depth_or_array_layers = match self.backend {
+            wgpu::Backend::Gl if self.layers.len().is_multiple_of(6) => {
+                self.layers.len() as u32 + 1
+            }
+            _ => self.layers.len() as u32,
+        };
+        let new_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("iced_wgpu::image texture atlas"),
+            size: wgpu::Extent3d {
+                width: self.size,
+                height: self.size,
+                depth_or_array_layers,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: if color::GAMMA_CORRECTION {
+                wgpu::TextureFormat::Rgba8UnormSrgb
+            } else {
+                wgpu::TextureFormat::Rgba8Unorm
+            },
+            usage: wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        for (i, layer) in self.layers.iter().enumerate() {
+            if layer.is_empty() {
+                continue;
+            }
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: i as u32,
+                    },
+                    aspect: wgpu::TextureAspect::default(),
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &new_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: i as u32,
+                    },
+                    aspect: wgpu::TextureAspect::default(),
+                },
+                wgpu::Extent3d {
+                    width: self.size,
+                    height: self.size,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        self.texture = new_texture;
+        self.texture_view =
+            self.texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+        self.texture_bind_group =
+            Arc::new(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("iced_wgpu::image texture atlas bind group"),
+                layout: &self.texture_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &self.texture_view,
+                    ),
+                }],
+            }));
     }
 
     fn grow(
