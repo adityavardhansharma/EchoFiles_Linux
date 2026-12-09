@@ -23,7 +23,7 @@ mimalloc.workspace = true
 rayon.workspace = true
 rustix.workspace = true
 libc = "0.2"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
 png = "0.17"
 
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }

@@ -178,7 +178,7 @@ impl Thumbs {
     }
 }
 
-const DECODE: [&str; 7] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "jfif"];
+const DECODE: [&str; 9] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "jfif", "tif", "tiff"];
 
 fn ext(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
@@ -319,13 +319,22 @@ fn write_cached(file: &Path, px: &Pixels, uri: &str, mtime: i64) {
     let _ = std::fs::create_dir_all(dir);
     let Ok(tmp) = tempfile::NamedTempFile::new_in(dir) else { return };
     let Ok(f) = tmp.reopen() else { return };
+    let opaque = px.rgba.chunks_exact(4).all(|p| p[3] == 255);
     let mut enc = png::Encoder::new(BufWriter::new(f), px.width, px.height);
-    enc.set_color(png::ColorType::Rgba);
+    enc.set_color(if opaque { png::ColorType::Rgb } else { png::ColorType::Rgba });
     enc.set_depth(png::BitDepth::Eight);
     enc.set_compression(png::Compression::Fast);
     let _ = enc.add_text_chunk("Thumb::URI".into(), uri.into());
     let _ = enc.add_text_chunk("Thumb::MTime".into(), mtime.to_string());
-    let ok = enc.write_header().and_then(|mut w| w.write_image_data(&px.rgba)).is_ok();
+    let ok = if opaque {
+        let mut rgb = Vec::with_capacity((px.rgba.len() / 4) * 3);
+        for p in px.rgba.chunks_exact(4) {
+            rgb.extend_from_slice(&p[..3]);
+        }
+        enc.write_header().and_then(|mut w| w.write_image_data(&rgb)).is_ok()
+    } else {
+        enc.write_header().and_then(|mut w| w.write_image_data(&px.rgba)).is_ok()
+    };
     if ok {
         let _ = tmp.persist(file);
     } else {
@@ -451,7 +460,7 @@ fn run_thumbnailer(p: &Path, uri: &str, cancel: &AtomicBool) -> Option<Pixels> {
             let _ = child.wait();
             return None;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
