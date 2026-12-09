@@ -43,15 +43,30 @@ pub struct NameKeys {
 
 impl NameKeys {
     pub fn build(listing: &Listing) -> Self {
+        const CHUNK: usize = 4096;
         let n = listing.len();
-        // Build per-chunk arenas in parallel, then stitch them together.
-        let parts: Vec<(Vec<u8>, Vec<u32>)> = (0..n)
-            .collect::<Vec<_>>()
-            .par_chunks(4096)
-            .map(|chunk| {
-                let mut bytes = Vec::with_capacity(chunk.len() * 20);
-                let mut ends = Vec::with_capacity(chunk.len());
-                for &i in chunk {
+        // Fast sequential path for small/medium folders: single allocation, zero rayon overhead.
+        if n < CHUNK * 2 {
+            let mut bytes = Vec::with_capacity(n * 20);
+            let mut off = Vec::with_capacity(n + 1);
+            off.push(0);
+            for i in 0..n {
+                push_key(&mut bytes, listing.name_bytes(i));
+                off.push(bytes.len() as u32);
+            }
+            return Self { bytes, off };
+        }
+        // Build per-chunk arenas in parallel directly over chunk indices (no `(0..n).collect()`).
+        let num_chunks = n.div_ceil(CHUNK);
+        let parts: Vec<(Vec<u8>, Vec<u32>)> = (0..num_chunks)
+            .into_par_iter()
+            .map(|c| {
+                let start = c * CHUNK;
+                let end = (start + CHUNK).min(n);
+                let len = end - start;
+                let mut bytes = Vec::with_capacity(len * 20);
+                let mut ends = Vec::with_capacity(len);
+                for i in start..end {
                     push_key(&mut bytes, listing.name_bytes(i));
                     ends.push(bytes.len() as u32);
                 }
