@@ -47,7 +47,7 @@ abstract class UniffiKotlin @Inject constructor(private val exec: ExecOperations
     exec.exec {
       workingDir = workspace
       commandLine(
-        "cargo", "run", "-q", "-p", "echoconnect-core", "--bin", "uniffi-bindgen", "--",
+        "cargo", "run", "-q", "-p", "echoconnect-core", "--features", "bindgen", "--bin", "uniffi-bindgen", "--",
         "generate", "--library", "target/debug/libechoconnect.so", "--language", "kotlin",
         "--no-format", "--out-dir", outputDir.get().asFile.absolutePath,
       )
@@ -104,8 +104,14 @@ android {
   }
 
   buildTypes {
+    debug {
+      ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      ndk { abiFilters.clear(); abiFilters += "arm64-v8a" }
       if (System.getenv("ECHOCONNECT_KEYSTORE") != null) signingConfig = signingConfigs.getByName("release")
     }
   }
