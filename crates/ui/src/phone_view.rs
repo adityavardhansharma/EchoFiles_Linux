@@ -1335,12 +1335,17 @@ impl App {
             group.push(ph);
         }
         col = flush(col, &day, &group);
-        if shown.len() > limit {
+        if shown.len() > limit || self.phone.photo_more {
+            let label = if shown.len() > limit {
+                format!("Show more ({} loaded{})", shown.len() - limit, if self.phone.photo_more { "+" } else { "" })
+            } else {
+                "Load more photos".to_string()
+            };
             col = col.push(
                 container(w::text_button(
                     p,
                     &self.icons,
-                    &format!("Show more ({} left)", shown.len() - limit),
+                    &label,
                     Some("arrow-down"),
                     None,
                     Variant::Secondary,
