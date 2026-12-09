@@ -234,6 +234,7 @@ pub struct MappedIndex {
     parent_at: usize,
     folded_len: usize,
     orig_len: usize,
+    trigrams: std::sync::OnceLock<crate::trigram::TrigramBlocks>,
 }
 
 impl MappedIndex {
@@ -297,6 +298,7 @@ impl MappedIndex {
             parent_at,
             folded_len,
             orig_len,
+            trigrams: std::sync::OnceLock::new(),
         };
         let ok = if hash != 0 { m.validate_header_fast() } else { m.validate() };
         ok.then_some(m).ok_or_else(bad)
@@ -366,6 +368,14 @@ impl MappedIndex {
                 orig: &self.map[folded_at + self.folded_len..folded_at + self.folded_len + self.orig_len],
             },
         }
+    }
+
+    /// Lazily-built block trigram bloom filter for skipping non-matching `folded` blocks.
+    pub fn trigrams(&self) -> &crate::trigram::TrigramBlocks {
+        self.trigrams.get_or_init(|| {
+            let v = self.view();
+            crate::trigram::TrigramBlocks::build(v.foff, v.folded)
+        })
     }
 
     pub fn root(&self) -> &Path {

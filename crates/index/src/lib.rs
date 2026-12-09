@@ -30,6 +30,7 @@ pub(crate) mod matcher;
 pub mod pattern;
 mod store;
 pub mod suggest;
+pub mod trigram;
 pub mod units;
 mod view;
 mod walk;

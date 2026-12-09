@@ -431,6 +431,8 @@ fn index_walk(
         )
         .max_by_key(Vec::len);
     let finder = literal.as_ref().map(memchr::memmem::Finder::new);
+    let trigram_sig = literal.as_deref().and_then(crate::trigram::needle_sig);
+    let trigrams = (trigram_sig.is_some() && (last - first) >= 16_384).then(|| m.trigrams());
     // Split the id range into chunks searched in parallel; each finds its own candidates
     // (names containing the literal, one SIMD scan of its slice of the folded arena) and
     // rebuilds the folder states it needs from the scope down, so chunks are independent.
@@ -444,6 +446,11 @@ fn index_walk(
         .map(|(a, b)| {
             let mut hits = Vec::new();
             let mut holes = Vec::new();
+            if let (Some(tb), Some(sig)) = (trigrams, trigram_sig.as_ref())
+                && !tb.range_may_match(a as usize, b as usize, sig)
+            {
+                return (hits, holes);
+            }
             let mut st = vec![root_state.clone()];
             match &finder {
                 Some(finder) => {
