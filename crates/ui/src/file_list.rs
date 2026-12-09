@@ -257,6 +257,8 @@ struct State {
     visible: (usize, usize, bool),
     /// The folder a peek was reported for.
     peeked: Option<usize>,
+    /// Column header currently hovered (prevents 1 px mouse moves from forcing redraws).
+    header_hover: Option<SortBy>,
 }
 
 /// Anchor and endpoint are content coordinates, so wheel scrolling keeps the anchor fixed.
@@ -797,14 +799,19 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for FileList<'a, 
                 } else if state.drop_hover.is_some() {
                     state.drop_hover = None;
                 }
-                if hit != state.hover.map(|h| h.0) {
-                    state.hover = hit.map(|pos| (pos, Instant::now()));
-                    if state.peeked.is_some() && state.peeked != hit {
-                        unpeek(state, shell);
+                let header_hit = if !self.headless() && header.contains(*position) {
+                    Some(header_column(&self.columns_for(bounds), position.x))
+                } else {
+                    None
+                };
+                if hit != state.hover.map(|h| h.0) || header_hit != state.header_hover {
+                    if hit != state.hover.map(|h| h.0) {
+                        state.hover = hit.map(|pos| (pos, Instant::now()));
+                        if state.peeked.is_some() && state.peeked != hit {
+                            unpeek(state, shell);
+                        }
                     }
-                    shell.request_redraw();
-                } else if over {
-                    // Header hover follows the pointer too.
+                    state.header_hover = header_hit;
                     shell.request_redraw();
                 }
             }
