@@ -1,6 +1,7 @@
 //! EchoFiles filesystem core: no UI dependencies.
 
 pub mod fmt;
+pub mod hw;
 pub mod listing;
 pub mod ops;
 pub mod sort;

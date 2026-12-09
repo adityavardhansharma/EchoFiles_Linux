@@ -1,0 +1,6 @@
+{"test": "idle", "app": "EchoFiles", "round": 0, "idle_cpu_ms_per_s": 3.5, "idle_wakeups_s": 45.65, "idle_rss_kb": 149116, "idle_pss_kb": 131982, "churn_cpu_ms_per_s": 863.0, "churn_wakeups_s": 1007.8}
+{"test": "idle", "app": "Strata", "round": 0, "idle_cpu_ms_per_s": 1.5, "idle_wakeups_s": 10.15, "idle_rss_kb": 254428, "idle_pss_kb": 232619, "churn_cpu_ms_per_s": 511.3333333333333, "churn_wakeups_s": 44.266666666666666}
+{"test": "idle", "app": "Strata", "round": 1, "idle_cpu_ms_per_s": 1.0, "idle_wakeups_s": 10.2, "idle_rss_kb": 253936, "idle_pss_kb": 232195, "churn_cpu_ms_per_s": 512.3333333333334, "churn_wakeups_s": 43.666666666666664}
+{"test": "idle", "app": "EchoFiles", "round": 1, "idle_cpu_ms_per_s": 3.5, "idle_wakeups_s": 44.7, "idle_rss_kb": 144132, "idle_pss_kb": 127169, "churn_cpu_ms_per_s": 853.6666666666666, "churn_wakeups_s": 1053.8}
+{"test": "idle", "app": "EchoFiles", "round": 2, "idle_cpu_ms_per_s": 3.5, "idle_wakeups_s": 44.1, "idle_rss_kb": 142844, "idle_pss_kb": 125834, "churn_cpu_ms_per_s": 879.3333333333334, "churn_wakeups_s": 987.3}
+{"test": "idle", "app": "Strata", "round": 2, "idle_cpu_ms_per_s": 9.0, "idle_wakeups_s": 35.25, "idle_rss_kb": 254364, "idle_pss_kb": 232732, "churn_cpu_ms_per_s": 492.3333333333333, "churn_wakeups_s": 53.13333333333333}

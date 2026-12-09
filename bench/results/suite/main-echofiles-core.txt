@@ -1,0 +1,66 @@
+   Compiling rustix v1.1.5
+   Compiling linux-raw-sys v0.12.1
+   Compiling bitflags v2.13.2
+   Compiling crossbeam-utils v0.8.23
+   Compiling quote v1.0.47
+   Compiling cfg-if v1.0.5
+   Compiling clap_lex v1.1.1
+   Compiling anstyle v1.0.14
+   Compiling once_cell v1.21.4
+   Compiling libc v0.2.189
+   Compiling fastrand v2.5.0
+   Compiling either v1.18.0
+   Compiling condtype v1.3.0
+   Compiling regex-lite v0.1.9
+   Compiling syn v2.0.119
+   Compiling crossbeam-epoch v0.9.21
+   Compiling crossbeam-deque v0.8.8
+   Compiling rayon-core v1.13.0
+   Compiling getrandom v0.4.3
+   Compiling rayon v1.12.0
+   Compiling tempfile v3.27.0
+   Compiling terminal_size v0.4.4
+   Compiling clap_builder v4.6.7
+   Compiling echofiles-core v0.1.0 (/home/adityavardhansharma/.cache/ef-main/crates/core)
+   Compiling divan-macros v0.1.21
+   Compiling clap v4.6.7
+   Compiling divan v0.1.21
+    Finished `bench` profile [optimized] target(s) in 16.53s
+     Running unittests src/lib.rs (target/release/deps/ef_core-067af5f50f4c78d3)
+
+running 13 tests
+test fmt::tests::counts ... ignored
+test fmt::tests::sizes ... ignored
+test listing::tests::lists_names_kinds_and_sizes ... ignored
+test ops::tests::copy_with_conflicts_and_undo ... ignored
+test ops::tests::move_and_undo ... ignored
+test ops::tests::names ... ignored
+test ops::tests::rename_refuses_to_clobber ... ignored
+test ops::tests::unique_names ... ignored
+test sort::tests::leading_zeros_tie ... ignored
+test sort::tests::natural_order ... ignored
+test sort::tests::size_order_is_transitive_with_folders_mixed_in ... ignored
+test trash::tests::encodes_and_decodes_paths ... ignored
+test trash::tests::trashes_and_restores ... ignored
+
+test result: ok. 0 passed; 0 failed; 13 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/mkcorpus.rs (target/release/deps/mkcorpus-56e632bccf032d84)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running benches/listing.rs (target/release/deps/listing-994e2afae4ea2bf4)
+Timer precision: 907 ns
+listing          fastest       │ slowest       │ median        │ mean          │ samples │ iters
+├─ full_listing                │               │               │               │         │
+│  ├─ d10k       5.481 ms      │ 9.717 ms      │ 6.586 ms      │ 6.731 ms      │ 100     │ 100
+│  ╰─ d100k      36.84 ms      │ 54.89 ms      │ 37.81 ms      │ 38.37 ms      │ 100     │ 100
+├─ names_only                  │               │               │               │         │
+│  ├─ d10k       2.038 ms      │ 3.033 ms      │ 2.055 ms      │ 2.068 ms      │ 100     │ 100
+│  ╰─ d100k      23.4 ms       │ 25.59 ms      │ 24.01 ms      │ 24.08 ms      │ 100     │ 100
+╰─ sort_by_name                │               │               │               │         │
+   ├─ d10k       1.715 ms      │ 2.939 ms      │ 1.754 ms      │ 1.799 ms      │ 100     │ 100
+   ╰─ d100k      5.984 ms      │ 10.03 ms      │ 6.832 ms      │ 7.055 ms      │ 100     │ 100
+

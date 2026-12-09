@@ -1,0 +1,19 @@
+| Corpus | `find -iname '*report*'` | `fd -HI -i -F report` |
+|---|---|---|
+| flat 100 | 1.7 ms (29 hits) | 11.1 ms (29 hits) |
+| flat 1,000 | 1.9 ms (275 hits) | 11.5 ms (275 hits) |
+| flat 10,000 | 8.9 ms (2593 hits) | 12.2 ms (2593 hits) |
+| flat 100,000 | 98.5 ms (26182 hits) | 58.9 ms (26182 hits) |
+| tree 100 | 2.7 ms (30 hits) | 11.5 ms (30 hits) |
+| tree 1,000 | 2.5 ms (284 hits) | 11.7 ms (284 hits) |
+| tree 10,000 | 21.6 ms (2626 hits) | 12.6 ms (2626 hits) |
+| tree 100,000 | 87.1 ms (26215 hits) | 19.0 ms (26215 hits) |
+
+| Corpus | Query | `find` | `fd` |
+|---|---|---|---|
+| flat 100,000 | `zqxj` | 83.9 ms (0 hits) | 57.2 ms (0 hits) |
+| flat 100,000 | `report` | 96.5 ms (26182 hits) | 62.2 ms (26182 hits) |
+| flat 100,000 | `e` | 84.0 ms (67374 hits) | 60.3 ms (67374 hits) |
+| tree 100,000 | `zqxj` | 72.9 ms (0 hits) | 17.3 ms (0 hits) |
+| tree 100,000 | `report` | 75.7 ms (26215 hits) | 19.6 ms (26215 hits) |
+| tree 100,000 | `e` | 84.9 ms (67413 hits) | 24.5 ms (67412 hits) |

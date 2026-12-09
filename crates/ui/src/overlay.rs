@@ -13,6 +13,7 @@ use ef_core::trash;
 use iced::widget::{Space, button, column, container, mouse_area, pin, row, scrollable, span, stack, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Point, Shadow, Task, Vector};
 
+use crate::tools::ToolMsg;
 use crate::actions::{FileMsg, place_name};
 use crate::app::{App, Message};
 use crate::drives::DriveMsg;
@@ -199,6 +200,11 @@ pub enum Dialog {
         cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
         opened: Instant,
     },
+    /// A question from the file tools (`tools.rs`): archive password, compress, …
+    Tool {
+        dialog: crate::tools::ToolDialog,
+        opened: Instant,
+    },
 }
 
 impl Dialog {
@@ -212,6 +218,7 @@ impl Dialog {
             | Dialog::Login { opened, .. }
             | Dialog::Question { opened, .. }
             | Dialog::EmptyTrash { opened, .. }
+            | Dialog::Tool { opened, .. }
             | Dialog::Properties { opened, .. } => *opened,
         }
     }
@@ -383,6 +390,7 @@ impl App {
 
     fn menu_entries(&self, target: MenuFor) -> Vec<Entry> {
         let f = Message::File;
+        let tool = Message::Tool;
         match target {
             MenuFor::Files { pane, on_item } => {
                 let Some(p) = self.pane_by_id(pane) else { return Vec::new() };
@@ -420,6 +428,7 @@ impl App {
                     e.push(item("cut", "Cut", Some("Ctrl+X"), f(FileMsg::Cut)));
                     e.push(item("copy", "Copy", Some("Ctrl+C"), f(FileMsg::Copy)));
                     e.push(item("paste", "Paste", Some("Ctrl+V"), f(FileMsg::Paste)));
+                    e.push(item("link", "Paste as links", Some("Ctrl+Shift+V"), tool(ToolMsg::PasteLinks)));
                     if one_dir && self.clip.is_some() {
                         e.push(item("paste", "Paste into folder", None, f(FileMsg::PasteInto(targets[0].clone()))));
                     }
@@ -479,7 +488,19 @@ impl App {
                             checked: false,
                         }));
                     }
-                    e.push(item("link", "Copy path", Some("Ctrl+Shift+C"), f(FileMsg::CopyPath)));
+                    if !targets.is_empty() && targets.iter().all(|t| crate::tools::is_archive(t)) {
+                        e.push(item("archive", "Extract here", None, tool(ToolMsg::Extract)));
+                    }
+                    e.push(item("compress", "Compress…", None, tool(ToolMsg::AskCompress)));
+                    e.push(submenu(
+                        "link",
+                        "Copy as",
+                        vec![
+                            check("link", "Path", Some("Ctrl+Shift+C"), f(FileMsg::CopyPath), false),
+                            check("rename", "Name", None, tool(ToolMsg::CopyName), false),
+                            check("external", "Link (file://)", None, tool(ToolMsg::CopyUri), false),
+                        ],
+                    ));
                     if windows {
                         let hint = targets.first().and_then(|t| self.windows_path(t));
                         e.push(Entry::Item(MenuItem {
@@ -557,7 +578,9 @@ impl App {
                     e.push(item("folder-plus", "New folder", Some("Ctrl+Shift+N"), f(FileMsg::NewFolder)));
                     e.push(item("file-plus", "New file", None, f(FileMsg::NewFile)));
                     e.push(item("paste", "Paste", Some("Ctrl+V"), f(FileMsg::Paste)));
+                    e.push(item("link", "Paste as links", Some("Ctrl+Shift+V"), tool(ToolMsg::PasteLinks)));
                     e.push(item("check", "Select all", Some("Ctrl+A"), f(FileMsg::SelectAll)));
+                    e.push(item("swap", "Invert selection", Some("Ctrl+I"), tool(ToolMsg::InvertSelection)));
                     e.push(Entry::Sep);
                     e.push(submenu(
                         "grid",
@@ -787,6 +810,12 @@ impl App {
             ("rename", "Rename", Some("F2"), f(FileMsg::StartRename)),
             ("trash", "Move to Trash", Some("Del"), f(FileMsg::Trash)),
             ("check", "Select all", Some("Ctrl+A"), f(FileMsg::SelectAll)),
+            ("swap", "Invert selection", Some("Ctrl+I"), Message::Tool(ToolMsg::InvertSelection)),
+            ("link", "Paste as links", Some("Ctrl+Shift+V"), Message::Tool(ToolMsg::PasteLinks)),
+            ("archive", "Extract archive here", None, Message::Tool(ToolMsg::Extract)),
+            ("compress", "Compress selection…", None, Message::Tool(ToolMsg::AskCompress)),
+            ("rename", "Copy name", None, Message::Tool(ToolMsg::CopyName)),
+            ("external", "Copy as link (file://)", None, Message::Tool(ToolMsg::CopyUri)),
             ("plus", "New tab", Some("Ctrl+T"), Message::NewTab),
             ("close", "Close tab", Some("Ctrl+W"), Message::CloseTab(self.tab)),
             ("columns", "Toggle dual pane", Some("F3"), Message::ToggleDual),
@@ -1059,6 +1088,7 @@ impl App {
                 Some(Dialog::Password { .. }) => self.ui_update(UiMsg::PasswordSubmit),
                 Some(Dialog::Login { .. }) => self.net_update(crate::network::NetMsg::LoginSubmit),
                 Some(Dialog::Properties { .. }) => self.ui_update(UiMsg::CloseDialog),
+                Some(Dialog::Tool { .. }) => self.tool_update(crate::tools::ToolMsg::Submit),
                 // Destructive dialogs never act on Enter.
                 _ => Task::none(),
             },
@@ -1580,6 +1610,7 @@ impl App {
                 self.dialog_frame("lock", "Password needed".into(), body.into(), foot, false, *opened)
             }
             Dialog::Properties { .. } => self.properties_dialog()?,
+            Dialog::Tool { dialog, opened } => self.tool_dialog(dialog, *opened),
             Dialog::Login { ask, user, domain, password, guest, remember, opened } => {
                 self.login_dialog(ask, user, domain, password, *guest, *remember, *opened)
             }
@@ -1620,13 +1651,16 @@ impl App {
                     && (t.started.elapsed() > Duration::from_millis(400) || t.finished.is_some())
             })
             .collect();
-        if self.toasts.is_empty() && transfers.is_empty() {
+        if self.toasts.is_empty() && transfers.is_empty() && self.jobs.is_empty() {
             return None;
         }
         let p = &self.palette;
         let mut col = column![].spacing(style::SPACE_3).align_x(Alignment::End);
         for t in transfers {
             col = col.push(self.transfer_toast(t));
+        }
+        for j in &self.jobs {
+            col = col.push(self.job_toast(j));
         }
         let hidden = self.toasts.len().saturating_sub(3);
         if hidden > 0 {

@@ -1,0 +1,29 @@
+# Operation benchmarks for EchoFiles' engine (copy, move, trash, undo, index, search).
+# Built once per checkout: bench/run_ops.py copies this folder into the `main` worktree and
+# builds it there, and builds it here with `--features branch`, so the same code runs
+# against both versions of the crates. Not a workspace member.
+[package]
+name = "efbench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+# This branch's crates (APIs main doesn't have: `search_counted`, `Ranker`).
+branch = []
+
+[dependencies]
+ef-core = { path = "../../crates/core", package = "echofiles-core" }
+ef-index = { path = "../../crates/index", package = "echofiles-index" }
+ef-config = { path = "../../crates/config", package = "echofiles-config" }
+mimalloc = "0.1"
+libc = "0.2"
+
+# Same settings as the app's release profile.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+opt-level = 3

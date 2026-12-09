@@ -1244,7 +1244,10 @@ impl Undo {
                 Ok(format!("Moved {} {} to the Trash", made.len(), if made.len() == 1 { "copy" } else { "copies" }))
             }
             Undo::Create(p) => {
-                let r = if p.is_dir() {
+                // A link is removed itself, whatever it points to.
+                let r = if fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
+                    fs::remove_file(p)
+                } else if p.is_dir() {
                     fs::remove_dir(p)
                 } else if fs::metadata(p).is_ok_and(|m| m.len() == 0) {
                     fs::remove_file(p)

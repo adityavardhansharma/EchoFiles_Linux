@@ -139,6 +139,8 @@ pub enum Message {
     WindowClosed(window::Id),
     Settings(SettingsMsg),
     Resized(iced::Size),
+    /// Archives, clipboard extras and the other file tools (`tools.rs`).
+    Tool(crate::tools::ToolMsg),
 }
 
 pub const SEARCH_ID: &str = "search";
@@ -229,6 +231,8 @@ pub struct App {
     pub(crate) preview_generation: u64,
     pub(crate) rename: Option<Rename>,
     pub(crate) transfers: Vec<Transfer>,
+    /// Extractions and other long jobs, shown as cards with a bar.
+    pub(crate) jobs: Vec<crate::tools::Job>,
     pub(crate) drag: Option<Drag>,
     pub(crate) sidebar_drag: Option<(f32, f32)>,
     pub(crate) drop_place: Option<PathBuf>,
@@ -391,6 +395,18 @@ fn is_media_name(name: &std::ffi::OsStr) -> bool {
     )
 }
 
+/// The order a folder opens in until you pick one: newest first in Downloads, Pictures and
+/// Videos (what just arrived is what you came for), by name everywhere else.
+pub(crate) fn default_sort(dir: &Path) -> SortSpec {
+    let home = config::home();
+    let (pictures, videos) = media_dirs();
+    if dir == home.join("Downloads") || dir == pictures || dir == videos || dir == home.join("Pictures") || dir == home.join("Videos") {
+        SortSpec { by: SortBy::Modified, descending: true, ..SortSpec::default() }
+    } else {
+        SortSpec::default()
+    }
+}
+
 fn view_modes_file() -> PathBuf {
     config::state_dir().join("view-modes")
 }
@@ -487,6 +503,7 @@ impl App {
             preview_generation: 0,
             rename: None,
             transfers: Vec::new(),
+            jobs: Vec::new(),
             drag: None,
             sidebar_drag: None,
             drop_place: None,
@@ -690,7 +707,7 @@ impl App {
     pub(crate) fn load_active(&mut self, dir: PathBuf) -> Task<Message> {
         let hidden = self.show_hidden;
         let layout = self.layout_for(&dir);
-        let sort = self.folders.sort(&dir).unwrap_or_default();
+        let sort = self.folders.sort(&dir).unwrap_or_else(|| default_sort(&dir));
         let zoom = self.folders.zoom(&dir);
         let pane = self.pane_mut();
         pane.layout = layout;
@@ -873,7 +890,7 @@ impl App {
     }
 
     pub(crate) fn request_exit(&mut self) -> Task<Message> {
-        if crate::actions::busy() || self.undo_busy || self.transfers.iter().any(|t| t.running()) {
+        if crate::actions::busy() || self.undo_busy || !self.jobs.is_empty() || self.transfers.iter().any(|t| t.running()) {
             self.notice = Some("File operations are still running. Wait for them to finish, or cancel them before quitting.".into());
             return Task::none();
         }
@@ -1334,6 +1351,7 @@ impl App {
             }
             Message::Escape => self.escape(),
             Message::Settings(m) => self.settings_update(m),
+            Message::Tool(m) => self.tool_update(m),
             Message::Key(keyboard::Event::KeyPressed { key, modifiers, text, .. }) => self.key(key, modifiers, text),
             Message::Key(keyboard::Event::ModifiersChanged(m)) => {
                 self.modifiers = m;
@@ -1363,6 +1381,10 @@ impl App {
                 match (self.drag.take(), place) {
                     (Some(d), Some(dest)) if dest == crate::phone_view::drop_target() => {
                         Task::batch([t, self.phone_update(PhoneMsg::SendPaths(d.paths))])
+                    }
+                    // Dropped on a Trash in the sidebar: trashed, not moved into its folder.
+                    (Some(d), Some(dest)) if ef_core::trash::is_trash_files(&dest) => {
+                        Task::batch([t, self.file_update(FileMsg::TrashPaths(d.paths))])
                     }
                     (Some(d), Some(dest)) => Task::batch([t, self.drop_paths(d.paths, dest)]),
                     _ => t,
@@ -1522,7 +1544,7 @@ impl App {
                 let t = pane.reorder(hidden);
                 // Remembered for this folder; the usual order isn't worth a line.
                 let (dir, sort) = (pane.location.clone(), pane.sort);
-                self.folders.update(&dir, |p| p.sort = (sort != SortSpec::default()).then_some(sort));
+                self.folders.update(&dir, |p| p.sort = (sort != default_sort(&dir)).then_some(sort));
                 t
             }
             Action::Context { pos, at } => {
@@ -1768,6 +1790,7 @@ impl App {
             Key::Character("c") if ctrl && shift => Some(f(FileMsg::CopyPath)),
             Key::Character("c") if ctrl => Some(f(FileMsg::Copy)),
             Key::Character("x") if ctrl => Some(f(FileMsg::Cut)),
+            Key::Character("v") | Key::Character("V") if ctrl && shift => Some(Message::Tool(crate::tools::ToolMsg::PasteLinks)),
             Key::Character("v") if ctrl => Some(f(FileMsg::Paste)),
             Key::Character("z") | Key::Character("Z") if ctrl && shift => Some(f(FileMsg::Redo)),
             Key::Character("y") | Key::Character("Y") if ctrl && shift => Some(Message::ToggleTenxer),
@@ -1794,6 +1817,7 @@ impl App {
             Key::Character("f") if ctrl => Some(Message::OpenFilter(self.pane().filter_bar && self.pane().deep)),
             Key::Character("/") => Some(Message::FocusSearch),
             Key::Character("h") if ctrl => Some(Message::ToggleHidden),
+            Key::Character("i") if ctrl => Some(Message::Tool(crate::tools::ToolMsg::InvertSelection)),
             Key::Character("e") if ctrl => {
                 let s = if self.pane().scope == Scope::Folder { Scope::Everywhere } else { Scope::Folder };
                 Some(Message::SetScope(s))
@@ -1862,6 +1886,7 @@ impl App {
     fn animating(&self) -> bool {
         let fresh = |t: Instant| t.elapsed() < Duration::from_millis(400);
         self.transfers.iter().any(|t| t.running())
+            || !self.jobs.is_empty()
             || self.preview_counting()
             || self.props_counting()
             || self.sel_size.as_ref().is_some_and(|s| !s.1.done.load(Ordering::Relaxed))

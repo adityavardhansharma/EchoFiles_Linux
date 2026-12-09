@@ -1,3 +1,6 @@
-[target.x86_64-unknown-linux-gnu]
-# Zen 2 (Ryzen 9 4900HS) supports x86-64-v3 (AVX2); see build plan §2.7
-rustflags = ["-C", "target-cpu=x86-64-v3"]
+# Portable baseline builds by default so release binaries run safely on both older
+# low-power CPUs and modern AVX2/AVX-512/NEON hardware. Hot paths (memchr, blake3,
+# fast_image_resize, ASCII folding, natural sort keys) use runtime SIMD dispatch via
+# ef_core::hw::simd_level() / is_x86_feature_detected!.
+#
+# For a local machine-specific build, pass: RUSTFLAGS="-C target-cpu=native"

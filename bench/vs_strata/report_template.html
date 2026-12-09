@@ -1,0 +1,275 @@
+<title>EchoFiles vs Strata</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root {
+  color-scheme: light;
+  --ground: #f4f6f9;
+  --surface: #ffffff;
+  --sunk: #eceff4;
+  --line: #dde2ea;
+  --ink: #12151c;
+  --ink-2: #48505f;
+  --ink-3: #747d8e;
+  --ef: #2a78d6;
+  --st: #eb6834;
+  --ef-soft: rgba(42, 120, 214, .12);
+  --st-soft: rgba(235, 104, 52, .12);
+  --focus: #2a78d6;
+  --display: "Archivo", "Archivo Narrow", "Helvetica Neue", Arial, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ground: #0e1016; --surface: #161a22; --sunk: #1d222c; --line: #2a303c;
+    --ink: #eef1f6; --ink-2: #b6bdca; --ink-3: #868e9c;
+    --ef: #3987e5; --st: #d95926; --ef-soft: rgba(57, 135, 229, .16); --st-soft: rgba(217, 89, 38, .16); --focus: #3987e5;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0e1016; --surface: #161a22; --sunk: #1d222c; --line: #2a303c;
+  --ink: #eef1f6; --ink-2: #b6bdca; --ink-3: #868e9c;
+  --ef: #3987e5; --st: #d95926; --ef-soft: rgba(57, 135, 229, .16); --st-soft: rgba(217, 89, 38, .16); --focus: #3987e5;
+}
+* { box-sizing: border-box; }
+body { background: var(--ground); color: var(--ink); font: 15px/1.6 var(--body); -webkit-font-smoothing: antialiased; padding-inline: 20px; padding-block: 0 64px; }
+.page { max-width: 1120px; margin: 0 auto; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2.2rem, 5vw, 3.6rem); font-weight: 800; font-stretch: 78%; letter-spacing: -.01em; line-height: 1.02; }
+h2 { font-size: 1.75rem; font-weight: 750; font-stretch: 82%; }
+h3 { font-size: 1.2rem; font-weight: 700; font-stretch: 90%; }
+p { margin: 0; max-width: 68ch; }
+.mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.eyebrow { font: 600 .72rem/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+a { color: var(--ef); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+header.hero { padding-block: 48px 28px; display: grid; gap: 18px; }
+.vs { display: inline-flex; gap: .35em; align-items: baseline; flex-wrap: wrap; }
+.vs .e { color: var(--ef); } .vs .s { color: var(--st); } .vs i { font-style: normal; color: var(--ink-3); font-weight: 500; font-size: .5em; }
+.lede { font-size: 1.1rem; color: var(--ink-2); }
+.machine { font: .8rem/1.5 var(--mono); color: var(--ink-3); }
+
+.score { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-block: 8px 8px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; display: grid; gap: 8px; }
+.tile .big { font: 700 2.1rem/1 var(--display); font-stretch: 80%; }
+.tile .big small { font-size: .5em; color: var(--ink-3); font-weight: 600; }
+.split { height: 8px; border-radius: 4px; overflow: hidden; display: flex; gap: 2px; background: var(--sunk); }
+.split span:first-child { background: var(--ef); } .split span:nth-child(2) { background: var(--ink-3); opacity: .45; } .split span:last-child { background: var(--st); }
+.tile .key { display: flex; gap: 14px; flex-wrap: wrap; font-size: .8rem; color: var(--ink-2); }
+
+.summary { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; display: grid; gap: 10px; margin-top: 12px; }
+.summary ul { margin: 0; padding-left: 1.1em; display: grid; gap: 6px; }
+.summary li { max-width: 92ch; }
+.summary li::marker { color: var(--ink-3); }
+
+.legend { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; font-size: .85rem; color: var(--ink-2); }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; }
+.sw.e { background: var(--ef); } .sw.s { background: var(--st); }
+.legend-bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: color-mix(in srgb, var(--ground) 88%, transparent); backdrop-filter: blur(8px); padding-block: 10px; border-bottom: 1px solid var(--line); margin-top: 28px; }
+.legend-bar .page { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
+nav.jump { display: flex; gap: 4px; flex-wrap: wrap; }
+nav.jump a { font: 500 .78rem/1 var(--body); color: var(--ink-2); text-decoration: none; padding: 6px 9px; border-radius: 6px; }
+nav.jump a:hover { background: var(--sunk); color: var(--ink); }
+
+section.group { margin-top: 44px; display: grid; gap: 22px; }
+section.group > .ghead { display: grid; gap: 6px; padding-bottom: 6px; border-bottom: 2px solid var(--ink); }
+.ghead p { color: var(--ink-2); }
+.test { display: grid; gap: 14px; scroll-margin-top: 64px; }
+.test .thead { display: grid; gap: 4px; }
+.test .src { font: .75rem/1.4 var(--mono); color: var(--ink-3); }
+.test .how { color: var(--ink-2); font-size: .92rem; }
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 12px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px 12px; display: grid; gap: 12px; align-content: start; }
+.panel .ph { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.panel .ph h4 { margin: 0; font: 600 .95rem/1.3 var(--body); }
+.panel .ph span { font-size: .72rem; color: var(--ink-3); white-space: nowrap; }
+.row { display: grid; gap: 5px; }
+.row .rl { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; font-size: .82rem; }
+.row .rl .c { color: var(--ink-2); }
+.chip { font: 600 .72rem/1 var(--mono); padding: 4px 7px; border-radius: 5px; white-space: nowrap; color: var(--ink); }
+.chip.e { background: var(--ef-soft); } .chip.s { background: var(--st-soft); } .chip.t { background: var(--sunk); color: var(--ink-2); }
+.chip .d { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
+.chip.e .d { background: var(--ef); } .chip.s .d { background: var(--st); }
+.bars { display: grid; gap: 3px; }
+.bar { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; cursor: default; }
+.track { height: 12px; position: relative; }
+.fill { height: 12px; border-radius: 0 4px 4px 0; min-width: 2px; }
+.fill.e { background: var(--ef); } .fill.s { background: var(--st); }
+.range { position: absolute; top: 5px; height: 2px; background: var(--ink); opacity: .35; }
+.val { font: .74rem/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-2); min-width: 7.5em; text-align: right; }
+.bar.miss .val { color: var(--ink-3); font-style: italic; }
+.note { font-size: .74rem; color: var(--ink-3); }
+
+.shots { display: grid; gap: 22px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 10px; }
+figure { margin: 0; display: grid; gap: 6px; }
+figure img { width: 100%; border-radius: 8px; border: 1px solid var(--line); display: block; }
+figcaption { font-size: .8rem; color: var(--ink-2); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.notes .tile p { font-size: .88rem; color: var(--ink-2); }
+details.table { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; }
+details.table summary { cursor: pointer; font-weight: 600; }
+.tw { overflow-x: auto; margin-top: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: .8rem; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td.n { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+th { font-weight: 600; color: var(--ink-2); position: sticky; top: 0; background: var(--surface); }
+
+#tip { position: fixed; pointer-events: none; z-index: 30; background: var(--ink); color: var(--ground); font: .76rem/1.45 var(--mono); padding: 8px 10px; border-radius: 6px; max-width: 280px; opacity: 0; transition: opacity .08s; }
+@media (prefers-reduced-motion: reduce) { #tip { transition: none; } }
+@media (max-width: 560px) { body { padding-inline: 16px; } .val { min-width: 6em; } }
+</style>
+
+<div class="page">
+  <header class="hero">
+    <div class="eyebrow">File manager benchmarks · run locally</div>
+    <h1 class="vs"><span class="e">EchoFiles</span><i>vs</i><span class="s">Strata</span></h1>
+    <p class="lede" id="lede"></p>
+    <div class="score" id="score"></div>
+    <div class="summary" id="summary"></div>
+    <p class="machine" id="machine"></p>
+  </header>
+</div>
+<div class="legend-bar">
+  <div class="page">
+    <div class="legend"><span><span class="sw e"></span>EchoFiles</span><span><span class="sw s"></span>Strata</span><span class="note">Median of runs · thin line = fastest to slowest run · bars scaled within each row</span></div>
+    <nav class="jump" id="jump"></nav>
+  </div>
+</div>
+<main class="page" id="main"></main>
+<div id="tip" role="tooltip"></div>
+
+<script>
+const DATA = /*__DATA__*/null;
+const APPS = ["EchoFiles", "Strata"];
+const CLS = { EchoFiles: "e", Strata: "s" };
+const TIE = 0.05;  // within 5% counts as a tie
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function fmt(v, unit) {
+  if (v == null) return "–";
+  if (unit === "ms" && v >= 10000) return (v / 1000).toFixed(1) + " s";
+  if (unit === "ms" && v >= 1000) return (v / 1000).toFixed(2) + " s";
+  const d = v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  return v.toFixed(d) + " " + unit;
+}
+function verdict(row, lower) {
+  const e = row.EchoFiles, s = row.Strata;
+  if (!e || !s) return null;
+  const a = e.med, b = s.med;
+  if (a === b || Math.abs(a - b) / Math.max(a, b) < TIE) return { who: null, x: 1 };
+  const eWins = lower ? a < b : a > b;
+  const x = lower ? Math.max(a, b) / Math.max(Math.min(a, b), 1e-9) : Math.max(a, b) / Math.min(a, b);
+  return { who: eWins ? "EchoFiles" : "Strata", x };
+}
+function chipText(v, unit) {
+  if (!v) return "";
+  if (!v.who) return `<span class="chip t">about even</span>`;
+  const word = unit === "MB" ? "less" : (unit === "/s" ? "fewer" : (unit === "%" || unit === "ms/s" ? "less" : "faster"));
+  const x = v.x >= 100 ? Math.round(v.x) : v.x >= 10 ? v.x.toFixed(0) : v.x.toFixed(1);
+  return `<span class="chip ${CLS[v.who]}"><span class="d"></span>${v.who} ${x}× ${word}</span>`;
+}
+
+// ---- tallies
+const tally = { all: { EchoFiles: 0, Strata: 0, tie: 0 } };
+for (const g of DATA.groups) {
+  tally[g.id] = { EchoFiles: 0, Strata: 0, tie: 0 };
+  for (const s of g.sections) for (const m of s.metrics) if (m.head) for (const r of m.data) {
+    const v = verdict(r, m.lower); if (!v) continue;
+    const k = v.who || "tie"; tally[g.id][k]++; tally.all[k]++;
+  }
+}
+function tile(label, t) {
+  const n = t.EchoFiles + t.Strata + t.tie || 1;
+  return `<div class="tile"><div class="eyebrow">${esc(label)}</div>
+    <div class="big">${t.EchoFiles}<small> of ${n} to EchoFiles</small></div>
+    <div class="split" aria-hidden="true"><span style="flex:${t.EchoFiles}"></span><span style="flex:${t.tie}"></span><span style="flex:${t.Strata}"></span></div>
+    <div class="key"><span><span class="sw e"></span>EchoFiles ${t.EchoFiles}</span><span>Even ${t.tie}</span><span><span class="sw s"></span>Strata ${t.Strata}</span></div></div>`;
+}
+document.getElementById("score").innerHTML =
+  tile("Every headline measurement", tally.all) + DATA.groups.map(g => tile(g.title, tally[g.id])).join("");
+const M = DATA.meta || {};
+document.getElementById("lede").textContent = M.lede || "";
+document.getElementById("summary").innerHTML = M.summary ? `<h3>What the numbers say</h3><ul>${M.summary.map(s => `<li>${s}</li>`).join("")}</ul>` : "";
+document.getElementById("summary").hidden = !M.summary;
+document.getElementById("machine").textContent = M.machine || "";
+
+// ---- sections
+const jump = [];
+let html = "";
+for (const g of DATA.groups) {
+  html += `<section class="group" id="${g.id}"><div class="ghead"><div class="eyebrow">${g.id === "theirs" ? "Their tests" : "Our tests"}</div><h2>${esc(g.title)}</h2><p>${esc(g.intro)}</p></div>`;
+  for (const s of g.sections) {
+    jump.push(`<a href="#${s.id}">${esc(s.title.split(" ")[0] === "Sitting" ? "Idle" : s.title.replace("Opening a big folder", "Open").replace("File operations from the keyboard", "File ops").replace("Deleting a big tree", "Delete"))}</a>`);
+    html += `<div class="test" id="${s.id}"><div class="thead"><h3>${esc(s.title)}</h3><div class="src">${esc(s.source)}</div><p class="how">${esc(s.how)}</p></div><div class="panels">`;
+    for (const m of s.metrics) {
+      if (!m.data.length) continue;
+      html += `<div class="panel"><div class="ph"><h4>${esc(m.label)}</h4><span>${m.lower ? "lower is better" : "higher is better"}</span></div>`;
+      for (const r of m.data) {
+        const max = Math.max(...APPS.map(a => r[a] ? Math.max(r[a].max, r[a].med) : 0), 1e-9);
+        html += `<div class="row"><div class="rl"><span class="c">${esc(r.cond)}</span>${chipText(verdict(r, m.lower), m.unit)}</div><div class="bars">`;
+        for (const a of APPS) {
+          const v = r[a];
+          if (!v) { html += `<div class="bar miss"><div class="track"></div><span class="val">no result</span></div>`; continue; }
+          const w = 100 * v.med / max, lo = 100 * v.min / max, hi = 100 * v.max / max;
+          const tip = `${a} · ${r.cond}<br>${m.label}: ${fmt(v.med, m.unit)} (median of ${v.n})<br>runs: ${fmt(v.min, m.unit)} – ${fmt(v.max, m.unit)}${v.n < v.all ? `<br>${v.all - v.n} run(s) without a result` : ""}`;
+          html += `<div class="bar" tabindex="0" data-tip="${esc(tip)}" aria-label="${esc(a + " " + fmt(v.med, m.unit))}"><div class="track"><div class="fill ${CLS[a]}" style="width:${w.toFixed(2)}%"></div>` +
+                  (v.n > 1 ? `<div class="range" style="left:${lo.toFixed(2)}%;width:${Math.max(hi - lo, .4).toFixed(2)}%"></div>` : "") +
+                  `</div><span class="val">${fmt(v.med, m.unit)}</span></div>`;
+        }
+        html += `</div></div>`;
+      }
+      html += `</div>`;
+    }
+    html += `</div></div>`;
+  }
+  html += `</section>`;
+}
+
+// ---- screenshots
+if (DATA.shots.length) {
+  jump.push(`<a href="#shots">Screens</a>`);
+  html += `<section class="group" id="shots"><div class="ghead"><div class="eyebrow">Evidence</div><h2>What each app showed</h2><p>Captured by the benchmark at the end of a measured run, same window size for both.</p></div><div class="shots">`;
+  for (const s of DATA.shots) html += `<div class="pair"><figure><img src="${s.EchoFiles}" alt="EchoFiles: ${esc(s.cap)}" loading="lazy"><figcaption><span class="sw e"></span>EchoFiles · ${esc(s.cap)}</figcaption></figure><figure><img src="${s.Strata}" alt="Strata: ${esc(s.cap)}" loading="lazy"><figcaption><span class="sw s"></span>Strata · ${esc(s.cap)}</figcaption></figure></div>`;
+  html += `</div></section>`;
+}
+
+// ---- method notes + full table
+jump.push(`<a href="#method">Method</a>`);
+html += `<section class="group" id="method"><div class="ghead"><div class="eyebrow">Method</div><h2>How this was measured</h2></div><div class="notes">`;
+for (const n of (M.notes || [])) html += `<div class="tile"><h3>${esc(n[0])}</h3><p>${n[1]}</p></div>`;
+html += `</div>`;
+let rows = "";
+for (const g of DATA.groups) for (const s of g.sections) for (const m of s.metrics) for (const r of m.data) {
+  const v = verdict(r, m.lower);
+  rows += `<tr><td>${esc(s.title)}</td><td>${esc(m.label)}</td><td>${esc(r.cond)}</td><td class="n">${r.EchoFiles ? fmt(r.EchoFiles.med, m.unit) : "–"}</td><td class="n">${r.Strata ? fmt(r.Strata.med, m.unit) : "–"}</td><td>${v ? (v.who ? `${v.who} ${v.x.toFixed(2)}×` : "even") : "–"}</td></tr>`;
+}
+html += `<details class="table"><summary>Every measurement as a table</summary><div class="tw"><table><thead><tr><th>Test</th><th>Measure</th><th>Case</th><th>EchoFiles</th><th>Strata</th><th>Ahead</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+if (DATA.applog.length) {
+  const conds = [...new Set(DATA.applog.map(x => x.cond))];
+  let t = "";
+  for (const c of conds) for (const a of APPS) t += `<tr><td>${esc(c)}</td><td>${a}</td>${DATA.applog.filter(x => x.cond === c && x.app === a).map(x => `<td>${esc(x.label)}</td><td class="n">${fmt(x.med, "ms")}</td>`).join("")}</tr>`;
+  html += `<details class="table"><summary>Each app's own startup log (measured from its own process start, not comparable line for line)</summary><div class="tw"><table><tbody>${t}</tbody></table></div></details>`;
+}
+html += `</section>`;
+document.getElementById("main").innerHTML = html;
+document.getElementById("jump").innerHTML = jump.join("");
+
+// ---- tooltip
+const tip = document.getElementById("tip");
+function show(el, x, y) {
+  tip.innerHTML = el.dataset.tip; tip.style.opacity = 1;
+  const r = tip.getBoundingClientRect();
+  tip.style.left = Math.min(x + 14, innerWidth - r.width - 8) + "px";
+  tip.style.top = Math.max(8, y - r.height - 10) + "px";
+}
+document.addEventListener("pointermove", e => { const b = e.target.closest?.(".bar[data-tip]"); if (b) show(b, e.clientX, e.clientY); else tip.style.opacity = 0; });
+document.addEventListener("focusin", e => { const b = e.target.closest?.(".bar[data-tip]"); if (b) { const r = b.getBoundingClientRect(); show(b, r.left + r.width / 2, r.top); } });
+document.addEventListener("focusout", () => { tip.style.opacity = 0; });
+</script>

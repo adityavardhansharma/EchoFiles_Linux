@@ -165,6 +165,8 @@ pub enum FileMsg {
     /// (old path, new path), or (old path, the name tried, why it failed).
     Renamed(Result<(PathBuf, PathBuf), (PathBuf, String, String)>),
     Trash,
+    /// Trash these (the selection, or files dropped on the sidebar's Trash).
+    TrashPaths(Vec<PathBuf>),
     Trashed(TrashResult),
     AskDelete,
     Delete(Vec<PathBuf>),
@@ -207,7 +209,7 @@ pub enum FileMsg {
 }
 
 /// `file://` URI for the system clipboard.
-fn uri(p: &Path) -> String {
+pub(crate) fn uri(p: &Path) -> String {
     let mut out = String::from("file://");
     for &b in p.as_os_str().as_bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) {
@@ -271,7 +273,7 @@ pub(crate) fn system_clipboard_has_files() -> bool {
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l == "x-special/gnome-copied-files" || l == "text/uri-list"))
 }
 
-fn read_system_clipboard() -> Option<(Vec<PathBuf>, bool)> {
+pub(crate) fn read_system_clipboard() -> Option<(Vec<PathBuf>, bool)> {
     use std::process::Command;
     let types = Command::new("wl-paste").arg("--list-types").output().ok()?;
     let types = String::from_utf8_lossy(&types.stdout).into_owned();
@@ -553,15 +555,8 @@ impl App {
             },
             FileMsg::SystemClipboard(r, dest) => match r {
                 Some((paths, cut)) => self.start_transfer(if cut { Kind::Move } else { Kind::Copy }, paths, dest),
-                None => {
-                    self.push_toast(
-                        Tone::Accent,
-                        "Nothing to paste".into(),
-                        Some("Copy or cut files first (Ctrl+C / Ctrl+X).".into()),
-                        None,
-                    );
-                    Task::none()
-                }
+                // No files: a picture copied in another app becomes a file here.
+                None => self.tool_update(crate::tools::ToolMsg::PasteImage(dest)),
             },
             FileMsg::CopyPath => {
                 let text: Vec<String> = self.targets().iter().map(|p| p.display().to_string()).collect();
@@ -669,12 +664,17 @@ impl App {
             }
             FileMsg::Trash => {
                 let paths = self.targets();
+                self.file_update(FileMsg::TrashPaths(paths))
+            }
+            FileMsg::TrashPaths(paths) => {
+                // From the selection (Del) or dropped on the sidebar's Trash.
+                let selected = paths == self.targets();
                 if paths.is_empty() {
                     return Task::none();
                 }
                 // Items already in a trash can only be deleted for good.
                 if paths.iter().any(|p| p.parent().is_some_and(trash::is_trash_files)) {
-                    return self.file_update(FileMsg::AskDelete);
+                    return if selected { self.file_update(FileMsg::AskDelete) } else { Task::none() };
                 }
                 // Network servers have no Trash (and a `.Trash-1000` folder left on someone's
                 // share would be rude): say so and offer deleting for good.
@@ -688,7 +688,9 @@ impl App {
                 }
                 // Google Drive has its own trash: rclone moves deleted files there.
                 if paths.iter().all(|p| ef_config::is_cloud_path(p)) {
-                    self.select_after_removal();
+                    if selected {
+                        self.select_after_removal();
+                    }
                     return self.cloud_trash(paths);
                 }
                 if paths.iter().any(|p| ef_config::is_cloud_path(p)) {
@@ -698,7 +700,9 @@ impl App {
                     );
                     return Task::none();
                 }
-                self.select_after_removal();
+                if selected {
+                    self.select_after_removal();
+                }
                 background(move || Arc::new(ops::trash_all(&paths)), |r| Message::File(FileMsg::Trashed(r)))
             }
             FileMsg::Trashed(r) => {

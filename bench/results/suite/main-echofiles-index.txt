@@ -1,0 +1,148 @@
+   Compiling serde_core v1.0.229
+   Compiling winnow v1.0.4
+   Compiling syn v3.0.6
+   Compiling toml_writer v1.1.2+spec-1.1.0
+   Compiling zmij v1.0.23
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.18
+   Compiling tinyvec v1.13.3
+   Compiling libmimalloc-sys v0.1.49
+   Compiling memmap2 v0.9.11
+   Compiling mimalloc v0.1.52
+   Compiling toml_parser v1.1.3+spec-1.1.0
+   Compiling unicode-normalization v0.1.25
+   Compiling toml v1.1.6+spec-1.1.0
+   Compiling serde_derive v1.0.229
+   Compiling serde_spanned v1.1.1
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling serde_json v1.0.151
+   Compiling serde v1.0.229
+   Compiling echofiles-config v0.1.0 (/home/adityavardhansharma/.cache/ef-main/crates/config)
+   Compiling echofiles-index v0.1.0 (/home/adityavardhansharma/.cache/ef-main/crates/index)
+    Finished `bench` profile [optimized] target(s) in 19.07s
+     Running unittests src/lib.rs (target/release/deps/ef_index-21b9e68baf63ff32)
+
+running 7 tests
+test fold::tests::accents_fold_in_nfc_and_nfd ... ignored
+test fold::tests::ascii_lowercases ... ignored
+test fold::tests::cjk_and_emoji_pass_through ... ignored
+test fold::tests::invalid_utf8_is_kept ... ignored
+test fold::tests::meaningful_marks_are_kept ... ignored
+test fold::tests::special_case_rules ... ignored
+test phone::tests::offline_filters_rank_and_metadata ... ignored
+
+test result: ok. 0 passed; 0 failed; 7 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/ef.rs (target/release/deps/ef-e703185578450e26)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running benches/search.rs (target/release/deps/search-20e0df9841242ec7)
+Timer precision: 838 ns
+search                         fastest       │ slowest       │ median        │ mean          │ samples │ iters
+├─ accented                                  │               │               │               │         │
+│  ├─ 100                      552.1 ns      │ 1.79 µs       │ 564.6 ns      │ 627 ns        │ 100     │ 25600
+│  ├─ 1000                     1.9 µs        │ 2.133 µs      │ 1.919 µs      │ 1.941 µs      │ 100     │ 6400
+│  ├─ 10000                    18.76 µs      │ 20.92 µs      │ 19.14 µs      │ 19.35 µs      │ 100     │ 800
+│  ╰─ 100000                   89.67 µs      │ 2.431 ms      │ 104.5 µs      │ 149.6 µs      │ 100     │ 100
+├─ build_flat                                │               │               │               │         │
+│  ├─ 100                      40.92 µs      │ 133.6 µs      │ 42.04 µs      │ 49.98 µs      │ 100     │ 100
+│  ├─ 1000                     296.6 µs      │ 348.2 µs      │ 304.4 µs      │ 307.1 µs      │ 100     │ 100
+│  ├─ 10000                    2.936 ms      │ 6.989 ms      │ 4.531 ms      │ 4.444 ms      │ 100     │ 100
+│  ╰─ 100000                   32 ms         │ 65.32 ms      │ 46.49 ms      │ 42.02 ms      │ 100     │ 100
+├─ build_tree                                │               │               │               │         │
+│  ├─ 100                      118.3 µs      │ 356.3 µs      │ 144.1 µs      │ 161.5 µs      │ 100     │ 100
+│  ├─ 1000                     227.7 µs      │ 1.544 ms      │ 328.6 µs      │ 432.9 µs      │ 100     │ 100
+│  ├─ 10000                    1.282 ms      │ 26.12 ms      │ 1.625 ms      │ 1.894 ms      │ 100     │ 100
+│  ╰─ 100000                   12.07 ms      │ 17.61 ms      │ 13.34 ms      │ 13.44 ms      │ 100     │ 100
+├─ cjk                                       │               │               │               │         │
+│  ├─ 100                      476.8 ns      │ 537.9 ns      │ 480.5 ns      │ 486.6 ns      │ 100     │ 25600
+│  ├─ 1000                     1.574 µs      │ 1.782 µs      │ 1.585 µs      │ 1.603 µs      │ 100     │ 6400
+│  ├─ 10000                    12.88 µs      │ 43.33 µs      │ 13.58 µs      │ 14.53 µs      │ 100     │ 200
+│  ╰─ 100000                   91.91 µs      │ 439.7 µs      │ 133 µs        │ 153.2 µs      │ 100     │ 100
+├─ common_word                               │               │               │               │         │
+│  ├─ 100                      4.109 µs      │ 4.805 µs      │ 4.145 µs      │ 4.214 µs      │ 100     │ 3200
+│  ├─ 1000                     45.57 µs      │ 57.09 µs      │ 46.51 µs      │ 47.44 µs      │ 100     │ 200
+│  ├─ 10000                    237.4 µs      │ 709.3 µs      │ 243.9 µs      │ 284.3 µs      │ 100     │ 100
+│  ╰─ 100000                   742.5 µs      │ 1.898 ms      │ 954.4 µs      │ 1.034 ms      │ 100     │ 100
+├─ extension_only                            │               │               │               │         │
+│  ├─ 100                      1.343 µs      │ 1.679 µs      │ 1.356 µs      │ 1.372 µs      │ 100     │ 6400
+│  ├─ 1000                     12.68 µs      │ 14.61 µs      │ 12.92 µs      │ 13.07 µs      │ 100     │ 800
+│  ├─ 10000                    150.7 µs      │ 171.8 µs      │ 154.1 µs      │ 156.3 µs      │ 100     │ 100
+│  ╰─ 100000                   494 µs        │ 1.593 ms      │ 585.7 µs      │ 785.4 µs      │ 100     │ 100
+├─ in_folder_12k_of_100k       295.3 µs      │ 529.6 µs      │ 305.3 µs      │ 309 µs        │ 100     │ 100
+├─ in_folder_100_of_100k       1.649 µs      │ 1.847 µs      │ 1.669 µs      │ 1.689 µs      │ 100     │ 6400
+├─ indexed_flat_100k                         │               │               │               │         │
+│  ├─ e                        1.84 ms       │ 3.856 ms      │ 2.139 ms      │ 2.283 ms      │ 100     │ 100
+│  ├─ report                   695.1 µs      │ 1.895 ms      │ 840 µs        │ 888.7 µs      │ 100     │ 100
+│  ╰─ zqxj                     21.85 µs      │ 216.5 µs      │ 27.09 µs      │ 31.67 µs      │ 100     │ 100
+├─ indexed_tree_100k                         │               │               │               │         │
+│  ├─ e                        1.829 ms      │ 3.792 ms      │ 2.091 ms      │ 2.15 ms       │ 100     │ 100
+│  ├─ report                   641.4 µs      │ 1.596 ms      │ 723.2 µs      │ 776.5 µs      │ 100     │ 100
+│  ╰─ zqxj                     19.06 µs      │ 146.1 µs      │ 30.76 µs      │ 32.84 µs      │ 100     │ 100
+├─ indexed_tree_100k_top50                   │               │               │               │         │
+│  ├─ e                        525.6 µs      │ 1.609 ms      │ 560.4 µs      │ 583.9 µs      │ 100     │ 100
+│  ├─ report                   234.5 µs      │ 955.6 µs      │ 259 µs        │ 279.7 µs      │ 100     │ 100
+│  ╰─ zqxj                     19.34 µs      │ 211.1 µs      │ 26.22 µs      │ 31.67 µs      │ 100     │ 100
+├─ live_flat_100k                            │               │               │               │         │
+│  ├─ e                        54.07 ms      │ 77.19 ms      │ 70.09 ms      │ 69.91 ms      │ 100     │ 100
+│  ├─ report                   45.59 ms      │ 50.27 ms      │ 46.82 ms      │ 46.88 ms      │ 100     │ 100
+│  ╰─ zqxj                     32.92 ms      │ 34.2 ms       │ 33.01 ms      │ 33.05 ms      │ 100     │ 100
+├─ live_flat_report                          │               │               │               │         │
+│  ├─ 100                      86.74 µs      │ 189.7 µs      │ 115.6 µs      │ 119.5 µs      │ 100     │ 100
+│  ├─ 1000                     436.4 µs      │ 545.9 µs      │ 496.5 µs      │ 494.6 µs      │ 100     │ 100
+│  ├─ 10000                    4.242 ms      │ 5.392 ms      │ 4.424 ms      │ 4.495 ms      │ 100     │ 100
+│  ╰─ 100000                   46 ms         │ 51.26 ms      │ 47.36 ms      │ 47.42 ms      │ 100     │ 100
+├─ live_tree_100k                            │               │               │               │         │
+│  ├─ e                        20.77 ms      │ 36.17 ms      │ 23.02 ms      │ 23.42 ms      │ 100     │ 100
+│  ├─ report                   8.846 ms      │ 13.51 ms      │ 9.453 ms      │ 9.662 ms      │ 100     │ 100
+│  ╰─ zqxj                     3.541 ms      │ 4.72 ms       │ 3.673 ms      │ 3.7 ms        │ 100     │ 100
+├─ live_tree_report                          │               │               │               │         │
+│  ├─ 100                      71.37 µs      │ 163.4 µs      │ 82.76 µs      │ 90.94 µs      │ 100     │ 100
+│  ├─ 1000                     153 µs        │ 368.7 µs      │ 177.1 µs      │ 188.5 µs      │ 100     │ 100
+│  ├─ 10000                    791.5 µs      │ 1.123 ms      │ 841.2 µs      │ 852.2 µs      │ 100     │ 100
+│  ╰─ 100000                   8.997 ms      │ 10.16 ms      │ 9.34 ms       │ 9.371 ms      │ 100     │ 100
+├─ load_from_disk                            │               │               │               │         │
+│  ├─ 100                      9.236 µs      │ 16.44 µs      │ 9.602 µs      │ 9.901 µs      │ 100     │ 800
+│  ├─ 1000                     22.71 µs      │ 320.6 µs      │ 23.08 µs      │ 26.67 µs      │ 100     │ 400
+│  ├─ 10000                    225.9 µs      │ 524.2 µs      │ 229.8 µs      │ 236.4 µs      │ 100     │ 100
+│  ╰─ 100000                   2.963 ms      │ 5.058 ms      │ 2.992 ms      │ 3.026 ms      │ 100     │ 100
+├─ no_match                                  │               │               │               │         │
+│  ├─ 100                      223.2 ns      │ 270.5 ns      │ 226.6 ns      │ 229.4 ns      │ 100     │ 51200
+│  ├─ 1000                     495.1 ns      │ 547.2 ns      │ 502.1 ns      │ 506.8 ns      │ 100     │ 25600
+│  ├─ 10000                    3.199 µs      │ 4.548 µs      │ 3.229 µs      │ 3.281 µs      │ 100     │ 3200
+│  ╰─ 100000                   24.72 µs      │ 216.6 µs      │ 30.76 µs      │ 34.25 µs      │ 100     │ 100
+├─ one_letter_all                            │               │               │               │         │
+│  ├─ 100                      4.268 µs      │ 4.768 µs      │ 4.301 µs      │ 4.347 µs      │ 100     │ 3200
+│  ├─ 1000                     51.82 µs      │ 61.49 µs      │ 52.39 µs      │ 53.11 µs      │ 100     │ 200
+│  ├─ 10000                    609.1 µs      │ 652.8 µs      │ 627.2 µs      │ 627.7 µs      │ 100     │ 100
+│  ╰─ 100000                   2.044 ms      │ 3.549 ms      │ 2.239 ms      │ 2.321 ms      │ 100     │ 100
+├─ one_letter_top50                          │               │               │               │         │
+│  ├─ 100                      4.277 µs      │ 4.877 µs      │ 4.353 µs      │ 4.405 µs      │ 100     │ 3200
+│  ├─ 1000                     49.37 µs      │ 56.46 µs      │ 50.07 µs      │ 50.68 µs      │ 100     │ 200
+│  ├─ 10000                    554 µs        │ 587.4 µs      │ 569.4 µs      │ 569.7 µs      │ 100     │ 100
+│  ╰─ 100000                   514.7 µs      │ 1.583 ms      │ 844.7 µs      │ 789.3 µs      │ 100     │ 100
+├─ rescan_leaf_folder_in_100k  78.22 µs      │ 470.5 µs      │ 79.82 µs      │ 95.64 µs      │ 100     │ 100
+├─ shell_chars                               │               │               │               │         │
+│  ├─ 100                      327.3 ns      │ 372.6 ns      │ 331.4 ns      │ 335.4 ns      │ 100     │ 25600
+│  ├─ 1000                     913 ns        │ 1.014 µs      │ 919.6 ns      │ 930.9 ns      │ 100     │ 12800
+│  ├─ 10000                    8.786 µs      │ 9.703 µs      │ 8.86 µs       │ 8.951 µs      │ 100     │ 1600
+│  ╰─ 100000                   32.68 µs      │ 326 µs        │ 44.62 µs      │ 51.81 µs      │ 100     │ 100
+├─ two_terms                                 │               │               │               │         │
+│  ├─ 100                      1.549 µs      │ 1.757 µs      │ 1.558 µs      │ 1.577 µs      │ 100     │ 6400
+│  ├─ 1000                     15.89 µs      │ 17.89 µs      │ 16.04 µs      │ 16.23 µs      │ 100     │ 800
+│  ├─ 10000                    206.3 µs      │ 226.1 µs      │ 208.6 µs      │ 211.2 µs      │ 100     │ 100
+│  ╰─ 100000                   325.6 µs      │ 970 µs        │ 447.5 µs      │ 511 µs        │ 100     │ 100
+├─ walk_flat_no_index                        │               │               │               │         │
+│  ├─ 100                      34.78 µs      │ 98.89 µs      │ 35.68 µs      │ 36.73 µs      │ 100     │ 100
+│  ├─ 1000                     328 µs        │ 362.1 µs      │ 330.8 µs      │ 334.5 µs      │ 100     │ 100
+│  ├─ 10000                    3.269 ms      │ 4.056 ms      │ 3.286 ms      │ 3.3 ms        │ 100     │ 100
+│  ╰─ 100000                   34 ms         │ 36.41 ms      │ 34.06 ms      │ 34.12 ms      │ 100     │ 100
+╰─ walk_tree_no_index                        │               │               │               │         │
+   ├─ 100                      57.33 µs      │ 133.1 µs      │ 58.17 µs      │ 59.68 µs      │ 100     │ 100
+   ├─ 1000                     511.8 µs      │ 590.2 µs      │ 522.3 µs      │ 522.6 µs      │ 100     │ 100
+   ├─ 10000                    4.533 ms      │ 5.029 ms      │ 4.563 ms      │ 4.587 ms      │ 100     │ 100
+   ╰─ 100000                   41.18 ms      │ 42.55 ms      │ 41.36 ms      │ 41.38 ms      │ 100     │ 100
+
