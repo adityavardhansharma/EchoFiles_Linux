@@ -19,14 +19,33 @@ pub fn glyph<'a, M: 'a>(icons: &Icons, name: &str, size: f32, tint: Color) -> El
     svg(icons.glyph(name)).width(size).height(size).style(move |_, _| svg::Style { color: Some(tint) }).into()
 }
 
-/// Background layer for a row/button in a given interaction state.
-fn layer(p: &Palette, status: button::Status, active: bool) -> Option<Background> {
-    match status {
-        button::Status::Pressed => Some(Background::Color(color(p.state_press))),
-        button::Status::Hovered => Some(Background::Color(color(if active { p.state_active } else { p.state_hover }))),
-        button::Status::Disabled => None,
-        button::Status::Active if active => Some(Background::Color(color(p.state_active))),
-        button::Status::Active => None,
+/// Stack-`Copy` subset of palette interaction tokens (avoids cloning `Palette` + `icon_slots` per widget).
+#[derive(Clone, Copy)]
+struct LayerColors {
+    press: Color,
+    active: Color,
+    hover: Color,
+    ink: Color,
+}
+
+impl LayerColors {
+    fn from(p: &Palette) -> Self {
+        Self {
+            press: color(p.state_press),
+            active: color(p.state_active),
+            hover: color(p.state_hover),
+            ink: color(p.ink),
+        }
+    }
+
+    fn bg(self, status: button::Status, active: bool) -> Option<Background> {
+        match status {
+            button::Status::Pressed => Some(Background::Color(self.press)),
+            button::Status::Hovered => Some(Background::Color(if active { self.active } else { self.hover })),
+            button::Status::Disabled => None,
+            button::Status::Active if active => Some(Background::Color(self.active)),
+            button::Status::Active => None,
+        }
     }
 }
 
@@ -35,7 +54,7 @@ pub fn icon_button<'a, M: Clone + 'a>(p: &Palette, icons: &Icons, name: &str, ms
     let enabled = msg.is_some();
     let tint = faded(if active { color(p.accent_ink) } else { color(p.ink_muted) }, enabled);
     let hover_tint = color(p.ink_strong);
-    let pal = p.clone();
+    let lc = LayerColors::from(p);
     let icon = svg(icons.glyph(name)).width(style::GLYPH).height(style::GLYPH).style(move |_, st| svg::Style {
         color: Some(if matches!(st, svg::Status::Hovered) && enabled && !active { hover_tint } else { tint }),
     });
@@ -43,8 +62,8 @@ pub fn icon_button<'a, M: Clone + 'a>(p: &Palette, icons: &Icons, name: &str, ms
         .padding(0)
         .on_press_maybe(msg)
         .style(move |_, status| button::Style {
-            background: layer(&pal, status, active),
-            text_color: color(pal.ink),
+            background: lc.bg(status, active),
+            text_color: lc.ink,
             border: Border { radius: 4.0.into(), ..Border::default() },
             ..Default::default()
         })
@@ -86,7 +105,7 @@ pub fn text_button<'a, M: Clone + 'a>(
     if let Some(k) = kbd {
         content = content.push(kbd_chip(p, k));
     }
-    let pal = p.clone();
+    let lc = LayerColors::from(p);
     button(container(content).height(26).align_y(Alignment::Center))
         .padding([0, 12])
         .on_press_maybe(msg)
@@ -96,7 +115,7 @@ pub fn text_button<'a, M: Clone + 'a>(
                 (Some(c), button::Status::Pressed) => Some(Background::Color(Color { a: 0.78, ..c })),
                 (Some(c), button::Status::Disabled) => Some(Background::Color(Color { a: DISABLED, ..c })),
                 (Some(c), _) => Some(Background::Color(c)),
-                (None, s) => layer(&pal, s, false),
+                (None, s) => lc.bg(s, false),
             };
             let edge = if status == button::Status::Disabled { Color { a: edge.a * DISABLED, ..edge } } else { edge };
             button::Style {
@@ -124,14 +143,14 @@ pub fn kbd_chip<'a, M: 'a>(p: &Palette, key: &str) -> Element<'a, M> {
 
 /// A full-width clickable row (sidebar item, settings nav, result row, drive).
 pub fn row_button<'a, M: Clone + 'a>(p: &Palette, content: Element<'a, M>, active: bool, msg: Option<M>) -> Element<'a, M> {
-    let pal = p.clone();
+    let lc = LayerColors::from(p);
     button(content)
         .width(Length::Fill)
         .padding([0, 12])
         .on_press_maybe(msg)
         .style(move |_, status| button::Style {
-            background: layer(&pal, status, active),
-            text_color: color(pal.ink),
+            background: lc.bg(status, active),
+            text_color: lc.ink,
             border: Border { radius: 2.0.into(), ..Border::default() },
             ..Default::default()
         })
@@ -140,10 +159,11 @@ pub fn row_button<'a, M: Clone + 'a>(p: &Palette, content: Element<'a, M>, activ
 
 /// Two to four exclusive options (design system `SegmentedControl`).
 pub fn segmented<'a, M: Clone + 'a>(p: &Palette, options: &[(&str, M)], selected: usize) -> Element<'a, M> {
+    let lc = LayerColors::from(p);
+    let (bg_raised, line_c) = (color(p.bg_raised), color(p.line));
     let mut r = row![].spacing(2);
     for (i, (label, msg)) in options.iter().enumerate() {
         let on = i == selected;
-        let pal = p.clone();
         let fg = if on { color(p.accent_ink) } else { color(p.ink_muted) };
         r = r.push(
             button(
@@ -154,9 +174,9 @@ pub fn segmented<'a, M: Clone + 'a>(p: &Palette, options: &[(&str, M)], selected
             .padding([0, 10])
             .on_press(msg.clone())
             .style(move |_, status| button::Style {
-                background: if on { Some(Background::Color(color(pal.bg_raised))) } else { layer(&pal, status, false) },
+                background: if on { Some(Background::Color(bg_raised)) } else { lc.bg(status, false) },
                 text_color: fg,
-                border: Border { color: if on { color(pal.line) } else { Color::TRANSPARENT }, width: 1.0, radius: 2.0.into() },
+                border: Border { color: if on { line_c } else { Color::TRANSPARENT }, width: 1.0, radius: 2.0.into() },
                 ..Default::default()
             }),
         );
@@ -174,23 +194,30 @@ pub fn segmented<'a, M: Clone + 'a>(p: &Palette, options: &[(&str, M)], selected
 
 /// On/off switch (design system `Switch`). `on_toggle: None` = disabled.
 pub fn switch<'a, M: 'a>(p: &Palette, on: bool, on_toggle: Option<Box<dyn Fn(bool) -> M + 'a>>) -> Element<'a, M> {
-    let pal = p.clone();
+    let (accent, bg_raised, bg_deep, line_strong, on_accent, ink_muted) = (
+        color(p.accent),
+        color(p.bg_raised),
+        color(p.bg_deep),
+        color(p.line_strong),
+        color(p.on_accent),
+        color(p.ink_muted),
+    );
     let enabled = on_toggle.is_some();
     let mut t = toggler(on).size(18).style(move |_, status| {
         let hovered = matches!(status, toggler::Status::Hovered { .. });
         let a = if enabled { 1.0 } else { DISABLED };
         let track = if on {
-            color(pal.accent)
+            accent
         } else if hovered {
-            color(pal.bg_raised)
+            bg_raised
         } else {
-            color(pal.bg_deep)
+            bg_deep
         };
         toggler::Style {
             background: Background::Color(Color { a, ..track }),
             background_border_width: 1.0,
-            background_border_color: Color { a, ..if on { color(pal.accent) } else { color(pal.line_strong) } },
-            foreground: Background::Color(Color { a, ..if on { color(pal.on_accent) } else { color(pal.ink_muted) } }),
+            background_border_color: Color { a, ..if on { accent } else { line_strong } },
+            foreground: Background::Color(Color { a, ..if on { on_accent } else { ink_muted } }),
             foreground_border_width: 0.0,
             foreground_border_color: Color::TRANSPARENT,
             text_color: None,
@@ -312,13 +339,13 @@ pub fn checkbox<'a, M: Clone + 'a>(p: &Palette, icons: &Icons, label: &str, chec
     let r = row![bx, text(label.to_string()).size(style::BODY).font(style::FONT).color(color(p.ink))]
         .spacing(style::SPACE_3)
         .align_y(Alignment::Center);
-    let pal = p.clone();
+    let lc = LayerColors::from(p);
     button(r)
         .padding([2, 4])
         .on_press(on(!checked))
         .style(move |_, status| button::Style {
-            background: layer(&pal, status, false),
-            text_color: color(pal.ink),
+            background: lc.bg(status, false),
+            text_color: lc.ink,
             border: Border { radius: 2.0.into(), ..Border::default() },
             ..Default::default()
         })
@@ -327,22 +354,30 @@ pub fn checkbox<'a, M: Clone + 'a>(p: &Palette, icons: &Icons, label: &str, chec
 
 /// Text field style on the `bg-deep` well; `invalid` draws the danger border.
 pub fn field_style(p: &Palette, invalid: bool) -> impl Fn(&iced::Theme, text_input::Status) -> text_input::Style + use<> {
-    let pal = p.clone();
+    let (danger, focus_ring, ink_muted, line_strong, bg_deep, ink, accent) = (
+        color(p.danger.base),
+        color(p.focus_ring),
+        color(p.ink_muted),
+        color(p.line_strong),
+        color(p.bg_deep),
+        color(p.ink),
+        color(p.accent),
+    );
     move |_, status| {
         let edge = match status {
-            _ if invalid => color(pal.danger.base),
-            text_input::Status::Focused { .. } => color(pal.focus_ring),
-            text_input::Status::Hovered => color(pal.ink_muted),
-            _ => color(pal.line_strong),
+            _ if invalid => danger,
+            text_input::Status::Focused { .. } => focus_ring,
+            text_input::Status::Hovered => ink_muted,
+            _ => line_strong,
         };
         text_input::Style {
-            background: Background::Color(color(pal.bg_deep)),
+            background: Background::Color(bg_deep),
             border: Border { color: edge, width: 1.0, radius: 4.0.into() },
-            icon: color(pal.ink_muted),
-            placeholder: color(pal.ink_muted),
-            value: color(pal.ink),
+            icon: ink_muted,
+            placeholder: ink_muted,
+            value: ink,
             // accent_soft was too faint to see what a rename had selected.
-            selection: Color { a: 0.45, ..color(pal.accent) },
+            selection: Color { a: 0.45, ..accent },
         }
     }
 }
