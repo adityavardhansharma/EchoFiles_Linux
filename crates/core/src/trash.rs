@@ -516,6 +516,7 @@ fn open_trash(t: &Path) -> io::Result<File> {
 }
 
 fn empty(t: &Path) -> io::Result<()> {
+    use rayon::prelude::*;
     let root = match open_trash(t) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -530,11 +531,14 @@ fn empty(t: &Path) -> io::Result<()> {
         };
         let d = Bin::pinned(&dir);
         if let Ok(rd) = fs::read_dir(&d) {
-            for e in rd.flatten() {
-                let p = d.join(e.file_name());
-                // remove_dir_all never follows symlinks; a symlink entry is removed itself.
-                let r = if e.file_type().is_ok_and(|t| t.is_dir()) { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
-                r?;
+            let items: Vec<(PathBuf, bool)> =
+                rd.flatten().map(|e| (d.join(e.file_name()), e.file_type().is_ok_and(|t| t.is_dir()))).collect();
+            if items.len() >= 32 {
+                items.par_iter().try_for_each(|(p, is_dir)| if *is_dir { fs::remove_dir_all(p) } else { fs::remove_file(p) })?;
+            } else {
+                for (p, is_dir) in items {
+                    if is_dir { fs::remove_dir_all(&p) } else { fs::remove_file(&p) }?;
+                }
             }
         }
     }
