@@ -947,18 +947,25 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let skip_sync = matches!(
+            message,
+            Message::MouseMove(_) | Message::Frame(_) | Message::Thumb(..) | Message::Tick | Message::Resized(_)
+        );
         let t = self.handle(message);
         if self.dialog.is_none() {
             self.dialog = self.pending_dialogs.pop_front();
         }
-        let p = self.sync_preview();
-        let c = if self.mode == Mode::Files { self.sync_columns() } else { Task::none() };
-        self.sync_selection_size();
         for tr in &mut self.transfers {
             if tr.running() {
                 tr.sample();
             }
         }
+        if skip_sync {
+            return t;
+        }
+        let p = self.sync_preview();
+        let c = if self.mode == Mode::Files { self.sync_columns() } else { Task::none() };
+        self.sync_selection_size();
         Task::batch([t, p, c])
     }
 
@@ -998,7 +1005,7 @@ impl App {
         let size = Arc::new(ef_core::ops::DirSize::default());
         let cancel = Arc::new(AtomicBool::new(false));
         let (s2, c2, d2) = (size.clone(), cancel.clone(), dirs.clone());
-        std::thread::spawn(move || ef_core::ops::measure(&d2, &s2, &c2));
+        io_pool().spawn(move || ef_core::ops::measure(&d2, &s2, &c2));
         self.sel_size = Some((dirs, size, cancel));
     }
 
