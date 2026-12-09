@@ -49,6 +49,7 @@ pub struct Progress {
     pub cancel: AtomicBool,
     pub paused: AtomicBool,
     phase: AtomicU8,
+    current_ticks: AtomicU64,
     current: Mutex<PathBuf>,
 }
 
@@ -71,7 +72,15 @@ impl Progress {
     }
 
     fn set_current(&self, p: &Path) {
-        *self.current.lock().unwrap() = p.to_path_buf();
+        // Throttle UI path updates and use `try_lock` so parallel workers never stall on
+        // the `Mutex<PathBuf>` or allocate a `PathBuf` on every single file.
+        let n = self.current_ticks.fetch_add(1, Ordering::Relaxed);
+        if (n == 0 || n.is_multiple_of(32))
+            && let Ok(mut g) = self.current.try_lock()
+        {
+            g.clear();
+            g.push(p);
+        }
     }
 
     pub fn cancelled(&self) -> bool {
@@ -1652,7 +1661,8 @@ pub struct DirSize {
     pub done: AtomicBool,
 }
 
-/// Walk `paths` in parallel without following symlinks; stops early when `cancel` is set.
+/// Walk `paths` in parallel without following symlinks, batching file/byte updates per
+/// directory to avoid atomic cache-line bouncing across workers.
 pub fn measure(paths: &[PathBuf], out: &DirSize, cancel: &AtomicBool) {
     fn walk(p: &Path, out: &DirSize, cancel: &AtomicBool) {
         if cancel.load(Ordering::Relaxed) {
@@ -1660,9 +1670,33 @@ pub fn measure(paths: &[PathBuf], out: &DirSize, cancel: &AtomicBool) {
         }
         let Ok(m) = fs::symlink_metadata(p) else { return };
         if m.is_dir() {
+            let mut local_files = 0u64;
+            let mut local_bytes = 0u64;
+            let mut subdirs = Vec::new();
+            if let Ok(rd) = fs::read_dir(p) {
+                for e in rd.flatten() {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let child = e.path();
+                    if let Ok(cm) = fs::symlink_metadata(&child) {
+                        if cm.is_dir() {
+                            subdirs.push(child);
+                        } else {
+                            local_files += 1;
+                            local_bytes += cm.len();
+                        }
+                    }
+                }
+            }
             out.dirs.fetch_add(1, Ordering::Relaxed);
-            let kids: Vec<PathBuf> = fs::read_dir(p).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-            kids.par_iter().for_each(|k| walk(k, out, cancel));
+            if local_files > 0 {
+                out.files.fetch_add(local_files, Ordering::Relaxed);
+            }
+            if local_bytes > 0 {
+                out.bytes.fetch_add(local_bytes, Ordering::Relaxed);
+            }
+            subdirs.par_iter().for_each(|d| walk(d, out, cancel));
         } else {
             out.files.fetch_add(1, Ordering::Relaxed);
             out.bytes.fetch_add(m.len(), Ordering::Relaxed);
