@@ -1264,6 +1264,35 @@ fn clip_cmd(args: &[String], ctx: &Ctx) -> u8 {
     }
 }
 
+fn notify_cmd(args: &[String], ctx: &Ctx) -> u8 {
+    if !ctx.settings.agents.phone_notify {
+        return fail(ctx, 3, OFF_NOTIFY);
+    }
+    let c = match parse_common(args) {
+        Ok(c) => c,
+        Err(e) => return fail(ctx, 2, e),
+    };
+    if c.positional.is_empty() {
+        return fail(ctx, 2, "usage: ef phone notify <title> [body] [--phone NAME] [--json]");
+    }
+    let title = &c.positional[0];
+    let body = if c.positional.len() > 1 { c.positional[1..].join(" ") } else { String::new() };
+    let message = if body.is_empty() { title.clone() } else { format!("{title}: {body}") };
+    let (link, id, name) = match resolve_online(c.phone.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return fail(ctx, 1, e),
+    };
+    if let Err(e) = link.send_packet(&id, "kdeconnect.ping", json!({"message": message})) {
+        return fail(ctx, 1, format!("couldn't notify {name}: {e}"));
+    }
+    if c.json {
+        outln!(ctx, "{}", json!({"phone": name, "phone_id": id, "sent": true, "message": message}));
+    } else {
+        outln!(ctx, "notified {name}: {message}");
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
