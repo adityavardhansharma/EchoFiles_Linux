@@ -193,6 +193,17 @@ fn tidy(s: &str) -> String {
     if lines.is_empty() { "The archive couldn't be read.".into() } else { lines.join("\n") }
 }
 
+/// Formats with an O(1) central directory where `bsdtar -tf` is instant.
+/// Streaming tarballs (`.tar.gz`, `.tar.xz`, `.tar.zst`) would decompress the entire file
+/// twice if listed first, so we extract them in a single pass.
+fn has_fast_toc(p: &Path) -> bool {
+    let name = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if name.contains(".tar.") {
+        return false;
+    }
+    matches!(name.rsplit_once('.').map(|(_, e)| e).unwrap_or(""), "zip" | "jar" | "7z" | "rar" | "iso" | "cab")
+}
+
 /// Unpack `archive` into a new folder beside it, named after it.
 fn extract(archive: &Path, password: Option<&str>, done: &AtomicU64, total: &AtomicU64, cancel: &AtomicBool) -> Result<PathBuf, Problem> {
     let parent = archive.parent().ok_or_else(|| Problem::Other("The archive has no folder.".into()))?;
@@ -201,16 +212,21 @@ fn extract(archive: &Path, password: Option<&str>, done: &AtomicU64, total: &Ato
             cmd.arg("--passphrase").arg(p);
         }
     };
-    // How many entries, for the bar. Archives with encrypted names fail here already.
-    let mut list = Command::new("bsdtar");
-    list.arg("-tf").arg(archive);
-    with_password(&mut list);
-    let listed = list.stdin(Stdio::null()).output().map_err(|e| Problem::Other(format!("Couldn't start bsdtar: {e}.")))?;
-    if !listed.status.success() {
-        let said = String::from_utf8_lossy(&listed.stderr).into_owned();
-        return Err(if password_error(&said) { Problem::Password { wrong: password.is_some() } } else { Problem::Other(tidy(&said)) });
+    if has_fast_toc(archive) {
+        // How many entries, for the bar. Archives with encrypted names fail here already.
+        let mut list = Command::new("bsdtar");
+        list.arg("-tf").arg(archive);
+        with_password(&mut list);
+        let listed = list.stdin(Stdio::null()).output().map_err(|e| Problem::Other(format!("Couldn't start bsdtar: {e}.")))?;
+        if !listed.status.success() {
+            let said = String::from_utf8_lossy(&listed.stderr).into_owned();
+            return Err(if password_error(&said) { Problem::Password { wrong: password.is_some() } } else { Problem::Other(tidy(&said)) });
+        }
+        total.store(listed.stdout.split(|&b| b == b'\n').filter(|l| !l.is_empty()).count().max(1) as u64, Ordering::Relaxed);
+    } else {
+        // Single-pass extraction for streaming tarballs (cuts extraction time in half).
+        total.store(0, Ordering::Relaxed);
     }
-    total.store(listed.stdout.split(|&b| b == b'\n').filter(|l| !l.is_empty()).count().max(1) as u64, Ordering::Relaxed);
     if cancel.load(Ordering::Relaxed) {
         return Err(Problem::Cancelled);
     }
@@ -252,6 +268,12 @@ fn compress(sources: &[PathBuf], out: &Path, password: Option<&str>, done: &Atom
     total.store(sources.iter().map(|s| count_entries(s, cancel)).sum::<u64>().max(1), Ordering::Relaxed);
     let mut cmd = Command::new("bsdtar");
     cmd.arg("-a").arg("-cvf").arg(out);
+    let out_lower = out.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if out_lower.ends_with(".zst") || out_lower.ends_with(".tzst") {
+        cmd.args(["--options", "zstd:threads=0"]);
+    } else if out_lower.ends_with(".xz") || out_lower.ends_with(".txz") {
+        cmd.args(["--options", "xz:threads=0"]);
+    }
     if let Some(p) = password {
         cmd.args(["--options", "zip:encryption=aes256", "--passphrase", p]);
     }
