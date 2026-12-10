@@ -3,9 +3,12 @@
 //! Strictly opt-in (`RelayConfig::enabled == true`): when disabled, zero sockets, zero
 //! DNS lookups, and zero background tasks are created (100% LAN/USB-only default).
 
+#[cfg(feature = "iroh-relay")]
 use std::io;
 
+#[cfg(feature = "iroh-relay")]
 use crate::quic::ALPN_ECHOPROTO_V1;
+#[cfg(any(feature = "iroh-relay", test))]
 use crate::relay::RelayConfig;
 
 /// An active opt-in `iroh` P2P/relay endpoint carrying the exact same `EchoProto v1` ALPN.

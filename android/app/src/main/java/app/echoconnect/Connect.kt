@@ -70,6 +70,7 @@ data class UiState(
 interface Plugin {
     val handles: Set<String> get() = emptySet()
     fun start(ctx: Context) {}
+    fun stop(ctx: Context) {}
     fun onReady(ctx: Context, laptop: String) {}
     fun onPacket(ctx: Context, laptop: String, type: String, body: JSONObject) {}
     /** A payload offered with packet [type]; return true if this plugin took it. */
@@ -127,6 +128,7 @@ object Connect {
 
     @Synchronized fun stop() {
         lifecycle.incrementAndGet()
+        plugins.forEach { runCatching { it.stop(app) } }
         val previous = core
         core = null
         previous?.shutdown()
@@ -143,6 +145,8 @@ object Connect {
     // ------------------------------------------------------------------ actions
 
     fun expectQr(id: String, fingerprint: String) = core?.expectQr(id, fingerprint)
+
+    fun port(): Int = core?.port()?.toInt() ?: 1716
 
     fun announce() = core?.announce()
 
