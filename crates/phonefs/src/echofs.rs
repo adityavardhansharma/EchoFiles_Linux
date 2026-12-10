@@ -2,12 +2,16 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use ef_echoproto::fs::{EchoAttr, EchoDirEntry, EchoStatFs, FsRequest, FsResponse};
 use ef_echoproto::mux::FrameMux;
 use ef_echoproto::quic;
 use ef_echoproto::{Frame, FrameKind};
 use quinn::{Connection, Endpoint};
+
+const RPC_TIMEOUT: Duration = Duration::from_secs(10);
+const BULK_RPC_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// High-throughput `EchoFS` client backed directly by a `quinn::Connection`.
 ///
@@ -25,7 +29,19 @@ impl EchoFsQuicClient {
     }
 
     async fn rpc(&self, req: &FsRequest) -> io::Result<FsResponse> {
-        quic::rpc_call(&self.conn, FrameKind::FsReq, req).await
+        self.rpc_with_timeout(req, RPC_TIMEOUT).await
+    }
+
+    async fn rpc_with_timeout(&self, req: &FsRequest, timeout: Duration) -> io::Result<FsResponse> {
+        if self.conn.close_reason().is_some() {
+            return Err(io::Error::from_raw_os_error(libc::ENOTCONN));
+        }
+        match quic::rpc_call_timeout(&self.conn, FrameKind::FsReq, req, timeout).await {
+            Ok(resp) => Ok(resp),
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => Err(io::Error::from_raw_os_error(libc::ETIMEDOUT)),
+            Err(_) if self.conn.close_reason().is_some() => Err(io::Error::from_raw_os_error(libc::ENOTCONN)),
+            Err(e) => Err(e),
+        }
     }
 
     pub async fn stat(&self, path: &str, follow_symlinks: bool) -> io::Result<EchoAttr> {
@@ -37,7 +53,7 @@ impl EchoFsQuicClient {
     }
 
     pub async fn readdir_plus(&self, path: &str, cursor: u32, limit: u32) -> io::Result<(Vec<EchoDirEntry>, Option<u32>)> {
-        match self.rpc(&FsRequest::ReadDirPlus { path: path.into(), cursor, limit }).await? {
+        match self.rpc_with_timeout(&FsRequest::ReadDirPlus { path: path.into(), cursor, limit }, BULK_RPC_TIMEOUT).await? {
             FsResponse::DirEntries { entries, next_cursor } => Ok((entries, next_cursor)),
             FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
             _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
@@ -45,7 +61,7 @@ impl EchoFsQuicClient {
     }
 
     pub async fn read_range(&self, path: &str, offset: u64, len: u32) -> io::Result<(Vec<u8>, bool)> {
-        match self.rpc(&FsRequest::ReadRange { path: path.into(), offset, len }).await? {
+        match self.rpc_with_timeout(&FsRequest::ReadRange { path: path.into(), offset, len }, BULK_RPC_TIMEOUT).await? {
             FsResponse::Data { data, eof } => Ok((data, eof)),
             FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
             _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
@@ -53,7 +69,7 @@ impl EchoFsQuicClient {
     }
 
     pub async fn write_range(&self, path: &str, offset: u64, data: Vec<u8>, truncate: bool) -> io::Result<u32> {
-        match self.rpc(&FsRequest::WriteRange { path: path.into(), offset, data, truncate }).await? {
+        match self.rpc_with_timeout(&FsRequest::WriteRange { path: path.into(), offset, data, truncate }, BULK_RPC_TIMEOUT).await? {
             FsResponse::Written(n) => Ok(n),
             FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
             _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
@@ -116,6 +132,10 @@ impl EchoFsQuicClient {
         }
     }
 
+    pub fn is_alive(&self) -> bool {
+        self.conn.close_reason().is_none()
+    }
+
     pub fn close(&self) {
         self.conn.close(0u32.into(), b"unmount");
         self.endpoint.close(0u32.into(), b"unmount");
@@ -134,8 +154,15 @@ impl EchoFsClient {
     }
 
     async fn rpc(&self, req: &FsRequest) -> io::Result<FsResponse> {
+        self.rpc_with_timeout(req, RPC_TIMEOUT).await
+    }
+
+    async fn rpc_with_timeout(&self, req: &FsRequest, timeout: Duration) -> io::Result<FsResponse> {
         let encoded = Frame::encode_value(FrameKind::FsReq, 0, req)?;
-        let reply = self.mux.call(FrameKind::FsReq, encoded.payload).await?;
+        let reply = match tokio::time::timeout(timeout, self.mux.call(FrameKind::FsReq, encoded.payload)).await {
+            Ok(r) => r?,
+            Err(_) => return Err(io::Error::from_raw_os_error(libc::ETIMEDOUT)),
+        };
         reply.decode_value()
     }
 
@@ -148,7 +175,7 @@ impl EchoFsClient {
     }
 
     pub async fn readdir_plus(&self, path: &str, cursor: u32, limit: u32) -> io::Result<(Vec<EchoDirEntry>, Option<u32>)> {
-        match self.rpc(&FsRequest::ReadDirPlus { path: path.into(), cursor, limit }).await? {
+        match self.rpc_with_timeout(&FsRequest::ReadDirPlus { path: path.into(), cursor, limit }, BULK_RPC_TIMEOUT).await? {
             FsResponse::DirEntries { entries, next_cursor } => Ok((entries, next_cursor)),
             FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
             _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
@@ -156,7 +183,7 @@ impl EchoFsClient {
     }
 
     pub async fn read_range(&self, path: &str, offset: u64, len: u32) -> io::Result<(Vec<u8>, bool)> {
-        match self.rpc(&FsRequest::ReadRange { path: path.into(), offset, len }).await? {
+        match self.rpc_with_timeout(&FsRequest::ReadRange { path: path.into(), offset, len }, BULK_RPC_TIMEOUT).await? {
             FsResponse::Data { data, eof } => Ok((data, eof)),
             FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
             _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),
@@ -164,7 +191,7 @@ impl EchoFsClient {
     }
 
     pub async fn write_range(&self, path: &str, offset: u64, data: Vec<u8>, truncate: bool) -> io::Result<u32> {
-        match self.rpc(&FsRequest::WriteRange { path: path.into(), offset, data, truncate }).await? {
+        match self.rpc_with_timeout(&FsRequest::WriteRange { path: path.into(), offset, data, truncate }, BULK_RPC_TIMEOUT).await? {
             FsResponse::Written(n) => Ok(n),
             FsResponse::Err { errno, .. } => Err(io::Error::from_raw_os_error(if errno != 0 { errno } else { libc::EIO })),
             _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS reply")),

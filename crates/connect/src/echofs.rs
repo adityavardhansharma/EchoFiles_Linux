@@ -111,9 +111,12 @@ pub fn handle_request(roots: &[PathBuf], req: FsRequest) -> FsResponse {
                 Ok(r) => r,
                 Err(e) => return io_err(e),
             };
-            let names: Vec<std::ffi::OsString> = rd.flatten().map(|e| e.file_name()).collect();
+            let mut names: Vec<std::ffi::OsString> = rd.flatten().map(|e| e.file_name()).collect();
+            let take = (limit as usize).clamp(1, 4000);
+            if names.len() > take {
+                names.sort_unstable();
+            }
             let start = (cursor as usize).min(names.len());
-            let take = (limit as usize).clamp(1, 2000);
             let end = (start + take).min(names.len());
             let dirfd = rustix::fs::open(
                 &p,
@@ -389,7 +392,17 @@ impl QuicFsServer {
                                             message: e.to_string(),
                                         },
                                     };
-                                    if let Ok(reply) = Frame::encode_value(FrameKind::FsResp, frame.stream_id, &resp) {
+                                    let reply = Frame::encode_value(FrameKind::FsResp, frame.stream_id, &resp).or_else(|e| {
+                                        Frame::encode_value(
+                                            FrameKind::FsResp,
+                                            frame.stream_id,
+                                            &FsResponse::Err {
+                                                errno: rustix::io::Errno::MSGSIZE.raw_os_error(),
+                                                message: e.to_string(),
+                                            },
+                                        )
+                                    });
+                                    if let Ok(reply) = reply {
                                         let _ = quic::write_frame(&mut send, &reply).await;
                                         let _ = send.finish();
                                     }

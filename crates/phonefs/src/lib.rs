@@ -71,6 +71,11 @@ impl PhoneFs {
         &self.root
     }
 
+    /// True while the underlying QUIC `EchoFS` connection to the phone is still open.
+    pub fn is_alive(&self) -> bool {
+        self.client.is_alive()
+    }
+
     /// Evict cached attributes, negative lookups, and parent directory listings for `rel`
     /// (called when the phone pushes an `FsInvalidate` / `FileObserver` notification).
     pub fn invalidate_path(&self, rel: &str) {
@@ -85,13 +90,18 @@ impl PhoneFs {
         c.remove(parent_of(rel));
     }
 
-    /// Unmount the folder and close the QUIC connection cleanly.
+    /// Unmount the folder and close the QUIC connection cleanly without deadlocking any
+    /// in-flight FUSE workers.
     pub fn unmount(&self) {
-        let session = self.session.lock().unwrap().take();
+        // Close QUIC *first* so any pending RPCs fail immediately with ENOTCONN instead of
+        // blocking FUSE threads while waiting for unmount.
+        self.client.close();
+        let session = self.session.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(s) = session {
+            // Detach lazily first so open handles/in-flight ops cannot deadlock `umount_and_join`.
+            detach_stale_mount(&self.root);
             let _ = s.umount_and_join();
         }
-        self.client.close();
     }
 }
 
@@ -139,7 +149,7 @@ pub fn mount(remote: &Remote, at: &Path) -> Result<PhoneFs, String> {
         client: client.clone(),
         nodes: nodes.clone(),
         cache: cache.clone(),
-        open_dirs: Mutex::new(HashMap::new()),
+        open_dirs: Arc::new(Mutex::new(HashMap::new())),
         open_files: Mutex::new(HashMap::new()),
         next_fh: AtomicU64::new(1),
         uid: meta.uid(),
@@ -147,6 +157,8 @@ pub fn mount(remote: &Remote, at: &Path) -> Result<PhoneFs, String> {
         rt: rt.handle().clone(),
     };
     let mut config = fuser::Config::default();
+    config.n_threads = Some(4);
+    config.clone_fd = true;
     config.mount_options = vec![
         MountOption::FSName("echofs".into()),
         MountOption::Subtype("echoconnect".into()),
@@ -336,7 +348,7 @@ struct Fs {
     client: Arc<EchoFsQuicClient>,
     nodes: Arc<Mutex<Nodes>>,
     cache: Arc<Mutex<HashMap<String, CachedDir>>>,
-    open_dirs: Mutex<HashMap<u64, (String, Arc<Vec<EchoDirEntry>>)>>,
+    open_dirs: Arc<Mutex<HashMap<u64, (String, Arc<Vec<EchoDirEntry>>)>>>,
     open_files: Mutex<HashMap<u64, (String, bool)>>,
     next_fh: AtomicU64,
     uid: u32,
@@ -406,7 +418,6 @@ impl Filesystem for Fs {
     fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> std::io::Result<()> {
         let _ = config.add_capabilities(
             InitFlags::FUSE_ASYNC_READ
-                | InitFlags::FUSE_WRITEBACK_CACHE
                 | InitFlags::FUSE_CACHE_SYMLINKS
                 | InitFlags::FUSE_DO_READDIRPLUS
                 | InitFlags::FUSE_READDIRPLUS_AUTO,
@@ -706,28 +717,33 @@ impl Filesystem for Fs {
         let client = self.client.clone();
         let nodes = self.nodes.clone();
         let cache = self.cache.clone();
+        let open_dirs = self.open_dirs.clone();
         let fh = self.next_handle();
-        let entries = match self.rt.block_on(Self::fetch_full_dir(&client, &rel)) {
-            Ok(list) => Arc::new(list),
-            Err(e) => return reply.error(io_errno(&e)),
-        };
-        {
-            let mut n = nodes.lock().unwrap();
-            for e in entries.iter() {
-                if let Some(p) = join(&rel, OsStr::new(&e.name)) {
-                    n.remember(&p, e.attr);
+        // Run off the FUSE reader thread so slow or stalled directory fetches never head-of-line
+        // block other FUSE requests or deadlock unmount.
+        self.rt.spawn(async move {
+            let entries = match Self::fetch_full_dir(&client, &rel).await {
+                Ok(list) => Arc::new(list),
+                Err(e) => return reply.error(io_errno(&e)),
+            };
+            {
+                let mut n = nodes.lock().unwrap();
+                for e in entries.iter() {
+                    if let Some(p) = join(&rel, OsStr::new(&e.name)) {
+                        n.remember(&p, e.attr);
+                    }
                 }
             }
-        }
-        {
-            let mut c = cache.lock().unwrap();
-            if c.len() >= 512 {
-                c.retain(|_, v| v.at.elapsed() < CACHE_FOR);
+            {
+                let mut c = cache.lock().unwrap();
+                if c.len() >= 512 {
+                    c.retain(|_, v| v.at.elapsed() < CACHE_FOR);
+                }
+                c.insert(rel.clone(), CachedDir { entries: entries.clone(), at: Instant::now() });
             }
-            c.insert(rel.clone(), CachedDir { entries: entries.clone(), at: Instant::now() });
-        }
-        self.open_dirs.lock().unwrap().insert(fh, (rel, entries));
-        reply.opened(FileHandle(fh), FopenFlags::FOPEN_KEEP_CACHE | FopenFlags::FOPEN_CACHE_DIR);
+            open_dirs.lock().unwrap().insert(fh, (rel, entries));
+            reply.opened(FileHandle(fh), FopenFlags::FOPEN_KEEP_CACHE | FopenFlags::FOPEN_CACHE_DIR);
+        });
     }
 
     fn readdir(&self, _req: &Request, ino: INodeNo, fh: FileHandle, offset: u64, mut reply: ReplyDirectory) {

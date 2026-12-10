@@ -932,8 +932,14 @@ impl App {
         if !self.settings.phone.files {
             return Task::none();
         }
-        if let Some((_, storage)) = self.phone.mount.clone() {
-            return self.after_mount(want, &storage);
+        if let Some((m, storage)) = self.phone.mount.clone() {
+            if m.is_alive() {
+                return self.after_mount(want, &storage);
+            }
+            // Underlying QUIC connection dropped (e.g. phone slept or switched AP):
+            // detach cleanly and remount fresh.
+            let _ = self.drop_phone_mount();
+            self.phone.sftp = None;
         }
         self.phone.want = Some(match (self.phone.want, want) {
             (Some(w), Want::Nothing) => w,
@@ -1166,18 +1172,24 @@ impl App {
 
     fn send_to_phone(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
         let Some(id) = self.phone_id() else { return Task::none() };
-        let files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
-        if files.is_empty() {
-            self.toast_error("Nothing to send".into(), "Only files can be sent to the phone, not folders.".into());
-            return Task::none();
-        }
         if !self.phone_online(&id) {
             self.toast_error(format!("{} isn't nearby", self.phone_name(&id)), "Open EchoConnect on the phone, on the same Wi-Fi.".into());
             return Task::none();
         }
-        if let Some(s) = service() {
-            s.send_files(&id, files);
+        if paths.is_empty() {
+            self.toast_error("Nothing to send".into(), "Only files can be sent to the phone, not folders.".into());
+            return Task::none();
         }
+        // Filter off the UI thread so sending from slow/FUSE folders never stalls rendering.
+        let id2 = id.clone();
+        crate::app::io_pool().spawn(move || {
+            let files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
+            if !files.is_empty()
+                && let Some(s) = service()
+            {
+                s.send_files(&id2, files);
+            }
+        });
         Task::none()
     }
 
