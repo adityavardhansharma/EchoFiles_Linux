@@ -130,7 +130,7 @@ pub fn mount(remote: &Remote, at: &Path) -> Result<PhoneFs, String> {
         .block_on(client.stat("", true))
         .map_err(|e| format!("phone root not accessible: {e}"))?;
 
-    std::fs::create_dir_all(at).map_err(|e| format!("couldn't make {}: {e}", at.display()))?;
+    prepare_mountpoint(at)?;
     let meta = std::fs::metadata(at).map_err(|e| e.to_string())?;
     let nodes = Arc::new(Mutex::new(Nodes::new()));
     nodes.lock().unwrap().remember("", root_attr);
@@ -164,6 +164,35 @@ pub fn mount(remote: &Remote, at: &Path) -> Result<PhoneFs, String> {
         cache,
         rt: Some(rt),
     })
+}
+
+fn detach_stale_mount(at: &Path) {
+    for bin in ["fusermount3", "fusermount"] {
+        if let Ok(status) = std::process::Command::new(bin).args(["-uz"]).arg(at).status()
+            && status.success()
+        {
+            return;
+        }
+    }
+    let _ = std::process::Command::new("umount").args(["-l"]).arg(at).status();
+}
+
+/// Ensure `at` is an existing directory, lazily detaching any stale FUSE mount (`ENOTCONN`)
+/// left behind if a previous EchoFiles process was killed abruptly.
+fn prepare_mountpoint(at: &Path) -> Result<(), String> {
+    if let Err(e) = std::fs::symlink_metadata(at)
+        && e.raw_os_error() == Some(107) // ENOTCONN: Transport endpoint is not connected
+    {
+        detach_stale_mount(at);
+    }
+    match std::fs::create_dir_all(at) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists || e.raw_os_error() == Some(107) => {
+            detach_stale_mount(at);
+            std::fs::create_dir_all(at).map_err(|e2| format!("couldn't make {}: {e2}", at.display()))
+        }
+        Err(e) => Err(format!("couldn't make {}: {e}", at.display())),
+    }
 }
 
 fn io_errno(e: &std::io::Error) -> Errno {
