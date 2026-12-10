@@ -245,7 +245,11 @@ impl App {
                 .into(),
             Some(d) => column![muted(d.kind.clone()), self.facts(path, d)].spacing(style::SPACE_3).into(),
         };
-        let icon = if path.is_dir() { "folder" } else { crate::kinds::icon(name.as_bytes(), ef_core::Kind::File) };
+        let icon = if data.as_ref().is_some_and(|d| d.is_dir) {
+            "folder"
+        } else {
+            crate::kinds::icon(name.as_bytes(), ef_core::Kind::File)
+        };
         Some(self.dialog_frame_with(icon, name, body, vec![close], false, true, *opened))
     }
 

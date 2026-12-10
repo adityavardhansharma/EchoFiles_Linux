@@ -332,14 +332,31 @@ pub fn ef_on_path() -> Option<PathBuf> {
     std::env::var_os("PATH")?.to_str()?.split(':').map(|d| Path::new(d).join("ef")).find(|p| p.is_file())
 }
 
+fn is_transient_fuse_mount(p: &Path) -> bool {
+    // Phone and cloud FUSE mounts live under `$XDG_RUNTIME_DIR/echofiles/` (or `/run/user/*/echofiles/`).
+    // Never save or stat them synchronously on startup.
+    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR")
+        && p.starts_with(Path::new(&rt).join("echofiles"))
+    {
+        return true;
+    }
+    p.to_str().is_some_and(|s| s.starts_with("/run/user/") && s.contains("/echofiles/"))
+}
+
 /// Last folder (for "Open new windows at: Last folder").
 pub fn save_last_folder(p: &Path) {
+    if is_transient_fuse_mount(p) {
+        return;
+    }
     config::queue_state(config::state_dir().join("last-folder"), p.as_os_str().as_bytes().to_vec());
 }
 
 pub fn last_folder() -> Option<PathBuf> {
     let bytes = std::fs::read(config::state_dir().join("last-folder")).ok()?;
     let p = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+    if is_transient_fuse_mount(&p) {
+        return None;
+    }
     p.is_dir().then_some(p)
 }
 

@@ -401,7 +401,33 @@ impl App {
                 let mut e = Vec::new();
                 if on_item {
                     let targets = p.targets();
-                    let one_dir = targets.len() == 1 && targets[0].is_dir();
+                    let is_dir_cached = |path: &std::path::Path| -> bool {
+                        if let Some(loaded) = p.loaded.as_ref()
+                            && path.parent() == Some(loaded.listing.dir.as_path())
+                            && let Some(name) = path.file_name()
+                            && let Some(idx) = loaded.listing.find_name(name.as_encoded_bytes())
+                        {
+                            return loaded.listing.is_dir(idx);
+                        }
+                        if self.phone_mount_root().is_some_and(|r| path.starts_with(r)) {
+                            return false;
+                        }
+                        path.is_dir()
+                    };
+                    let is_file_cached = |path: &std::path::Path| -> bool {
+                        if let Some(loaded) = p.loaded.as_ref()
+                            && path.parent() == Some(loaded.listing.dir.as_path())
+                            && let Some(name) = path.file_name()
+                            && let Some(idx) = loaded.listing.find_name(name.as_encoded_bytes())
+                        {
+                            return !loaded.listing.is_dir(idx);
+                        }
+                        if self.phone_mount_root().is_some_and(|r| path.starts_with(r)) {
+                            return true;
+                        }
+                        path.is_file()
+                    };
+                    let one_dir = targets.len() == 1 && is_dir_cached(&targets[0]);
                     if in_trash {
                         e.push(item("undo", "Restore", None, f(FileMsg::Restore)));
                         e.push(Entry::Sep);
@@ -524,7 +550,7 @@ impl App {
                             item("pin", "Pin to sidebar", None, f(FileMsg::Pin(targets[0].clone())))
                         });
                     }
-                    if !targets.is_empty() && targets.iter().all(|t| t.is_dir()) {
+                    if !targets.is_empty() && targets.iter().all(|t| is_dir_cached(t)) {
                         let now = self.folders.get(&targets[0]).cloned().unwrap_or_default();
                         let mut colors =
                             vec![check("folder", "Usual colour", None, Message::FolderColor(targets.clone(), None), now.color.is_none())];
@@ -540,7 +566,7 @@ impl App {
                         e.push(submenu("tag", "Folder icon", icons));
                     }
                     if let Some(pid) = self.phone_id().filter(|i| self.phone_online(i))
-                        && targets.iter().all(|t| t.is_file())
+                        && targets.iter().all(|t| is_file_cached(t))
                     {
                         e.push(item(
                             "phone",
