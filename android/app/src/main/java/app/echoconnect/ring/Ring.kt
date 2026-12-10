@@ -78,7 +78,7 @@ object Ring : Plugin {
             Work.main.postDelayed(this, 500)
         }
     }
-    fun stop(ctx: Context) {
+    override fun stop(ctx: Context) {
         ringing = false
         Work.main.removeCallbacks(timeout)
         if (listening) { runCatching { Connect.app.unregisterReceiver(keys) }; listening = false }

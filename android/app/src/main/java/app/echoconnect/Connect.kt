@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.util.Log
 import app.echoconnect.core.Core
 import app.echoconnect.core.Listener
+import app.echoconnect.bluetooth.BluetoothLink
 import app.echoconnect.clipboard.ClipboardSync
 import app.echoconnect.share.Share
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -375,7 +376,7 @@ object Connect {
                     if (laptopId == null) {
                         ClipboardSync.stopReader()
                     }
-                    app.echoconnect.bluetooth.BluetoothLink.nudge()
+                    BluetoothLink.nudge()
                     ConnectService.refresh(app)
                 }
                 "unpaired" -> { refreshTrusted(); core?.stopSftp() }
