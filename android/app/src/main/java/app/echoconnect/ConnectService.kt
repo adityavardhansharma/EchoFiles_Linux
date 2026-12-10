@@ -129,11 +129,12 @@ class ConnectService : Service() {
         fun refresh(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
             nm.notify(Notify.ID_SERVICE, notification(ctx))
+            LinkWidget.updateIfChanged(ctx)
         }
 
         private fun notification(ctx: Context): Notification {
             val s = Connect.state.value
-            val l = s.laptops.firstOrNull { it.paired && it.connected }
+            val l = s.laptop?.takeIf { it.connected }
             val title = when {
                 l != null -> "Connected to ${l.name}"
                 s.laptops.any { it.paired } -> "Waiting for ${s.laptops.first { it.paired }.name}"
@@ -153,8 +154,9 @@ class ConnectService : Service() {
                 .setOngoing(true)
                 .setShowWhen(false)
             if (l != null) {
-                b.addAction(Notification.Action.Builder(null, "Send clipboard", sendClip).build())
-                if (l.echofiles && l.lan) b.addAction(Notification.Action.Builder(null, "Lock laptop", Notify.action(ctx, NotificationActions.LOCK, 11)).build())
+                b.addAction(Notification.Action.Builder(null, "Clipboard ↑", sendClip).build())
+                if (l.lan) b.addAction(Notification.Action.Builder(null, "Files ↑", Notify.pickFiles(ctx, 12)).build())
+                if (l.echofiles && l.lan) b.addAction(Notification.Action.Builder(null, "Lock", Notify.action(ctx, NotificationActions.LOCK, 11)).build())
             }
             return b.build()
         }

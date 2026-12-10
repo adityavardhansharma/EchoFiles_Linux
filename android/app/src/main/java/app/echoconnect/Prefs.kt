@@ -54,6 +54,10 @@ object Prefs {
         return true
     }
 
+    /** The laptop the app works with when more than one is linked (picked on Home's Stations sheet). */
+    fun preferredLaptop(ctx: Context): String? = sp(ctx).getString("laptop.preferred", null)
+    fun setPreferredLaptop(ctx: Context, id: String?) = sp(ctx).edit().putString("laptop.preferred", id).apply()
+
     /** The laptop's Bluetooth address, from its pairing code. */
     fun laptopBluetooth(ctx: Context): String? = sp(ctx).getString("laptop.bt", null)
     fun setLaptopBluetooth(ctx: Context, mac: String?) = sp(ctx).edit().putString("laptop.bt", mac).apply()
