@@ -88,8 +88,8 @@ pub fn build_transport_config() -> Arc<TransportConfig> {
     t.datagram_send_buffer_size(256 * 1024);
     t.max_concurrent_bidi_streams(VarInt::from_u32(256));
     t.max_concurrent_uni_streams(VarInt::from_u32(128));
-    t.keep_alive_interval(Some(Duration::from_secs(15)));
-    if let Ok(idle) = Duration::from_secs(45).try_into() {
+    t.keep_alive_interval(Some(Duration::from_secs(5)));
+    if let Ok(idle) = Duration::from_secs(15).try_into() {
         t.max_idle_timeout(Some(idle));
     }
     Arc::new(t)
@@ -233,6 +233,20 @@ pub async fn rpc_call<Req: serde::Serialize, Resp: serde::de::DeserializeOwned>(
     let _ = send.finish();
     let reply = read_frame(&mut recv).await?;
     reply.decode_value()
+}
+
+/// Same as [`rpc_call`] with a strict deadline so stalled peers return `TimedOut` (`ETIMEDOUT`)
+/// rather than blocking FUSE or UI workers indefinitely.
+pub async fn rpc_call_timeout<Req: serde::Serialize, Resp: serde::de::DeserializeOwned>(
+    conn: &Connection,
+    kind: FrameKind,
+    req: &Req,
+    timeout: Duration,
+) -> io::Result<Resp> {
+    match tokio::time::timeout(timeout, rpc_call(conn, kind, req)).await {
+        Ok(res) => res,
+        Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "EchoProto RPC timed out")),
+    }
 }
 
 /// Bind a QUIC server endpoint on `bind_addr` (use `0.0.0.0:0` or `[::]:0` for ephemeral UDP port).
