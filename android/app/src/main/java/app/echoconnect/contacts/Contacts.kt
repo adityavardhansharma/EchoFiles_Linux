@@ -13,6 +13,10 @@ object Contacts : Plugin {
     private val nameCache = LruCache<String, String>(512)
     private val lastSentTimestamps = java.util.concurrent.ConcurrentHashMap<String, Map<String, Long>>()
 
+    override fun onReady(ctx: Context, laptop: String) {
+        lastSentTimestamps.remove(laptop)
+    }
+
     override fun onPacket(ctx: Context, laptop: String, type: String, body: JSONObject) {
         if (!Prefs.on(ctx, "contacts") || !Work.allowed(ctx, Manifest.permission.READ_CONTACTS)) return
         Work.run {
@@ -36,8 +40,9 @@ object Contacts : Plugin {
                         }
                     }
                 }
-                lastSentTimestamps[laptop] = current
-                Connect.send("kdeconnect.contacts.response_uids_timestamps", out, laptop)
+                if (Connect.send("kdeconnect.contacts.response_uids_timestamps", out, laptop)) {
+                    lastSentTimestamps[laptop] = current
+                }
             } else {
                 val ids = body.optJSONArray("uids") ?: return@run
                 val wanted = HashSet<String>(ids.length().coerceAtMost(200))
