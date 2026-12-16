@@ -183,15 +183,21 @@ impl App {
         // An empty folder: the watch queue overflowed, so anything may have changed.
         self.cols.forget(Some(change.folder.as_path()).filter(|f| !f.as_os_str().is_empty()));
         // During active bulk file operations, throttle full reloads to ~3 Hz so a 10k copy
-        // doesn't trigger hundreds of full 100k directory re-reads and re-sorts.
+        // doesn't trigger hundreds of full 100k directory re-reads and re-sorts, while marking
+        // `pending_bulk_reload` so the trailing change is never lost.
         let bulk_busy = self.transfers.iter().any(|t| t.running()) || !self.jobs.is_empty();
         if bulk_busy && self.last_bulk_reload.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(350)) {
+            self.pending_bulk_reload = true;
             return Task::none();
         }
         let show_hidden = self.show_hidden;
         let mut to_reload = Vec::new();
         for pane in &mut self.tabs[self.tab].panes {
-            if pane.location != change.folder || pane.special() {
+            if pane.special() {
+                continue;
+            }
+            // On inotify queue overflow (`folder` empty), reload every open non-special pane.
+            if !change.overflow && pane.location != change.folder {
                 continue;
             }
             if !change.overflow && !bulk_busy && pane.try_patch_fs_events(&change.events, show_hidden) {
@@ -201,6 +207,7 @@ impl App {
         }
         if !to_reload.is_empty() && bulk_busy {
             self.last_bulk_reload = Some(Instant::now());
+            self.pending_bulk_reload = false;
         }
         Task::batch(to_reload.into_iter().map(|id| self.reload_pane(id)))
     }
