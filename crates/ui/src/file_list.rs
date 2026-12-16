@@ -256,14 +256,15 @@ struct CachedRow {
 
 #[derive(Default)]
 struct RowCache {
-    generation: u64,
+    listing_rev: u64,
+    google_rev: u64,
     max_cells: usize,
     entries: HashMap<usize, CachedRow>,
 }
 
 #[derive(Default)]
 struct TileCache {
-    generation: u64,
+    listing_rev: u64,
     max_cells: usize,
     entries: HashMap<usize, (String, String, bool)>,
 }
@@ -288,9 +289,9 @@ struct State {
     sprung: Option<usize>,
     /// Item under the pointer, and since when (for the full-name tooltip).
     hover: Option<(usize, Instant)>,
-    /// The range last reported with [`Action::Visible`], and whether it was a grid then:
-    /// switching a list to a grid shows the same items but now needs their thumbnails.
-    visible: (usize, usize, bool),
+    /// The listing rev + range last reported with [`Action::Visible`], and whether it was a grid then:
+    /// switching folders, updating a listing, or switching list↔grid always re-reports visible items.
+    visible: (u64, usize, usize, bool),
     /// The folder a peek was reported for.
     peeked: Option<usize>,
     /// Column header currently hovered (prevents 1 px mouse moves from forcing redraws).
@@ -570,6 +571,7 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for FileList<'a, 
             state.marquee = None;
             state.press = None;
             state.last_click = None;
+            state.visible = (0, 0, 0, false);
         }
         // Keep the keyboard cursor in view whenever it moves.
         if self.model.cursor != state.last_cursor {
@@ -671,8 +673,8 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for FileList<'a, 
                 let h = self.item_h();
                 let first = (state.offset / h) as usize * cols;
                 let last = (((state.offset + body.height) / h).ceil() as usize * cols).min(n);
-                if (first, last, self.model.grid) != state.visible {
-                    state.visible = (first, last, self.model.grid);
+                if (self.model.listing.rev, first, last, self.model.grid) != state.visible {
+                    state.visible = (self.model.listing.rev, first, last, self.model.grid);
                     publish(shell, Action::Visible { first, last });
                 }
                 // Spring-loading and the name tooltip wake up on their own.
@@ -1324,10 +1326,12 @@ impl<'a, Message> FileList<'a, Message> {
         let cy = y + rh / 2.0;
         let max_cells = (cols.name_w / ADVANCE).floor() as usize;
         let stated = l.flags[i] & flags::STATED != 0;
+        let google_rev = kinds::google_rev();
         let cached_row: CachedRow = {
             let mut rc = state.row_cache.borrow_mut();
-            if rc.generation != self.model.generation || rc.max_cells != max_cells {
-                rc.generation = self.model.generation;
+            if rc.listing_rev != l.rev || rc.google_rev != google_rev || rc.max_cells != max_cells {
+                rc.listing_rev = l.rev;
+                rc.google_rev = google_rev;
                 rc.max_cells = max_cells;
                 rc.entries.clear();
             }
@@ -1493,8 +1497,8 @@ impl<'a, Message> FileList<'a, Message> {
         let max = ((r.width - 8.0) / (style::META * 0.6)).floor() as usize;
         let (a, b, _) = {
             let mut tc = state.tile_cache.borrow_mut();
-            if tc.generation != self.model.generation || tc.max_cells != max {
-                tc.generation = self.model.generation;
+            if tc.listing_rev != l.rev || tc.max_cells != max {
+                tc.listing_rev = l.rev;
                 tc.max_cells = max;
                 tc.entries.clear();
             }
@@ -1555,7 +1559,7 @@ impl<'a, Message> FileList<'a, Message> {
             let r = self.item_rect(state, body, pos);
             let max = ((r.width - 8.0) / (style::META * 0.6)).floor() as usize;
             let tc = state.tile_cache.borrow();
-            if tc.generation == self.model.generation && tc.max_cells == max {
+            if tc.listing_rev == l.rev && tc.max_cells == max {
                 tc.entries.get(&i).map_or_else(|| two_lines(&full, max).2, |t| t.2)
             } else {
                 two_lines(&full, max).2
@@ -1563,7 +1567,7 @@ impl<'a, Message> FileList<'a, Message> {
         } else {
             let max = (self.columns_for(bounds).name_w / ADVANCE).floor() as usize;
             let rc = state.row_cache.borrow();
-            if rc.generation == self.model.generation && rc.max_cells == max {
+            if rc.listing_rev == l.rev && rc.max_cells == max {
                 rc.entries.get(&i).map_or_else(|| fit_name(&full, l.is_dir(i), max).2, |row| row.cut)
             } else {
                 fit_name(&full, l.is_dir(i), max).2
