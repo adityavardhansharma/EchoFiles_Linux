@@ -1,0 +1,17 @@
+[package]
+name = "ef-full-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ef-core = { path = "../../crates/core", package = "echofiles-core" }
+ef-index = { path = "../../crates/index", package = "echofiles-index" }
+ef-cloud = { path = "../../crates/cloud", package = "echofiles-cloud" }
+ef-echoproto = { path = "../../crates/echoproto", package = "echofiles-echoproto", default-features = false }
+bytes = "1"
+fast_image_resize = { version = "5", features = ["image"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
