@@ -4,7 +4,7 @@
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 use ef_echoproto::fs::{EchoAttr, EchoDirEntry, EchoStatFs, FsRequest, FsResponse};
 use ef_echoproto::mux::FrameMux;
@@ -12,7 +12,7 @@ use ef_echoproto::quic::{self, QuicIdentity};
 use ef_echoproto::{Frame, FrameKind};
 use tokio::sync::mpsc;
 
-fn safe_path(roots: &[PathBuf], rel: &str) -> Result<PathBuf, FsResponse> {
+fn join_under_root(roots: &[PathBuf], rel: &str) -> Result<PathBuf, FsResponse> {
     let base = roots.first().ok_or_else(|| FsResponse::Err {
         errno: rustix::io::Errno::NOENT.raw_os_error(),
         message: "no root".into(),
@@ -30,6 +30,11 @@ fn safe_path(roots: &[PathBuf], rel: &str) -> Result<PathBuf, FsResponse> {
             }
         }
     }
+    Ok(out)
+}
+
+fn safe_path(roots: &[PathBuf], rel: &str) -> Result<PathBuf, FsResponse> {
+    let out = join_under_root(roots, rel)?;
     // Verify canonicalized existing ancestor stays inside an allowed root.
     let mut anc = out.as_path();
     while !anc.exists() {
@@ -58,6 +63,47 @@ fn safe_path(roots: &[PathBuf], rel: &str) -> Result<PathBuf, FsResponse> {
             message: "outside shared roots".into(),
         })
     }
+}
+
+/// Resolve `rel` without following a symlink at the final path component (for `lstat`,
+/// `unlink`, and `rename` so operations act on the symlink itself rather than its target).
+fn safe_path_nofollow(roots: &[PathBuf], rel: &str) -> Result<PathBuf, FsResponse> {
+    let out = join_under_root(roots, rel)?;
+    let Some(base) = roots.first() else {
+        return Err(FsResponse::Err {
+            errno: rustix::io::Errno::NOENT.raw_os_error(),
+            message: "no root".into(),
+        });
+    };
+    if out == *base {
+        return safe_path(roots, rel);
+    }
+    let (Some(parent), Some(leaf)) = (out.parent(), out.file_name()) else {
+        return Err(FsResponse::Err {
+            errno: rustix::io::Errno::ACCESS.raw_os_error(),
+            message: "invalid path".into(),
+        });
+    };
+    let mut anc = parent;
+    while !anc.exists() {
+        anc = anc.parent().ok_or_else(|| FsResponse::Err {
+            errno: rustix::io::Errno::ACCESS.raw_os_error(),
+            message: "escape".into(),
+        })?;
+    }
+    let resolved_parent = std::fs::canonicalize(anc).map_err(io_err)?;
+    let parent_rest = parent.strip_prefix(anc).map_err(|_| FsResponse::Err {
+        errno: rustix::io::Errno::ACCESS.raw_os_error(),
+        message: "escape".into(),
+    })?;
+    let safe_parent = if parent_rest.as_os_str().is_empty() { resolved_parent } else { resolved_parent.join(parent_rest) };
+    if !roots.iter().any(|r| safe_parent.starts_with(r)) {
+        return Err(FsResponse::Err {
+            errno: rustix::io::Errno::ACCESS.raw_os_error(),
+            message: "outside shared roots".into(),
+        });
+    }
+    Ok(safe_parent.join(leaf))
 }
 
 fn io_err(e: std::io::Error) -> FsResponse {
@@ -92,7 +138,7 @@ fn attr_from_stat(st: &rustix::fs::Stat) -> EchoAttr {
 pub fn handle_request(roots: &[PathBuf], req: FsRequest) -> FsResponse {
     match req {
         FsRequest::Stat { path, follow_symlinks } => {
-            let p = match safe_path(roots, &path) {
+            let p = match if follow_symlinks { safe_path(roots, &path) } else { safe_path_nofollow(roots, &path) } {
                 Ok(p) => p,
                 Err(e) => return e,
             };
@@ -197,11 +243,11 @@ pub fn handle_request(roots: &[PathBuf], req: FsRequest) -> FsResponse {
             Err(e) => e,
         },
         FsRequest::Rename { from, to, noreplace } => {
-            let (a, b) = match (safe_path(roots, &from), safe_path(roots, &to)) {
+            let (a, b) = match (safe_path_nofollow(roots, &from), safe_path_nofollow(roots, &to)) {
                 (Ok(a), Ok(b)) => (a, b),
                 (Err(e), _) | (_, Err(e)) => return e,
             };
-            if noreplace && b.exists() {
+            if noreplace && std::fs::symlink_metadata(&b).is_ok() {
                 return FsResponse::Err { errno: rustix::io::Errno::EXIST.raw_os_error(), message: "target exists".into() };
             }
             match std::fs::rename(a, b) {
@@ -210,7 +256,7 @@ pub fn handle_request(roots: &[PathBuf], req: FsRequest) -> FsResponse {
             }
         }
         FsRequest::Unlink { path, is_dir } => {
-            let p = match safe_path(roots, &path) {
+            let p = match safe_path_nofollow(roots, &path) {
                 Ok(p) => p,
                 Err(e) => return e,
             };
@@ -235,10 +281,14 @@ pub fn handle_request(roots: &[PathBuf], req: FsRequest) -> FsResponse {
                 Ok(p) => p,
                 Err(e) => return e,
             };
-            let t = UNIX_EPOCH + Duration::new(mtime_secs.max(0) as u64, mtime_nanos.min(999_999_999));
-            match std::fs::OpenOptions::new().write(true).open(&p).and_then(|f| f.set_modified(t)) {
+            let spec = rustix::fs::Timespec {
+                tv_sec: mtime_secs.max(0) as _,
+                tv_nsec: mtime_nanos.min(999_999_999) as _,
+            };
+            let ts = rustix::fs::Timestamps { last_access: spec, last_modification: spec };
+            match rustix::fs::utimensat(rustix::fs::CWD, &p, &ts, rustix::fs::AtFlags::empty()) {
                 Ok(()) => FsResponse::Ok,
-                Err(e) => io_err(e),
+                Err(e) => io_err(e.into()),
             }
         }
         FsRequest::StatFs { path } => {
@@ -259,7 +309,22 @@ pub fn handle_request(roots: &[PathBuf], req: FsRequest) -> FsResponse {
                 Err(e) => io_err(e.into()),
             }
         }
+        FsRequest::Auth { .. } => FsResponse::Err {
+            errno: rustix::io::Errno::ACCESS.raw_os_error(),
+            message: "authentication must run on connection handshake".into(),
+        },
     }
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 /// Serve incoming `FsReq` frames concurrently over `mux`.
@@ -302,6 +367,7 @@ pub struct QuicFsServer {
     user: String,
     password: String,
     fingerprint: String,
+    endpoint: quic::Endpoint,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
     rt: Option<tokio::runtime::Runtime>,
 }
@@ -358,29 +424,96 @@ impl QuicFsServer {
             .block_on(async { quic::bind_server("[::]:0".parse().unwrap(), &id).or_else(|_| quic::bind_server("0.0.0.0:0".parse().unwrap(), &id)) })
             .map_err(|e| format!("couldn't bind EchoFS QUIC endpoint: {e}"))?;
         let port = endpoint.local_addr().map_err(|e| e.to_string())?.port();
+        let password = random_token();
+        let expected_token = Arc::new(password.clone());
+        let endpoint_task = endpoint.clone();
         let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
         let roots_arc = Arc::new(canonical_roots);
         rt.spawn(async move {
             let sem = Arc::new(tokio::sync::Semaphore::new(64));
+            const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+            const STREAM_READ_TIMEOUT: Duration = Duration::from_secs(15);
             loop {
                 tokio::select! {
                     _ = &mut rx => break,
-                    incoming = endpoint.accept() => {
+                    incoming = endpoint_task.accept() => {
                         let Some(incoming) = incoming else { break };
                         let roots = roots_arc.clone();
                         let sem = sem.clone();
+                        let expected_token = expected_token.clone();
                         tokio::spawn(async move {
-                            let Ok(conn) = incoming.await else { return };
+                            let Ok(Ok(conn)) = tokio::time::timeout(AUTH_TIMEOUT, incoming).await else { return };
+                            // Authenticate the very first bidi stream before entering the concurrent
+                            // RPC loop and before consuming any permit from the global worker semaphore.
+                            let Ok(Ok((mut auth_send, mut auth_recv))) =
+                                tokio::time::timeout(AUTH_TIMEOUT, conn.accept_bi()).await
+                            else {
+                                conn.close(1u32.into(), b"auth timeout");
+                                return;
+                            };
+                            let Ok(Ok(auth_frame)) =
+                                tokio::time::timeout(AUTH_TIMEOUT, quic::read_frame(&mut auth_recv)).await
+                            else {
+                                conn.close(1u32.into(), b"auth read timeout");
+                                return;
+                            };
+                            if auth_frame.kind != FrameKind::FsReq {
+                                conn.close(1u32.into(), b"unexpected frame");
+                                return;
+                            }
+                            let (authed_ok, auth_resp) = match auth_frame.decode_value::<FsRequest>() {
+                                Ok(FsRequest::Auth { token }) if ct_eq(token.as_bytes(), expected_token.as_bytes()) => {
+                                    (true, FsResponse::Ok)
+                                }
+                                Ok(FsRequest::Auth { .. }) => (
+                                    false,
+                                    FsResponse::Err {
+                                        errno: rustix::io::Errno::ACCESS.raw_os_error(),
+                                        message: "authentication failed".into(),
+                                    },
+                                ),
+                                Ok(_) => (
+                                    false,
+                                    FsResponse::Err {
+                                        errno: rustix::io::Errno::ACCESS.raw_os_error(),
+                                        message: "authentication required".into(),
+                                    },
+                                ),
+                                Err(e) => (
+                                    false,
+                                    FsResponse::Err {
+                                        errno: rustix::io::Errno::INVAL.raw_os_error(),
+                                        message: e.to_string(),
+                                    },
+                                ),
+                            };
+                            if let Ok(reply) = Frame::encode_value(FrameKind::FsResp, auth_frame.stream_id, &auth_resp) {
+                                let _ = quic::write_frame(&mut auth_send, &reply).await;
+                                let _ = auth_send.finish();
+                                if !authed_ok {
+                                    // Allow the error frame to flush before closing the QUIC connection.
+                                    let _ = tokio::time::timeout(Duration::from_millis(100), auth_send.stopped()).await;
+                                }
+                            }
+                            if !authed_ok {
+                                conn.close(1u32.into(), b"unauthorized");
+                                return;
+                            }
                             while let Ok((mut send, mut recv)) = conn.accept_bi().await {
                                 let Ok(permit) = sem.clone().acquire_owned().await else { break };
                                 let roots = roots.clone();
                                 tokio::spawn(async move {
                                     let _permit = permit;
-                                    let Ok(frame) = quic::read_frame(&mut recv).await else { return };
+                                    let Ok(Ok(frame)) =
+                                        tokio::time::timeout(STREAM_READ_TIMEOUT, quic::read_frame(&mut recv)).await
+                                    else {
+                                        return;
+                                    };
                                     if frame.kind != FrameKind::FsReq {
                                         return;
                                     }
                                     let resp = match frame.decode_value::<FsRequest>() {
+                                        Ok(FsRequest::Auth { .. }) => FsResponse::Ok,
                                         Ok(req) => tokio::task::spawn_blocking(move || handle_request(&roots, req))
                                             .await
                                             .unwrap_or_else(|_| FsResponse::Err {
@@ -412,13 +545,14 @@ impl QuicFsServer {
                     }
                 }
             }
-            endpoint.close(0u32.into(), b"shutdown");
+            endpoint_task.close(0u32.into(), b"shutdown");
         });
         Ok(Self {
             port,
             user: "echofs".into(),
-            password: random_token(),
+            password,
             fingerprint,
+            endpoint,
             shutdown: Some(tx),
             rt: Some(rt),
         })
@@ -443,6 +577,7 @@ impl QuicFsServer {
 
 impl Drop for QuicFsServer {
     fn drop(&mut self) {
+        self.endpoint.close(0u32.into(), b"shutdown");
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
         }
