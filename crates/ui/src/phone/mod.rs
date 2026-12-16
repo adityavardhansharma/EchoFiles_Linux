@@ -111,8 +111,6 @@ pub struct PhoneState {
     /// `photos_new().len()` for the views, keyed by (photo list address, length, imported
     /// count) so a frame doesn't rebuild an import key per photo.
     pub new_count: std::cell::Cell<Option<NewCount>>,
-    /// Photo id → its local path (the reverse of `remote_photos`), for arriving thumbnails.
-    pub remote_ids: HashMap<u64, PathBuf>,
     pub active: DeviceState,
     pub active_id: String,
     pub states: HashMap<String, DeviceState>,
@@ -179,6 +177,8 @@ pub struct DeviceState {
     pub away_since: Option<Instant>,
     pub contacts: HashMap<String, String>,
     pub remote_photos: HashMap<PathBuf, u64>,
+    /// Photo id → its local path (the reverse of `remote_photos`), for arriving thumbnails.
+    pub remote_ids: HashMap<u64, PathBuf>,
     pub remote_thumb: HashMap<u64, PathBuf>,
     pub thumb_wait: HashMap<u64, (PathBuf, Instant)>,
     pub photo_before: Option<(i64, u64)>,
@@ -201,15 +201,18 @@ pub struct DeviceState {
     pub browse_after_mount: Option<(PathBuf, Option<std::ffi::OsString>)>,
     pub photos: Option<Result<Vec<Photo>, String>>,
     pub photos_loading: bool,
+    pub photos_loading_at: Option<Instant>,
     pub photo_thumbs: HashMap<PathBuf, Option<iced::advanced::image::Handle>>,
     pub photo_thumb_files: HashMap<PathBuf, PathBuf>,
     pub photo_thumbs_lru: VecDeque<PathBuf>,
+    pub photo_decoding: HashSet<PathBuf>,
     pub photo_queue: VecDeque<(PathBuf, i64)>,
     pub photo_jobs: usize,
     pub photo_sel: HashSet<PathBuf>,
     pub photo_filter: Option<Source>,
     pub photo_limit: usize,
     pub screen: Option<(PathBuf, String)>,
+    pub screen_rev: u64,
 }
 
 impl std::ops::Deref for PhoneState {
@@ -844,7 +847,10 @@ impl App {
         let online = self.phone_online(&id);
         let svc = service();
         match page {
-            PhonePage::Photos if self.settings.phone.files => self.request_photos(),
+            PhonePage::Photos if self.settings.phone.files => {
+                self.request_photos();
+                return self.want_photo_thumbs();
+            }
             PhonePage::Messages if online && self.settings.phone.messages => {
                 if let Some(s) = svc {
                     s.request_conversations(&id);
@@ -874,9 +880,10 @@ impl App {
             return;
         }
         if let (Some(s), Some(id)) = (service(), self.phone_id())
-            && s.send_packet(&id, "echofiles.photos.request", ef_phone::json!({}))
+            && s.send_packet(&id, "echofiles.photos.request", ef_phone::json!({"limit": 250}))
         {
             self.phone.photos_loading = true;
+            self.phone.photos_loading_at = Some(Instant::now());
         }
     }
 
@@ -932,6 +939,8 @@ impl App {
         if !self.settings.phone.files {
             return Task::none();
         }
+        let Some(id) = self.phone_id() else { return Task::none() };
+        self.activate_phone(&id);
         if let Some((m, storage)) = self.phone.mount.clone() {
             if m.is_alive() {
                 return self.after_mount(want, &storage);
@@ -945,7 +954,6 @@ impl App {
             (Some(w), Want::Nothing) => w,
             _ => want,
         });
-        let Some(id) = self.phone_id() else { return Task::none() };
         if self.phone.mounting {
             return Task::none();
         }
@@ -1038,8 +1046,15 @@ impl App {
         self.phone.want = None;
         self.phone.photos = None;
         self.phone.photos_loading = false;
+        self.phone.photos_loading_at = None;
+        self.phone.photo_before = None;
+        self.phone.photo_more = false;
+        self.phone.remote_photos.clear();
+        self.phone.remote_ids.clear();
         self.phone.screen = None;
+        self.phone.screen_rev = self.phone.screen_rev.wrapping_add(1);
         self.phone.photo_queue.clear();
+        self.phone.photo_decoding.clear();
         self.phone.photo_thumbs.clear();
         self.phone.photo_thumb_files.clear();
         self.phone.photo_thumbs_lru.clear();
@@ -1077,13 +1092,14 @@ impl App {
         let mut tasks = Vec::new();
         while self.phone.photo_jobs < PHOTO_JOBS {
             let Some((p, mtime)) = self.phone.photo_queue.pop_front() else { break };
-            if self.phone.photo_thumbs.contains_key(&p) {
+            if self.phone.photo_thumbs.contains_key(&p) || self.phone.photo_decoding.contains(&p) {
                 continue;
             }
             // Disk-cache-first: avoid Wi-Fi round-trip when already cached locally.
             let cached = thumb_cache(&p, mtime, "grid").with_extension("jpg");
             if cached.is_file() {
                 self.phone.photo_jobs += 1;
+                self.phone.photo_decoding.insert(p.clone());
                 let generation = self.phone.generation;
                 let p2 = p.clone();
                 let c2 = cached.clone();
@@ -1093,20 +1109,20 @@ impl App {
                 ));
                 continue;
             }
-            self.phone.photo_jobs += 1;
             if let Some(photo_id) = self.phone.remote_photos.get(&p).copied() {
                 if let (Some(s), Some(id)) = (service(), self.phone_id()) {
                     if s.send_packet(&id, "echofiles.photos.thumb.request", ef_phone::json!({"id":photo_id})) {
+                        self.phone.photo_jobs += 1;
                         self.phone.thumb_wait.insert(photo_id, (p.clone(), Instant::now()));
                     } else {
-                        self.phone.photo_jobs = self.phone.photo_jobs.saturating_sub(1);
                         self.phone.insert_photo_thumb(p.clone(), None, None);
                     }
+                } else {
+                    self.phone.insert_photo_thumb(p.clone(), None, None);
                 }
                 continue;
             }
             // Not one of EchoConnect's photos: nothing to ask for.
-            self.phone.photo_jobs = self.phone.photo_jobs.saturating_sub(1);
             self.phone.insert_photo_thumb(p, None, None);
         }
         Task::batch(tasks)
@@ -1122,6 +1138,7 @@ impl App {
             .take(self.phone.photo_limit)
             .filter(|p| {
                 !self.phone.photo_thumbs.contains_key(&p.path)
+                    && !self.phone.photo_decoding.contains(&p.path)
                     && !self.phone.thumb_wait.values().any(|(path, _)| path == &p.path)
                     && !self.phone.remote_thumb.values().any(|path| path == &p.path)
             })
@@ -1226,11 +1243,17 @@ impl App {
         for id in &stale {
             if let Some((path, _)) = self.phone.thumb_wait.remove(id) {
                 self.phone.photo_jobs = self.phone.photo_jobs.saturating_sub(1);
-                self.phone.photo_thumbs.insert(path, None);
+                self.phone.insert_photo_thumb(path, None, None);
             }
         }
         if !stale.is_empty() {
             let _ = event_tx().unbounded_send(PhoneMsg::PhotoQueue);
+        }
+        if self.phone.photos_loading
+            && self.phone.photos_loading_at.is_some_and(|t| t.elapsed() > Duration::from_secs(30))
+        {
+            self.phone.photos_loading = false;
+            self.phone.photos_loading_at = None;
         }
         if self.phone.index_scan.is_some() && self.phone.index_at.is_some_and(|t| t.elapsed() > Duration::from_secs(30)) {
             self.phone.index_scan = None;
@@ -1354,13 +1377,41 @@ fn decode_limited(bytes: &[u8]) -> Option<image::DynamicImage> {
 }
 
 impl DeviceState {
+    pub(super) fn clear_files_state(&mut self) {
+        self.generation = crate::pane::next_id();
+        self.want = None;
+        self.mounting = false;
+        self.sftp = None;
+        self.space = None;
+        self.photos = None;
+        self.photos_loading = false;
+        self.photos_loading_at = None;
+        self.photo_before = None;
+        self.photo_more = false;
+        self.remote_photos.clear();
+        self.remote_ids.clear();
+        self.remote_thumb.clear();
+        self.photo_decoding.clear();
+        self.photo_queue.clear();
+        self.photo_thumbs.clear();
+        self.photo_thumb_files.clear();
+        self.photo_thumbs_lru.clear();
+        self.thumb_wait.clear();
+        self.photo_jobs = 0;
+        self.screen = None;
+        self.screen_rev = self.screen_rev.wrapping_add(1);
+        if let Some((m, _)) = self.mount.take() {
+            std::thread::spawn(move || m.unmount());
+        }
+    }
+
     pub(super) fn insert_photo_thumb(
         &mut self,
         path: PathBuf,
         file: Option<PathBuf>,
         handle: Option<iced::advanced::image::Handle>,
     ) {
-        let cap = ef_core::hw::thumb_cache_entries().min(320);
+        let cap = self.photo_limit.saturating_add(64).max(ef_core::hw::thumb_cache_entries()).min(2048);
         if let Some(f) = file {
             self.photo_thumb_files.insert(path.clone(), f);
         }
@@ -1371,6 +1422,7 @@ impl DeviceState {
         while self.photo_thumbs.len() > cap {
             let Some(old) = self.photo_thumbs_lru.pop_front() else { break };
             self.photo_thumbs.remove(&old);
+            self.photo_thumb_files.remove(&old);
         }
     }
 }
