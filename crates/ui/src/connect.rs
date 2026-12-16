@@ -50,20 +50,24 @@ pub fn bluetooth(service: Service) {
 }
 
 pub fn bluetooth_address() -> Option<String> {
-    static ADDR: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    ADDR.get_or_init(|| {
-        let c = Connection::system().ok()?;
-        let objects: Objects =
-            Proxy::new(&c, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager").ok()?.call("GetManagedObjects", &()).ok()?;
-        objects.values().find_map(|interfaces| {
-            interfaces
-                .get("org.bluez.Adapter1")
-                .and_then(|a| a.get("Address"))
-                .and_then(|v| <&str>::try_from(v).ok())
-                .map(str::to_owned)
-        })
-    })
-    .clone()
+    static ADDR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    if let Some(addr) = ADDR.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return Some(addr);
+    }
+    let c = Connection::system().ok()?;
+    let objects: Objects =
+        Proxy::new(&c, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager").ok()?.call("GetManagedObjects", &()).ok()?;
+    let found = objects.values().find_map(|interfaces| {
+        interfaces
+            .get("org.bluez.Adapter1")
+            .and_then(|a| a.get("Address"))
+            .and_then(|v| <&str>::try_from(v).ok())
+            .map(str::to_owned)
+    });
+    if let Some(addr) = &found {
+        *ADDR.lock().unwrap_or_else(|e| e.into_inner()) = Some(addr.clone());
+    }
+    found
 }
 
 /// PipeWire exposes HFP calls, including Answer/Hangup, on the session bus.
