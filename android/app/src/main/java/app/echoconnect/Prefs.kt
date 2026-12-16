@@ -14,7 +14,10 @@ object Prefs {
             app.echoconnect.calls.Calls.start(ctx)
             app.echoconnect.messages.Messages.start(ctx)
             app.echoconnect.signal.Signal.start(ctx)
-            if (feature == "files" && !on) Connect.stopSftp()
+            if (feature == "files") {
+                app.echoconnect.files.Files.start(ctx)
+                if (!on) Connect.stopSftp()
+            }
             if (feature == "clipboard") { if (on) app.echoconnect.clipboard.ClipboardSync.resume(ctx) else app.echoconnect.clipboard.ClipboardSync.stopReader() }
         }
     }
