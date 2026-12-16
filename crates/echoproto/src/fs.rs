@@ -47,6 +47,9 @@ pub enum FsRequest {
     Truncate { path: String, size: u64 },
     SetMtime { path: String, mtime_secs: i64, mtime_nanos: u32 },
     StatFs { path: String },
+    /// Authenticate a newly established QUIC connection with the per-session bearer token
+    /// exchanged over the mTLS control link (`kdeconnect.sftp`).
+    Auth { token: String },
 }
 
 /// Response returned by the EchoFS server.
