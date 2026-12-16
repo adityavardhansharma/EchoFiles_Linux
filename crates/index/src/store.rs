@@ -65,6 +65,7 @@ impl Index {
         let excl = self.opts.exclude_names.iter().chain(&self.opts.exclude_paths).cloned().collect::<Vec<_>>().join(&0u8);
 
         let hash = header_content_hash(
+            MAGIC,
             n,
             self.folded.len(),
             orig.len(),
@@ -324,24 +325,36 @@ impl MappedIndex {
             trigrams_at,
             trigrams: std::sync::OnceLock::new(),
         };
-        let ok = if hash != 0 { m.validate_header_fast() } else { m.validate() };
+        let ok = m.validate() && (hash == 0 || m.verify_header_hash(hash, skip != 0, excl_len));
         ok.then_some(m).ok_or_else(bad)
     }
 
-    /// O(1) boundary validation for files written with a non-zero BLAKE3 header tag:
-    /// avoids faulting 100% of `folded`/`orig`/`parent` pages into RAM on `open()`.
-    fn validate_header_fast(&self) -> bool {
+    /// Verify the BLAKE3 header integrity tag against the mapped index body.
+    fn verify_header_hash(&self, expected: u64, skip_cache_tagged: bool, excl_len: usize) -> bool {
         let v = self.view();
-        let n = self.n;
-        let tree_bounds = v.parent[0] == NONE && v.end[0] as usize == n;
-        let folded_bounds = v.foff[0] == 0
-            && v.foff[n] as usize == v.folded.len()
-            && (v.folded.is_empty() || v.folded[v.folded.len() - 1] == 0);
-        let orig_bounds = match v.names {
-            Names::Deduped { orig, .. } => orig.last().is_none_or(|&b| b == 0),
-            Names::Owned { .. } => false,
+        let root_len = self.root.as_os_str().as_bytes().len();
+        let excl = &self.map[HEADER + root_len..HEADER + root_len + excl_len];
+        let (ooff, orig) = match v.names {
+            Names::Deduped { ooff, orig } => (ooff, orig),
+            Names::Owned { .. } => return false,
         };
-        tree_bounds && folded_bounds && orig_bounds
+        let computed = header_content_hash(
+            &self.map[..8],
+            self.n,
+            v.folded.len(),
+            orig.len(),
+            &self.map[HEADER..HEADER + root_len],
+            excl,
+            skip_cache_tagged,
+            v.parent,
+            v.end,
+            v.foff,
+            ooff,
+            v.flags,
+            v.folded,
+            orig,
+        );
+        computed == expected
     }
 
     /// One linear pass proving every later slice and lookup is in bounds, so a corrupt file
@@ -464,6 +477,7 @@ impl MappedIndex {
 
 #[allow(clippy::too_many_arguments)]
 fn header_content_hash(
+    magic: &[u8],
     n: usize,
     folded_len: usize,
     orig_len: usize,
@@ -479,7 +493,7 @@ fn header_content_hash(
     orig: &[u8],
 ) -> u64 {
     let mut h = blake3::Hasher::new();
-    h.update(MAGIC);
+    h.update(magic);
     for x in [n as u64, folded_len as u64, orig_len as u64, root.len() as u64, excl.len() as u64, skip_cache_tagged as u64] {
         h.update(&x.to_le_bytes());
     }
