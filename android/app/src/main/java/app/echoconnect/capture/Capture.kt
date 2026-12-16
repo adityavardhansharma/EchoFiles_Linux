@@ -21,6 +21,14 @@ object Capture : Plugin {
         else runCatching { file.delete() }
     }
 
+    override fun stop(ctx: Context) {
+        val files = pendingFiles.values.toList()
+        pendingFiles.clear()
+        if (files.isNotEmpty()) {
+            Work.run { files.forEach { runCatching { it.delete() } } }
+        }
+    }
+
     override fun onTransferDone(ctx: Context, transfer: Long, path: String?, error: String?) {
         pendingFiles.remove(transfer)?.let { f -> Work.run { runCatching { f.delete() } } }
     }
