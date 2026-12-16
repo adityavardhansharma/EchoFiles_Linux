@@ -46,7 +46,11 @@ impl Job {
     fn state(&self) -> (f32, String) {
         let (done, total) = (self.done.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed));
         if total == 0 {
-            return (0.0, "Reading…".into());
+            return if done > 0 {
+                (0.0, format!("{done} {}…", if done == 1 { "item" } else { "items" }))
+            } else {
+                (0.0, "Reading…".into())
+            };
         }
         let frac = (done as f32 / total as f32).min(1.0);
         let mut s = format!("{done} of {total} {}", if total == 1 { "item" } else { "items" });
@@ -121,7 +125,9 @@ pub fn is_archive(p: &Path) -> bool {
 /// `photos.tar.gz` → `photos`.
 fn archive_stem(p: &Path) -> String {
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let lower = name.to_lowercase();
+    // Use ASCII-only case folding so byte indices match `name` 1:1 even for multi-byte UTF-8
+    // characters whose Unicode lowercase changes byte length (e.g. `İ`).
+    let lower = name.to_ascii_lowercase();
     let cut = lower.rfind(".tar.").or_else(|| lower.rfind('.')).filter(|&i| i > 0).unwrap_or(name.len());
     name[..cut].to_string()
 }
@@ -280,7 +286,13 @@ fn compress(sources: &[PathBuf], out: &Path, password: Option<&str>, done: &Atom
     }
     for s in sources {
         let (Some(dir), Some(name)) = (s.parent(), s.file_name()) else { continue };
-        cmd.arg("-C").arg(dir).arg(name);
+        // Guard names starting with `-` so bsdtar never interprets them as CLI flags.
+        let safe_name = if name.as_encoded_bytes().starts_with(b"-") {
+            PathBuf::from(".").join(name)
+        } else {
+            PathBuf::from(name)
+        };
+        cmd.arg("-C").arg(dir).arg(safe_name);
     }
     match run_counted(cmd, done, cancel) {
         Ok(()) => Ok(out.to_path_buf()),
@@ -445,8 +457,9 @@ impl App {
                 let name = archive.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let (id, done, total, cancel) = self.start_job("archive", format!("Extracting “{name}”"));
                 let a2 = archive.clone();
-                background(
+                crate::app::background_blocking_fallible(
                     move || extract(&a2, password.as_deref(), &done, &total, &cancel),
+                    Problem::Other,
                     move |r| Message::Tool(ToolMsg::Extracted(id, archive.clone(), r)),
                 )
             }
@@ -477,8 +490,22 @@ impl App {
                 if sources.is_empty() || self.pane().special() {
                     return Task::none();
                 }
+                let pane = self.pane();
+                let is_dir_cached = |path: &Path| -> bool {
+                    if let Some(loaded) = pane.loaded.as_ref()
+                        && path.parent() == Some(loaded.listing.dir.as_path())
+                        && let Some(name) = path.file_name()
+                        && let Some(idx) = loaded.listing.find_name(name.as_encoded_bytes())
+                    {
+                        return loaded.listing.is_dir(idx);
+                    }
+                    if self.phone_mount_root().is_some_and(|r| path.starts_with(r)) {
+                        return false;
+                    }
+                    path.is_dir()
+                };
                 let name = match sources.as_slice() {
-                    [one] if one.is_dir() => one.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                    [one] if is_dir_cached(one) => one.file_name().unwrap_or_default().to_string_lossy().into_owned(),
                     [one] => one.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
                     _ => "Archive".into(),
                 };
@@ -559,11 +586,12 @@ impl App {
                 let file = format!("{trimmed}{suffix}");
                 let password = (format == 0 && !password.is_empty()).then_some(password);
                 let (id, done, total, cancel) = self.start_job("compress", format!("Compressing to “{file}”"));
-                background(
+                crate::app::background_blocking_fallible(
                     move || {
                         let out = free_path(&dir, &file);
                         compress(&sources, &out, password.as_deref(), &done, &total, &cancel)
                     },
+                    Problem::Other,
                     move |r| Message::Tool(ToolMsg::Compressed(id, r)),
                 )
             }
