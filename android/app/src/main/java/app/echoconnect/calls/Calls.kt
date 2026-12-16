@@ -13,32 +13,60 @@ object Calls : Plugin {
     override val handles = setOf("kdeconnect.telephony.request_mute", "echofiles.call")
     private var observer: PhoneStateListener? = null
     @Volatile private var lastState: Pair<Int, String>? = null
+    private val callSeq = java.util.concurrent.atomic.AtomicLong(0)
 
     @Suppress("DEPRECATION")
-    @Synchronized override fun start(ctx: Context) {
-        val manager = ctx.getSystemService(TelephonyManager::class.java)
-        if (!Prefs.on(ctx, "calls") || !Work.allowed(ctx, Manifest.permission.READ_PHONE_STATE)) {
-            observer?.let { manager.listen(it, PhoneStateListener.LISTEN_NONE) }; observer = null; lastState = null; Connect.setCall(null); return
-        }
-        if (observer != null) return
+    override fun start(ctx: Context) {
         val appCtx = ctx.applicationContext
-        observer = object : PhoneStateListener() {
-            override fun onCallStateChanged(state: Int, number: String?) {
-                if (!Prefs.on(appCtx, "calls")) return
-                val n = number.orEmpty()
-                val key = state to n
-                if (lastState == key) return
-                lastState = key
-                Work.run {
-                    val who = if (n.isEmpty()) "" else Contacts.name(appCtx, n)
-                    val event = when (state) { TelephonyManager.CALL_STATE_RINGING -> "ringing"; TelephonyManager.CALL_STATE_OFFHOOK -> "talking"; else -> "talking" }
-                    Connect.send("kdeconnect.telephony", JSONObject().put("event", event).put("phoneNumber", n).put("contactName", who).put("isCancel", state == TelephonyManager.CALL_STATE_IDLE))
-                    Connect.setCall(if (state == TelephonyManager.CALL_STATE_IDLE) null else Call(who, n, System.currentTimeMillis(), false))
+        Work.main.post {
+            synchronized(this) {
+                val manager = appCtx.getSystemService(TelephonyManager::class.java) ?: return@post
+                if (!Connect.running || !Prefs.on(appCtx, "calls") || !Work.allowed(appCtx, Manifest.permission.READ_PHONE_STATE)) {
+                    observer?.let { runCatching { manager.listen(it, PhoneStateListener.LISTEN_NONE) } }
+                    observer = null
+                    lastState = null
+                    Connect.setCall(null)
+                    return@post
+                }
+                if (observer != null) return@post
+                val listener = object : PhoneStateListener() {
+                    override fun onCallStateChanged(state: Int, number: String?) {
+                        if (!Prefs.on(appCtx, "calls")) return
+                        val n = number.orEmpty()
+                        val key = state to n
+                        if (lastState == key) return
+                        lastState = key
+                        val seq = callSeq.incrementAndGet()
+                        Work.run {
+                            val who = if (n.isEmpty()) "" else Contacts.name(appCtx, n)
+                            if (callSeq.get() != seq) return@run
+                            val event = when (state) { TelephonyManager.CALL_STATE_RINGING -> "ringing"; TelephonyManager.CALL_STATE_OFFHOOK -> "talking"; else -> "talking" }
+                            Connect.send("kdeconnect.telephony", JSONObject().put("event", event).put("phoneNumber", n).put("contactName", who).put("isCancel", state == TelephonyManager.CALL_STATE_IDLE))
+                            Connect.setCall(if (state == TelephonyManager.CALL_STATE_IDLE) null else Call(who, n, System.currentTimeMillis(), false))
+                        }
+                    }
+                }
+                if (runCatching { manager.listen(listener, PhoneStateListener.LISTEN_CALL_STATE) }.isSuccess) {
+                    observer = listener
                 }
             }
-        }.also { manager.listen(it, PhoneStateListener.LISTEN_CALL_STATE) }
+        }
     }
-    override fun onReady(ctx: Context, laptop: String) { Work.main.post { start(ctx) } }
+    @Suppress("DEPRECATION")
+    override fun stop(ctx: Context) {
+        val appCtx = ctx.applicationContext
+        callSeq.incrementAndGet()
+        lastState = null
+        Connect.setCall(null)
+        Work.main.post {
+            synchronized(this) {
+                val manager = appCtx.getSystemService(TelephonyManager::class.java) ?: return@post
+                observer?.let { runCatching { manager.listen(it, PhoneStateListener.LISTEN_NONE) } }
+                observer = null
+            }
+        }
+    }
+    override fun onReady(ctx: Context, laptop: String) { start(ctx) }
     @Suppress("DEPRECATION")
     @android.annotation.SuppressLint("MissingPermission") // Each operation below checks its runtime permission.
     override fun onPacket(ctx: Context, laptop: String, type: String, body: JSONObject) {
