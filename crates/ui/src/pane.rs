@@ -397,7 +397,7 @@ impl Pane {
     }
 
     /// Surgically apply a small batch of inotify file events directly to an already-loaded
-    /// listing without re-reading or re-sorting the whole directory. Returns `true` if
+    /// local listing without re-reading or re-sorting the whole directory. Returns `true` if
     /// patched in place, `false` if a full reload is needed.
     pub fn try_patch_fs_events(&mut self, events: &[crate::indexer::FileEvent], show_hidden: bool) -> bool {
         use std::os::unix::ffi::OsStrExt;
@@ -407,7 +407,12 @@ impl Pane {
         let Some(loaded_arc) = self.loaded.as_mut() else {
             return false;
         };
-        if !loaded_arc.metadata_ready || !loaded_arc.listing.attrs.is_empty() {
+        // Never run synchronous open_dir / stat_one on FUSE or network mounts on the UI thread.
+        if !loaded_arc.metadata_ready
+            || !loaded_arc.listing.attrs.is_empty()
+            || crate::remote::is_remote(&loaded_arc.listing.dir)
+            || loaded_arc.listing.dir.to_str().is_some_and(|s| s.starts_with("/run/user/") && s.contains("/echofiles/"))
+        {
             return false;
         }
         // Only patch in place when we hold sole ownership (zero 5 MB listing clone).
@@ -419,6 +424,12 @@ impl Pane {
         };
         let keys = Arc::make_mut(&mut loaded.keys);
         let order = Arc::make_mut(&mut self.order);
+        // Track cursor, Shift-anchor, and visual-mode anchor by entry index so inserts/removals
+        // above them never drift onto wrong rows.
+        let cursor_pos_before = self.cursor;
+        let cursor_idx = self.cursor.and_then(|p| order.get(p).copied());
+        let anchor_idx = self.anchor.and_then(|p| order.get(p).copied());
+        let visual_idx = self.visual.and_then(|p| order.get(p).copied());
         let query = if self.scope == Scope::Folder { self.query.as_str() } else { "" };
         let spec = self.sort;
         let matches_filter = |name: &[u8]| {
@@ -428,40 +439,31 @@ impl Pane {
             let q = query.as_bytes();
             name.windows(q.len()).any(|w| w.eq_ignore_ascii_case(q))
         };
+        let remove_entry = |listing: &mut Listing, hidden: &mut usize, selected: &mut Vec<u64>, cut: &mut Vec<u64>, order: &mut Vec<u32>, i: usize| {
+            if listing.is_hidden(i) {
+                *hidden = hidden.saturating_sub(1);
+            }
+            listing.mark_deleted(i);
+            file_list::set_bit(selected, i, false);
+            file_list::set_bit(cut, i, false);
+            if let Some(pos) = order.iter().position(|&idx| idx as usize == i) {
+                order.remove(pos);
+            }
+        };
         for ev in events {
             match ev {
                 crate::indexer::FileEvent::Remove(name) => {
                     let nb = name.as_bytes();
                     if let Some(i) = loaded.listing.find_name(nb) {
-                        if loaded.listing.is_hidden(i) {
-                            loaded.hidden = loaded.hidden.saturating_sub(1);
-                        }
-                        loaded.listing.mark_deleted(i);
-                        file_list::set_bit(&mut self.selected, i, false);
-                        file_list::set_bit(&mut self.cut, i, false);
-                        if let Some(pos) = order.iter().position(|&idx| idx as usize == i) {
-                            order.remove(pos);
-                            if let Some(c) = self.cursor {
-                                self.cursor = if order.is_empty() {
-                                    None
-                                } else if c > pos {
-                                    Some(c - 1)
-                                } else {
-                                    Some(c.min(order.len() - 1))
-                                };
-                            }
-                        }
+                        remove_entry(&mut loaded.listing, &mut loaded.hidden, &mut self.selected, &mut self.cut, order, i);
                     }
                 }
                 crate::indexer::FileEvent::Upsert(name) => {
                     let nb = name.as_bytes();
                     let Some((kind, size, mtime, mode, extra)) = listing::stat_one(&dir_fd, nb) else {
-                        // Vanished before stat: treat as remove if present.
+                        // Vanished before stat: treat identically to Remove so hidden/selection/order stay clean.
                         if let Some(i) = loaded.listing.find_name(nb) {
-                            loaded.listing.mark_deleted(i);
-                            if let Some(pos) = order.iter().position(|&idx| idx as usize == i) {
-                                order.remove(pos);
-                            }
+                            remove_entry(&mut loaded.listing, &mut loaded.hidden, &mut self.selected, &mut self.cut, order, i);
                         }
                         continue;
                     };
@@ -491,6 +493,23 @@ impl Pane {
                 }
             }
         }
+        // Reconcile cursor / anchor / visual positions after all order shifts.
+        self.cursor = match cursor_idx {
+            Some(idx) => order
+                .iter()
+                .position(|&x| x == idx)
+                .or_else(|| (!order.is_empty()).then(|| cursor_pos_before.unwrap_or(0).min(order.len() - 1))),
+            None => None,
+        };
+        self.anchor = anchor_idx.and_then(|idx| order.iter().position(|&x| x == idx));
+        self.visual = visual_idx.and_then(|idx| order.iter().position(|&x| x == idx));
+        if self.cursor.is_none() {
+            self.anchor = None;
+        }
+        let reveal = std::mem::take(&mut self.reveal);
+        if !reveal.is_empty() && !self.select_names(&reveal) {
+            self.reveal = reveal;
+        }
         true
     }
 
@@ -498,20 +517,23 @@ impl Pane {
     pub fn select_names(&mut self, names: &[OsString]) -> bool {
         let Some(l) = self.loaded.clone() else { return false };
         let want: HashSet<&std::ffi::OsStr> = names.iter().map(OsString::as_os_str).collect();
-        self.clear_selection();
-        let mut first = None;
+        let mut matched: Vec<(usize, usize)> = Vec::new();
         for p in 0..self.order.len() {
             let i = self.order[p] as usize;
             if want.contains(l.listing.name(i)) {
-                file_list::set_bit(&mut self.selected, i, true);
-                first.get_or_insert(p);
+                matched.push((p, i));
             }
         }
-        if let Some(p) = first {
-            self.cursor = Some(p);
-            self.anchor = Some(p);
+        let Some(&(first, _)) = matched.first() else {
+            return false;
+        };
+        self.clear_selection();
+        for (_, i) in matched {
+            file_list::set_bit(&mut self.selected, i, true);
         }
-        first.is_some()
+        self.cursor = Some(first);
+        self.anchor = Some(first);
+        true
     }
 
     pub fn reorder(&self, show_hidden: bool) -> Task<Message> {
