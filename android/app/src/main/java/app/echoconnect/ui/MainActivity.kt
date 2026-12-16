@@ -73,7 +73,11 @@ class MainActivity : ComponentActivity(), Host {
     }
 
     private fun startFeatures() {
-        BluetoothLink.start(this); app.echoconnect.calls.Calls.start(this); app.echoconnect.messages.Messages.start(this); app.echoconnect.signal.Signal.start(this)
+        BluetoothLink.start(this)
+        app.echoconnect.calls.Calls.start(this)
+        app.echoconnect.messages.Messages.start(this)
+        app.echoconnect.signal.Signal.start(this)
+        app.echoconnect.files.Files.start(this)
     }
     private fun laptopName() = Connect.state.value.laptop?.name ?: "the laptop"
 
