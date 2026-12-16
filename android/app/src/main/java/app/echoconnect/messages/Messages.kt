@@ -16,20 +16,42 @@ object Messages : Plugin {
     private var observer: ContentObserver? = null
     private var debounceSync: Runnable? = null
 
-    @Synchronized override fun start(ctx: Context) {
-        if (!Prefs.on(ctx, "sms") || !Work.allowed(ctx, Manifest.permission.READ_SMS)) {
-            observer?.let { ctx.contentResolver.unregisterContentObserver(it) }; observer = null; return
-        }
-        if (observer != null) return
+    override fun start(ctx: Context) {
         val appCtx = ctx.applicationContext
-        observer = object : ContentObserver(Work.main) {
-            override fun onChange(self: Boolean) {
-                debounceSync?.let { Work.main.removeCallbacks(it) }
-                val r = Runnable { Connect.laptopId?.let { onReady(appCtx, it) } }
-                debounceSync = r
-                Work.main.postDelayed(r, 400)
+        Work.main.post {
+            synchronized(this) {
+                if (!Connect.running || !Prefs.on(appCtx, "sms") || !Work.allowed(appCtx, Manifest.permission.READ_SMS)) {
+                    debounceSync?.let { Work.main.removeCallbacks(it) }
+                    debounceSync = null
+                    observer?.let { runCatching { appCtx.contentResolver.unregisterContentObserver(it) } }
+                    observer = null
+                    return@post
+                }
+                if (observer != null) return@post
+                val obs = object : ContentObserver(Work.main) {
+                    override fun onChange(self: Boolean) {
+                        debounceSync?.let { Work.main.removeCallbacks(it) }
+                        val r = Runnable { Connect.laptopId?.let { onReady(appCtx, it) } }
+                        debounceSync = r
+                        Work.main.postDelayed(r, 400)
+                    }
+                }
+                if (runCatching { appCtx.contentResolver.registerContentObserver(Uri.parse("content://mms-sms"), true, obs) }.isSuccess) {
+                    observer = obs
+                }
             }
-        }.also { ctx.contentResolver.registerContentObserver(Uri.parse("content://mms-sms"), true, it) }
+        }
+    }
+    override fun stop(ctx: Context) {
+        val appCtx = ctx.applicationContext
+        Work.main.post {
+            synchronized(this) {
+                debounceSync?.let { Work.main.removeCallbacks(it) }
+                debounceSync = null
+                observer?.let { runCatching { appCtx.contentResolver.unregisterContentObserver(it) } }
+                observer = null
+            }
+        }
     }
     override fun onReady(ctx: Context, laptop: String) { if (Prefs.on(ctx, "sms") && Work.allowed(ctx, Manifest.permission.READ_SMS)) Work.run { list(ctx, laptop, null, 100) } }
     override fun onPacket(ctx: Context, laptop: String, type: String, body: JSONObject) {
