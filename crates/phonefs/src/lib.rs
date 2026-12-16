@@ -30,8 +30,9 @@ const TTL: Duration = Duration::from_secs(15);
 const FRESH: Duration = Duration::from_secs(30);
 /// Negative `ENOENT` lookup cache TTL (avoids repeated probes for `.gitignore`, `CACHEDIR.TAG`, etc.).
 const NEG_TTL: Duration = Duration::from_secs(5);
-/// Cached directory listing TTL while untouched.
-const CACHE_FOR: Duration = Duration::from_secs(600);
+/// Cached directory listing TTL while untouched (short enough that even unobserved
+/// subdirectories refresh quickly, while `FsInvalidate` evicts watched roots immediately).
+const CACHE_FOR: Duration = Duration::from_secs(30);
 /// Entries fetched per `ReadDirPlus` RPC page.
 const READDIR_PAGE: u32 = 2000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -56,6 +57,7 @@ pub struct PhoneFs {
     client: Arc<EchoFsQuicClient>,
     nodes: Arc<Mutex<Nodes>>,
     cache: Arc<Mutex<HashMap<String, CachedDir>>>,
+    cache_epoch: Arc<AtomicU64>,
     rt: Option<tokio::runtime::Runtime>,
 }
 
@@ -80,14 +82,25 @@ impl PhoneFs {
     /// (called when the phone pushes an `FsInvalidate` / `FileObserver` notification).
     pub fn invalidate_path(&self, rel: &str) {
         let rel = rel.trim_matches('/');
+        self.cache_epoch.fetch_add(1, Ordering::AcqRel);
+        let prefix = if rel.is_empty() { String::new() } else { format!("{rel}/") };
         {
             let mut n = self.nodes.lock().unwrap();
-            n.attrs.remove(rel);
-            n.neg.remove(rel);
+            if rel.is_empty() {
+                n.attrs.clear();
+                n.neg.clear();
+            } else {
+                n.attrs.retain(|k, _| k != rel && !k.starts_with(&prefix));
+                n.neg.retain(|k, _| k != rel && !k.starts_with(&prefix));
+            }
         }
         let mut c = self.cache.lock().unwrap();
-        c.remove(rel);
-        c.remove(parent_of(rel));
+        if rel.is_empty() {
+            c.clear();
+        } else {
+            let parent = parent_of(rel);
+            c.retain(|k, _| k != rel && k != parent && !k.starts_with(&prefix));
+        }
     }
 
     /// Unmount the folder and close the QUIC connection cleanly without deadlocking any
@@ -129,7 +142,7 @@ pub fn mount(remote: &Remote, at: &Path) -> Result<PhoneFs, String> {
         .map_err(|e| e.to_string())?;
     let client = rt
         .block_on(async {
-            tokio::time::timeout(CONNECT_TIMEOUT, EchoFsQuicClient::connect(addr, remote.fingerprint.clone()))
+            tokio::time::timeout(CONNECT_TIMEOUT, EchoFsQuicClient::connect(addr, remote.fingerprint.clone(), remote.password.clone()))
                 .await
                 .map_err(|_| "The phone didn't answer in time.".to_string())?
                 .map_err(|e| format!("couldn't connect to phone EchoFS over QUIC: {e}"))
@@ -145,12 +158,14 @@ pub fn mount(remote: &Remote, at: &Path) -> Result<PhoneFs, String> {
     let nodes = Arc::new(Mutex::new(Nodes::new()));
     nodes.lock().unwrap().remember("", root_attr);
     let cache = Arc::new(Mutex::new(HashMap::new()));
+    let cache_epoch = Arc::new(AtomicU64::new(1));
     let fs = Fs {
         client: client.clone(),
         nodes: nodes.clone(),
         cache: cache.clone(),
+        cache_epoch: cache_epoch.clone(),
         open_dirs: Arc::new(Mutex::new(HashMap::new())),
-        open_files: Mutex::new(HashMap::new()),
+        open_files: Arc::new(Mutex::new(HashMap::new())),
         next_fh: AtomicU64::new(1),
         uid: meta.uid(),
         gid: meta.gid(),
@@ -174,6 +189,7 @@ pub fn mount(remote: &Remote, at: &Path) -> Result<PhoneFs, String> {
         client,
         nodes,
         cache,
+        cache_epoch,
         rt: Some(rt),
     })
 }
@@ -348,8 +364,9 @@ struct Fs {
     client: Arc<EchoFsQuicClient>,
     nodes: Arc<Mutex<Nodes>>,
     cache: Arc<Mutex<HashMap<String, CachedDir>>>,
+    cache_epoch: Arc<AtomicU64>,
     open_dirs: Arc<Mutex<HashMap<u64, (String, Arc<Vec<EchoDirEntry>>)>>>,
-    open_files: Mutex<HashMap<u64, (String, bool)>>,
+    open_files: Arc<Mutex<HashMap<u64, (String, bool)>>>,
     next_fh: AtomicU64,
     uid: u32,
     gid: u32,
@@ -428,31 +445,42 @@ impl Filesystem for Fs {
     fn lookup(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
         let Some(dir) = self.nodes.lock().unwrap().path(parent) else { return reply.error(Errno::ENOENT) };
         let Some(rel) = join(&dir, name) else { return reply.error(Errno::ENOENT) };
-        {
+        let cached = {
             let mut n = self.nodes.lock().unwrap();
             if let Some(a) = n.fresh(&rel) {
-                let ino = n.entered(&rel);
-                return reply.entry(&TTL, &self.attr(ino, &a), Generation(0));
+                Some(Ok((n.entered(&rel), a)))
+            } else if n.is_recently_missing(&rel) {
+                Some(Err(Errno::ENOENT))
+            } else {
+                None
             }
-            if n.is_recently_missing(&rel) {
-                return reply.error(Errno::ENOENT);
-            }
+        };
+        match cached {
+            Some(Ok((ino, a))) => return reply.entry(&TTL, &self.attr(ino, &a), Generation(0)),
+            Some(Err(e)) => return reply.error(e),
+            None => {}
         }
+        let epoch = self.cache_epoch.load(Ordering::Acquire);
         let client = self.client.clone();
         let nodes = self.nodes.clone();
+        let cache_epoch = self.cache_epoch.clone();
         let (uid, gid) = (self.uid, self.gid);
         self.rt.spawn(async move {
             match client.stat(&rel, false).await {
                 Ok(a) => {
-                    let mut n = nodes.lock().unwrap();
-                    n.remember(&rel, a);
-                    let ino = n.entered(&rel);
+                    let ino = {
+                        let mut n = nodes.lock().unwrap();
+                        if cache_epoch.load(Ordering::Acquire) == epoch {
+                            n.remember(&rel, a);
+                        }
+                        n.entered(&rel)
+                    };
                     let fa = make_attr(ino, &a, uid, gid);
                     reply.entry(&TTL, &fa, Generation(0));
                 }
                 Err(e) => {
                     let code = io_errno(&e);
-                    if code == Errno::ENOENT {
+                    if code == Errno::ENOENT && cache_epoch.load(Ordering::Acquire) == epoch {
                         nodes.lock().unwrap().remember_missing(&rel);
                     }
                     reply.error(code);
@@ -466,17 +494,26 @@ impl Filesystem for Fs {
     }
 
     fn getattr(&self, _req: &Request, ino: INodeNo, _fh: Option<FileHandle>, reply: ReplyAttr) {
-        let Some(rel) = self.nodes.lock().unwrap().path(ino) else { return reply.error(Errno::ENOENT) };
-        if let Some(a) = self.nodes.lock().unwrap().fresh(&rel) {
+        let (rel, fresh) = {
+            let n = self.nodes.lock().unwrap();
+            let Some(rel) = n.path(ino) else { return reply.error(Errno::ENOENT) };
+            let fresh = n.fresh(&rel);
+            (rel, fresh)
+        };
+        if let Some(a) = fresh {
             return reply.attr(&TTL, &self.attr(ino.0, &a));
         }
+        let epoch = self.cache_epoch.load(Ordering::Acquire);
         let client = self.client.clone();
         let nodes = self.nodes.clone();
+        let cache_epoch = self.cache_epoch.clone();
         let (uid, gid) = (self.uid, self.gid);
         self.rt.spawn(async move {
             match client.stat(&rel, false).await {
                 Ok(a) => {
-                    nodes.lock().unwrap().remember(&rel, a);
+                    if cache_epoch.load(Ordering::Acquire) == epoch {
+                        nodes.lock().unwrap().remember(&rel, a);
+                    }
                     reply.attr(&TTL, &make_attr(ino.0, &a, uid, gid));
                 }
                 Err(e) => reply.error(io_errno(&e)),
@@ -505,6 +542,7 @@ impl Filesystem for Fs {
         let Some(rel) = self.nodes.lock().unwrap().path(ino) else { return reply.error(Errno::ENOENT) };
         let client = self.client.clone();
         let nodes = self.nodes.clone();
+        let cache_epoch = self.cache_epoch.clone();
         let (uid, gid) = (self.uid, self.gid);
         self.rt.spawn(async move {
             if let Some(sz) = size
@@ -523,6 +561,7 @@ impl Filesystem for Fs {
                     return reply.error(io_errno(&e));
                 }
             }
+            cache_epoch.fetch_add(1, Ordering::AcqRel);
             match client.stat(&rel, false).await {
                 Ok(a) => {
                     nodes.lock().unwrap().remember(&rel, a);
@@ -538,18 +577,12 @@ impl Filesystem for Fs {
         let writable = (flags.0 & (libc::O_WRONLY | libc::O_RDWR)) != 0;
         let fh = self.next_handle();
         self.open_files.lock().unwrap().insert(fh, (rel, writable));
-        reply.opened(FileHandle(fh), FopenFlags::FOPEN_KEEP_CACHE);
+        reply.opened(FileHandle(fh), FopenFlags::empty());
     }
 
     fn read(&self, _req: &Request, ino: INodeNo, fh: FileHandle, offset: u64, size: u32, _flags: OpenFlags, _lock: Option<fuser::LockOwner>, reply: ReplyData) {
-        let path = self
-            .open_files
-            .lock()
-            .unwrap()
-            .get(&fh.0)
-            .map(|(p, _)| p.clone())
-            .or_else(|| self.nodes.lock().unwrap().path(ino));
-        let Some(rel) = path else { return reply.error(Errno::EBADF) };
+        let from_fh = { self.open_files.lock().unwrap().get(&fh.0).map(|(p, _)| p.clone()) };
+        let Some(rel) = from_fh.or_else(|| self.nodes.lock().unwrap().path(ino)) else { return reply.error(Errno::EBADF) };
         let client = self.client.clone();
         self.rt.spawn(async move {
             match client.read_range(&rel, offset, size).await {
@@ -560,20 +593,16 @@ impl Filesystem for Fs {
     }
 
     fn write(&self, _req: &Request, ino: INodeNo, fh: FileHandle, offset: u64, data: &[u8], _write_flags: WriteFlags, _flags: OpenFlags, _lock: Option<fuser::LockOwner>, reply: ReplyWrite) {
-        let path = self
-            .open_files
-            .lock()
-            .unwrap()
-            .get(&fh.0)
-            .map(|(p, _)| p.clone())
-            .or_else(|| self.nodes.lock().unwrap().path(ino));
-        let Some(rel) = path else { return reply.error(Errno::EBADF) };
+        let from_fh = { self.open_files.lock().unwrap().get(&fh.0).map(|(p, _)| p.clone()) };
+        let Some(rel) = from_fh.or_else(|| self.nodes.lock().unwrap().path(ino)) else { return reply.error(Errno::EBADF) };
         let payload = data.to_vec();
         let client = self.client.clone();
         let nodes = self.nodes.clone();
+        let cache_epoch = self.cache_epoch.clone();
         self.rt.spawn(async move {
             match client.write_range(&rel, offset, payload, false).await {
                 Ok(n) => {
+                    cache_epoch.fetch_add(1, Ordering::AcqRel);
                     nodes.lock().unwrap().attrs.remove(&rel);
                     reply.written(n);
                 }
@@ -583,9 +612,9 @@ impl Filesystem for Fs {
     }
 
     fn release(&self, _req: &Request, _ino: INodeNo, fh: FileHandle, _flags: OpenFlags, _lock: Option<fuser::LockOwner>, _flush: bool, reply: ReplyEmpty) {
-        if let Some((rel, writable)) = self.open_files.lock().unwrap().remove(&fh.0)
-            && writable
-        {
+        let removed = { self.open_files.lock().unwrap().remove(&fh.0) };
+        if let Some((rel, true)) = removed {
+            self.cache_epoch.fetch_add(1, Ordering::AcqRel);
             self.invalidate_dir(parent_of(&rel));
         }
         reply.ok();
@@ -599,16 +628,21 @@ impl Filesystem for Fs {
         let client = self.client.clone();
         let nodes = self.nodes.clone();
         let cache = self.cache.clone();
+        let cache_epoch = self.cache_epoch.clone();
+        let open_files = self.open_files.clone();
         let (uid, gid) = (self.uid, self.gid);
-        self.open_files.lock().unwrap().insert(fh, (rel.clone(), true));
         self.rt.spawn(async move {
             match client.create(&rel, excl).await {
                 Ok(a) => {
-                    let mut n = nodes.lock().unwrap();
-                    n.remember(&rel, a);
-                    let ino = n.entered(&rel);
+                    cache_epoch.fetch_add(1, Ordering::AcqRel);
+                    let ino = {
+                        let mut n = nodes.lock().unwrap();
+                        n.remember(&rel, a);
+                        n.entered(&rel)
+                    };
                     cache.lock().unwrap().remove(&dir);
-                    reply.created(&TTL, &make_attr(ino, &a, uid, gid), Generation(0), FileHandle(fh), FopenFlags::FOPEN_KEEP_CACHE);
+                    open_files.lock().unwrap().insert(fh, (rel, true));
+                    reply.created(&TTL, &make_attr(ino, &a, uid, gid), Generation(0), FileHandle(fh), FopenFlags::empty());
                 }
                 Err(e) => reply.error(io_errno(&e)),
             }
@@ -621,6 +655,7 @@ impl Filesystem for Fs {
         let client = self.client.clone();
         let nodes = self.nodes.clone();
         let cache = self.cache.clone();
+        let cache_epoch = self.cache_epoch.clone();
         let (uid, gid) = (self.uid, self.gid);
         self.rt.spawn(async move {
             if let Err(e) = client.mkdir(&rel).await {
@@ -628,9 +663,12 @@ impl Filesystem for Fs {
             }
             match client.stat(&rel, false).await {
                 Ok(a) => {
-                    let mut n = nodes.lock().unwrap();
-                    n.remember(&rel, a);
-                    let ino = n.entered(&rel);
+                    cache_epoch.fetch_add(1, Ordering::AcqRel);
+                    let ino = {
+                        let mut n = nodes.lock().unwrap();
+                        n.remember(&rel, a);
+                        n.entered(&rel)
+                    };
                     cache.lock().unwrap().remove(&dir);
                     reply.entry(&TTL, &make_attr(ino, &a, uid, gid), Generation(0));
                 }
@@ -645,9 +683,11 @@ impl Filesystem for Fs {
         let client = self.client.clone();
         let nodes = self.nodes.clone();
         let cache = self.cache.clone();
+        let cache_epoch = self.cache_epoch.clone();
         self.rt.spawn(async move {
             match client.unlink(&rel, false).await {
                 Ok(()) => {
+                    cache_epoch.fetch_add(1, Ordering::AcqRel);
                     nodes.lock().unwrap().removed(&rel);
                     cache.lock().unwrap().remove(&dir);
                     reply.ok();
@@ -663,13 +703,14 @@ impl Filesystem for Fs {
         let client = self.client.clone();
         let nodes = self.nodes.clone();
         let cache = self.cache.clone();
+        let cache_epoch = self.cache_epoch.clone();
         self.rt.spawn(async move {
             match client.unlink(&rel, true).await {
                 Ok(()) => {
+                    cache_epoch.fetch_add(1, Ordering::AcqRel);
                     nodes.lock().unwrap().removed(&rel);
-                    let mut c = cache.lock().unwrap();
-                    c.remove(&dir);
-                    c.remove(&rel);
+                    let prefix = format!("{rel}/");
+                    cache.lock().unwrap().retain(|k, _| k != &dir && k != &rel && !k.starts_with(&prefix));
                     reply.ok();
                 }
                 Err(e) => reply.error(io_errno(&e)),
@@ -692,14 +733,28 @@ impl Filesystem for Fs {
         let client = self.client.clone();
         let nodes = self.nodes.clone();
         let cache = self.cache.clone();
+        let cache_epoch = self.cache_epoch.clone();
+        let open_files = self.open_files.clone();
         self.rt.spawn(async move {
             match client.rename(&from, &to, noreplace).await {
                 Ok(()) => {
+                    cache_epoch.fetch_add(1, Ordering::AcqRel);
                     nodes.lock().unwrap().moved(&from, &to);
-                    let mut c = cache.lock().unwrap();
-                    c.remove(&from_dir);
-                    c.remove(&to_dir);
-                    c.remove(&from);
+                    let from_prefix = format!("{from}/");
+                    {
+                        let mut c = cache.lock().unwrap();
+                        c.retain(|k, _| k != &from_dir && k != &to_dir && k != &from && !k.starts_with(&from_prefix));
+                    }
+                    {
+                        let mut of = open_files.lock().unwrap();
+                        for (p, _) in of.values_mut() {
+                            if *p == from {
+                                *p = to.clone();
+                            } else if let Some(rest) = p.strip_prefix(&from_prefix) {
+                                *p = format!("{to}/{rest}");
+                            }
+                        }
+                    }
                     reply.ok();
                 }
                 Err(e) => reply.error(io_errno(&e)),
@@ -709,14 +764,17 @@ impl Filesystem for Fs {
 
     fn opendir(&self, _req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
         let Some(rel) = self.nodes.lock().unwrap().path(ino) else { return reply.error(Errno::ENOENT) };
-        if let Some(entries) = self.cache.lock().unwrap().get(&rel).filter(|c| c.at.elapsed() < CACHE_FOR).map(|c| c.entries.clone()) {
+        let cached = { self.cache.lock().unwrap().get(&rel).filter(|c| c.at.elapsed() < CACHE_FOR).map(|c| c.entries.clone()) };
+        if let Some(entries) = cached {
             let fh = self.next_handle();
             self.open_dirs.lock().unwrap().insert(fh, (rel, entries));
-            return reply.opened(FileHandle(fh), FopenFlags::FOPEN_KEEP_CACHE | FopenFlags::FOPEN_CACHE_DIR);
+            return reply.opened(FileHandle(fh), FopenFlags::empty());
         }
+        let epoch = self.cache_epoch.load(Ordering::Acquire);
         let client = self.client.clone();
         let nodes = self.nodes.clone();
         let cache = self.cache.clone();
+        let cache_epoch = self.cache_epoch.clone();
         let open_dirs = self.open_dirs.clone();
         let fh = self.next_handle();
         // Run off the FUSE reader thread so slow or stalled directory fetches never head-of-line
@@ -726,23 +784,25 @@ impl Filesystem for Fs {
                 Ok(list) => Arc::new(list),
                 Err(e) => return reply.error(io_errno(&e)),
             };
-            {
-                let mut n = nodes.lock().unwrap();
-                for e in entries.iter() {
-                    if let Some(p) = join(&rel, OsStr::new(&e.name)) {
-                        n.remember(&p, e.attr);
+            if cache_epoch.load(Ordering::Acquire) == epoch {
+                {
+                    let mut n = nodes.lock().unwrap();
+                    for e in entries.iter() {
+                        if let Some(p) = join(&rel, OsStr::new(&e.name)) {
+                            n.remember(&p, e.attr);
+                        }
                     }
                 }
-            }
-            {
-                let mut c = cache.lock().unwrap();
-                if c.len() >= 512 {
-                    c.retain(|_, v| v.at.elapsed() < CACHE_FOR);
+                {
+                    let mut c = cache.lock().unwrap();
+                    if c.len() >= 512 {
+                        c.retain(|_, v| v.at.elapsed() < CACHE_FOR);
+                    }
+                    c.insert(rel.clone(), CachedDir { entries: entries.clone(), at: Instant::now() });
                 }
-                c.insert(rel.clone(), CachedDir { entries: entries.clone(), at: Instant::now() });
             }
             open_dirs.lock().unwrap().insert(fh, (rel, entries));
-            reply.opened(FileHandle(fh), FopenFlags::FOPEN_KEEP_CACHE | FopenFlags::FOPEN_CACHE_DIR);
+            reply.opened(FileHandle(fh), FopenFlags::empty());
         });
     }
 
