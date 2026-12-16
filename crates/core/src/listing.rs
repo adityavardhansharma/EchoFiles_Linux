@@ -80,9 +80,19 @@ const WINDOWS_JUNK: [&str; 13] = [
     "recovery",
 ];
 
+static NEXT_LISTING_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_listing_rev() -> u64 {
+    NEXT_LISTING_REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A directory's entries as parallel columns; ~40 bytes per entry, no per-entry heap allocation.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug)]
 pub struct Listing {
+    /// Strictly monotonic identity bumped on every new listing, clone, or in-place mutation.
+    /// UI caches key on `rev` (never on pane navigation generation) so stale labels from a
+    /// previous folder or earlier partial batch can never bleed across folders.
+    pub rev: u64,
     pub dir: PathBuf,
     names: Vec<u8>,
     name_off: Vec<u32>,
@@ -94,6 +104,40 @@ pub struct Listing {
     pub flags: Vec<u16>,
     /// NTFS attributes; empty on other filesystems.
     pub attrs: Vec<u32>,
+}
+
+impl Default for Listing {
+    fn default() -> Self {
+        Self {
+            rev: next_listing_rev(),
+            dir: PathBuf::new(),
+            names: Vec::new(),
+            name_off: Vec::new(),
+            kind: Vec::new(),
+            size: Vec::new(),
+            mtime: Vec::new(),
+            mode: Vec::new(),
+            flags: Vec::new(),
+            attrs: Vec::new(),
+        }
+    }
+}
+
+impl Clone for Listing {
+    fn clone(&self) -> Self {
+        Self {
+            rev: next_listing_rev(),
+            dir: self.dir.clone(),
+            names: self.names.clone(),
+            name_off: self.name_off.clone(),
+            kind: self.kind.clone(),
+            size: self.size.clone(),
+            mtime: self.mtime.clone(),
+            mode: self.mode.clone(),
+            flags: self.flags.clone(),
+            attrs: self.attrs.clone(),
+        }
+    }
 }
 
 impl Listing {
@@ -153,10 +197,16 @@ impl Listing {
         (0..self.len()).find(|&i| !self.is_deleted(i) && self.name_bytes(i) == name)
     }
 
+    /// Bump the revision token after in-place mutations so UI caches invalidate immediately.
+    pub fn bump_rev(&mut self) {
+        self.rev = next_listing_rev();
+    }
+
     /// Mark an entry as removed without shifting columns or invalidating existing indices.
     pub fn mark_deleted(&mut self, i: usize) {
         if i < self.flags.len() {
             self.flags[i] |= flags::DELETED;
+            self.bump_rev();
         }
     }
 
@@ -170,6 +220,7 @@ impl Listing {
             self.mtime[i] = mtime;
             self.mode[i] = mode;
             self.flags[i] = base_flags;
+            self.bump_rev();
             return (i, false);
         }
         let i = self.len();
@@ -181,6 +232,7 @@ impl Listing {
         if !self.attrs.is_empty() {
             self.attrs.push(0);
         }
+        self.bump_rev();
         (i, true)
     }
 
@@ -287,10 +339,12 @@ fn try_statx_uring(
 ) -> bool {
     use io_uring::{opcode, types, IoUring};
     const BATCH: usize = 128;
+    // Declare `bufs` *before* `ring` so Rust drops `ring` first (flushing/tearing down the
+    // kernel io_uring instance) before `bufs` is freed on any early return.
+    let mut bufs: Vec<libc::statx> = vec![unsafe { std::mem::zeroed() }; BATCH];
     let Ok(mut ring) = IoUring::new((BATCH * 2) as u32) else {
         return false;
     };
-    let mut bufs: Vec<libc::statx> = vec![unsafe { std::mem::zeroed() }; BATCH];
     let at_flags = libc::AT_SYMLINK_NOFOLLOW | libc::AT_STATX_DONT_SYNC;
     let mask = libc::STATX_SIZE | libc::STATX_MTIME | libc::STATX_TYPE | libc::STATX_MODE;
     let mut pos = 0;
@@ -301,7 +355,7 @@ fn try_statx_uring(
             for slot in 0..count {
                 let i = base + pos + slot;
                 let (a, b) = (name_off[i] as usize, name_off[i + 1] as usize);
-                // SAFETY: `push` guarantees NUL-terminated bytes; `bufs` stays pinned for this batch.
+                // SAFETY: `push` guarantees NUL-terminated bytes; `bufs` outlives `ring`.
                 let cname = unsafe { CStr::from_bytes_with_nul_unchecked(&names[a..b]) };
                 let sqe = opcode::Statx::new(
                     types::Fd(dir_fd),
@@ -317,8 +371,12 @@ fn try_statx_uring(
                 }
             }
         }
-        if ring.submit_and_wait(count).is_err() {
-            return false;
+        loop {
+            match ring.submit_and_wait(count) {
+                Ok(_) => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => return false,
+            }
         }
         let cq = ring.completion();
         for cqe in cq {
@@ -405,6 +463,7 @@ pub fn fill_metadata(listing: &mut Listing, fd: &OwnedFd) {
     // Symlinks: where do they point? Skip rayon completely for small symlink counts.
     let links: Vec<usize> = (0..n).filter(|&i| listing.kind[i] == Kind::Symlink).collect();
     if links.is_empty() {
+        listing.bump_rev();
         return;
     }
     let targets: Vec<(usize, Option<u32>)> = if links.len() >= 64 {
@@ -439,6 +498,7 @@ pub fn fill_metadata(listing: &mut Listing, fd: &OwnedFd) {
             None => listing.flags[i] |= flags::BROKEN,
         }
     }
+    listing.bump_rev();
 }
 
 /// Viewport-first Phase B: stat only a specific slice of entry indices (e.g. the first
@@ -473,6 +533,7 @@ pub fn fill_metadata_subset(listing: &mut Listing, fd: &OwnedFd, indices: &[u32]
             Err(_) => listing.flags[i] |= flags::STAT_FAILED,
         }
     }
+    listing.bump_rev();
 }
 
 /// Hide Windows' own bookkeeping files the way Explorer does (names phase, no I/O).
@@ -528,6 +589,7 @@ pub fn fill_windows_attributes(listing: &mut Listing, fd: &OwnedFd) {
         }
     }
     listing.attrs = attrs;
+    listing.bump_rev();
 }
 
 fn kind_from_mode(mode: u32) -> Kind {
