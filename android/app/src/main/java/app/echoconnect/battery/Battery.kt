@@ -21,6 +21,12 @@ object Battery : Plugin {
         ctx.applicationContext.registerReceiver(r, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     }
 
+    @Synchronized override fun stop(ctx: Context) {
+        receiver?.let { runCatching { ctx.applicationContext.unregisterReceiver(it) } }
+        receiver = null
+        lastSent = null
+    }
+
     override fun onReady(ctx: Context, laptop: String) = report(ctx, laptop, null, force = true)
     override fun onPacket(ctx: Context, laptop: String, type: String, body: JSONObject) = report(ctx, laptop, null, force = true)
 
@@ -31,7 +37,8 @@ object Battery : Plugin {
         val charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
         val current = Triple(id, level, charging)
         if (!force && lastSent == current) return
-        lastSent = current
-        Connect.send("kdeconnect.battery", JSONObject().put("currentCharge", level).put("isCharging", charging).put("thresholdEvent", if (level <= 15) 1 else 0), id)
+        if (Connect.send("kdeconnect.battery", JSONObject().put("currentCharge", level).put("isCharging", charging).put("thresholdEvent", if (level <= 15) 1 else 0), id)) {
+            lastSent = current
+        }
     }
 }
