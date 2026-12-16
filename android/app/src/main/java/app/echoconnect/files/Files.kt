@@ -27,74 +27,99 @@ object Files : Plugin {
     private class MediaRow(val name: String, val relPath: String, val directory: Boolean, val size: Long, val modified: Long)
     private class Snapshot(val dir: File, val stamp: Long, val made: Long, val rows: List<MediaRow>)
     @Volatile private var snapshot: Snapshot? = null
-    @Volatile private var observer: FileObserver? = null
+    private val observers = java.util.concurrent.CopyOnWriteArrayList<FileObserver>()
 
     private val mediaStoreFolders = setOf("DCIM", "Pictures", "Movies", "Download")
+    private val watchRelativeDirs = listOf(
+        "DCIM/Camera",
+        "DCIM/Screenshots",
+        "DCIM",
+        "Pictures/Screenshots",
+        "Pictures",
+        "Download/EchoConnect",
+        "Download",
+        "Movies",
+    )
 
     /** Push FileObserver cache invalidations to the connected laptop so desktop FUSE can
      *  safely cache directory listings & attributes for 10–30 s without stale reads. */
-    override fun start(ctx: Context) {
-        if (!allowed()) return
+    @Synchronized override fun start(ctx: Context) {
+        stop(ctx)
+        if (!Prefs.on(ctx, "files") || !allowed()) return
         val base = root()
-        val watchDirs = mediaStoreFolders.map { File(base, it) }.filter { it.isDirectory }
-        if (watchDirs.isEmpty()) return
         val mask = FileObserver.CREATE or FileObserver.DELETE or FileObserver.MOVED_FROM or FileObserver.MOVED_TO or FileObserver.CLOSE_WRITE
-        @Suppress("DEPRECATION")
-        val obs = if (Build.VERSION.SDK_INT >= 29) {
-            object : FileObserver(watchDirs, mask) {
+        for (relPrefix in watchRelativeDirs) {
+            val dir = File(base, relPrefix)
+            if (!dir.isDirectory) continue
+            val obs = object : FileObserver(dir, mask) {
                 override fun onEvent(event: Int, path: String?) {
                     snapshot = null
                     val laptop = Connect.laptopId ?: return
-                    Connect.send("echofiles.fs.invalidate", JSONObject().put("path", path ?: "").put("event", event), laptop)
+                    val fullRel = if (path.isNullOrEmpty()) relPrefix else "$relPrefix/$path"
+                    Connect.send(
+                        "echofiles.fs.invalidate",
+                        JSONObject().put("path", fullRel).put("paths", JSONArray().put(fullRel)).put("event", event),
+                        laptop,
+                    )
                 }
             }
-        } else {
-            object : FileObserver(base.path, mask) {
-                override fun onEvent(event: Int, path: String?) {
-                    snapshot = null
-                    val laptop = Connect.laptopId ?: return
-                    Connect.send("echofiles.fs.invalidate", JSONObject().put("path", path ?: "").put("event", event), laptop)
-                }
+            if (runCatching { obs.startWatching() }.isSuccess) {
+                observers.add(obs)
             }
         }
-        runCatching { obs.startWatching() }
-        observer = obs
     }
 
-    override fun stop(ctx: Context) {
-        runCatching { observer?.stopWatching() }
-        observer = null
+    @Synchronized override fun stop(ctx: Context) {
+        for (obs in observers) {
+            runCatching { obs.stopWatching() }
+        }
+        observers.clear()
+    }
+
+    override fun onReady(ctx: Context, laptop: String) {
+        start(ctx)
     }
 
     /** Fast MediaStore direct query for Android media roots (bypasses MediaProvider FUSE
-     *  stat IPCs for 10x–50x faster directory listing on DCIM/Pictures/Movies/Download). */
+     *  stat IPCs for 10x–50x faster directory listing on DCIM/Pictures/Movies/Download),
+     *  scoped to primary external storage and merged with on-disk files so dotfiles,
+     *  `.nomedia` folders, and newly-written unindexed files are never hidden. */
     private fun mediaStoreListing(ctx: Context, dir: File): List<MediaRow>? {
         val base = root()
         val rel = dir.relativeTo(base).path.trim('/')
         val top = rel.substringBefore('/')
         if (top !in mediaStoreFolders) return null
         val prefix = if (rel.isEmpty()) "" else "$rel/"
-        val rows = mutableListOf<MediaRow>()
-        val subdirs = HashSet<String>()
-        // Include immediate subdirectories directly so folder navigation is exact.
-        dir.listFiles()?.forEach { f ->
+        val raw = dir.listFiles() ?: return null
+        val rows = ArrayList<MediaRow>(raw.size)
+        val diskFiles = HashMap<String, File>(raw.size)
+        for (f in raw) {
+            if (java.nio.file.Files.isSymbolicLink(f.toPath()) && !runCatching { resolve(f.relativeTo(base).path) == f.absoluteFile }.getOrDefault(false)) {
+                continue
+            }
             if (f.isDirectory) {
-                subdirs.add(f.name)
-                rows.add(MediaRow(f.name, f.relativeTo(base).path, true, 0L, f.lastModified()))
+                rows.add(MediaRow(f.name, "$prefix${f.name}", true, 0L, f.lastModified()))
+            } else {
+                diskFiles[f.name] = f
             }
         }
         val projection = arrayOf("_display_name", "_size", "date_modified")
+        val selection = if (Build.VERSION.SDK_INT >= 30) {
+            "relative_path = ? AND is_pending = 0 AND is_trashed = 0"
+        } else {
+            "relative_path = ? AND is_pending = 0"
+        }
         val queried = runCatching {
             ctx.contentResolver.query(
-                MediaStore.Files.getContentUri("external"),
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 projection,
-                "relative_path = ?",
+                selection,
                 arrayOf(prefix),
-                "_display_name ASC",
+                null,
             )?.use { c ->
                 while (c.moveToNext()) {
                     val name = c.getString(0) ?: continue
-                    if (name in subdirs) continue
+                    if (diskFiles.remove(name) == null) continue
                     val size = c.getLong(1)
                     val mtimeMs = c.getLong(2) * 1000L
                     rows.add(MediaRow(name, "$prefix$name", false, size, mtimeMs))
@@ -103,6 +128,9 @@ object Files : Plugin {
             } ?: false
         }.getOrDefault(false)
         if (!queried) return null
+        for ((name, f) in diskFiles) {
+            rows.add(MediaRow(name, "$prefix$name", false, f.length(), f.lastModified()))
+        }
         rows.sortBy { it.name }
         return rows
     }
@@ -137,12 +165,18 @@ object Files : Plugin {
                     files.drop(offset).take(500).forEach { entries.put(JSONObject().put("name", it.name).put("path", it.relPath).put("directory", it.directory).put("size", it.size).put("modified", it.modified)) }
                     Connect.send("echofiles.files.list", JSONObject().put("requestId", body.optString("requestId")).put("path", body.optString("path")).put("entries", entries).put("next", if (offset + 500 < files.size) offset + 500 else -1), laptop)
                 }
-                "echofiles.files.read" -> Connect.sendFile(resolve(body.getString("path")), "echofiles.files.read", body)
+                "echofiles.files.read" -> {
+                    if (Connect.sendFile(resolve(body.getString("path")), "echofiles.files.read", body, to = laptop) == null) {
+                        fail(laptop, type, body, "Could not start file transfer.")
+                    }
+                }
                 "echofiles.files.thumb" -> {
                     val file = resolve(body.getString("path"))
                     val bitmap = thumbnail(ctx, file)
                     val out = ByteArrayOutputStream(); bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out); bitmap.recycle()
-                    Connect.sendBytes("echofiles.files.thumb", JSONObject().put("requestId", body.optString("requestId")).put("path", body.getString("path")).put("filename", "thumb.jpg"), out.toByteArray())
+                    if (Connect.sendBytes("echofiles.files.thumb", JSONObject().put("requestId", body.optString("requestId")).put("path", body.getString("path")).put("filename", "thumb.jpg"), out.toByteArray(), to = laptop) == null) {
+                        fail(laptop, type, body, "Could not send thumbnail.")
+                    }
                 }
             } } catch (error: Exception) {
                 fail(laptop, type, body, error.message ?: "Could not read shared storage")
