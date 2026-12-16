@@ -718,8 +718,8 @@ impl App {
                     let s2 = s.clone();
                     let a2 = account.clone();
                     Task::batch([
-                        background(move || s2.wait_url(SIGNIN_LIMIT), move |u| cm(CloudMsg::SignInUrl(a2.clone(), u))),
-                        background(
+                        crate::app::background_blocking(move || s2.wait_url(SIGNIN_LIMIT), move |u| cm(CloudMsg::SignInUrl(a2.clone(), u))),
+                        crate::app::background_blocking(
                             move || s.wait().map_err(|e| e.message),
                             move |r| cm(CloudMsg::SignInDone { account: account.clone(), again, result: r }),
                         ),
