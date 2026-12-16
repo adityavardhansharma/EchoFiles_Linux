@@ -291,19 +291,24 @@ fn lines(path: &Path) -> impl Iterator<Item = Value> {
         .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
 }
 
-/// Read a catalog: prefer the binary `redb` store when it is at least as fresh as `base`,
-/// else JSONL base + delta.
+fn base_stamp(path: &Path) -> Option<[u8; 32]> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).ok()?;
+    let mut out = [0u8; 32];
+    out[0..8].copy_from_slice(&m.ino().to_le_bytes());
+    out[8..16].copy_from_slice(&m.len().to_le_bytes());
+    out[16..24].copy_from_slice(&m.mtime().to_le_bytes());
+    out[24..32].copy_from_slice(&m.mtime_nsec().to_le_bytes());
+    Some(out)
+}
+
+/// Read a catalog: prefer the binary `redb` store when its recorded `(ino, len, mtime)` stamp
+/// matches `base`, else JSONL base + delta.
 pub fn load_from(base: &Path, delta: &Path) -> Catalog {
     let redb_path = base.with_extension("redb");
-    let redb_fresh = match (
-        std::fs::metadata(&redb_path).and_then(|m| m.modified()).ok(),
-        std::fs::metadata(base).and_then(|m| m.modified()).ok(),
-    ) {
-        (Some(rt), Some(bt)) => rt >= bt,
-        (Some(_), None) => true,
-        _ => false,
-    };
-    let mut c = if redb_fresh && let Some(c) = load_redb(&redb_path) {
+    let mut c = if let Some(stamp) = base_stamp(base)
+        && let Some(c) = load_redb(&redb_path, &stamp)
+    {
         c
     } else {
         Catalog::from_entries(lines(base).filter_map(|v| Entry::from_json(&v)))
@@ -315,6 +320,7 @@ pub fn load_from(base: &Path, delta: &Path) -> Catalog {
 }
 
 const REDB_ENTRIES: redb::TableDefinition<&str, &[u8]> = redb::TableDefinition::new("entries");
+const REDB_META: redb::TableDefinition<&str, &[u8]> = redb::TableDefinition::new("meta");
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BinEntry {
@@ -328,13 +334,18 @@ struct BinEntry {
     md5: String,
 }
 
-fn load_redb(path: &Path) -> Option<Catalog> {
+fn load_redb(path: &Path, expected_stamp: &[u8; 32]) -> Option<Catalog> {
     use redb::{ReadableTable, ReadableTableMetadata};
     if !path.exists() {
         return None;
     }
     let db = redb::Database::open(path).ok()?;
     let rx = db.begin_read().ok()?;
+    let meta = rx.open_table(REDB_META).ok()?;
+    let stored = meta.get("base_stamp").ok()??;
+    if stored.value() != expected_stamp.as_slice() {
+        return None;
+    }
     let table = rx.open_table(REDB_ENTRIES).ok()?;
     let mut entries = Vec::with_capacity(table.len().ok()? as usize);
     for row in table.iter().ok()? {
@@ -355,31 +366,43 @@ fn load_redb(path: &Path) -> Option<Catalog> {
     Some(Catalog::from_entries(entries))
 }
 
-fn write_redb(path: &Path, c: &Catalog) -> io::Result<()> {
-    let tmp = path.with_extension(format!("redb.{}.tmp", std::process::id()));
-    let db = redb::Database::create(&tmp).map_err(|e| io::Error::other(e.to_string()))?;
-    let wx = db.begin_write().map_err(|e| io::Error::other(e.to_string()))?;
-    {
-        let mut table = wx.open_table(REDB_ENTRIES).map_err(|e| io::Error::other(e.to_string()))?;
-        for e in c.entries() {
-            let b = BinEntry {
-                id: e.id.clone(),
-                parent: e.parent.clone(),
-                path: e.path.clone(),
-                dir: e.dir,
-                size: e.size,
-                modified: e.modified,
-                mime: e.mime.clone(),
-                md5: e.md5.clone(),
-            };
-            if let Ok(bytes) = postcard::to_stdvec(&b) {
-                let _ = table.insert(e.key(), bytes.as_slice());
+fn write_redb(path: &Path, c: &Catalog, stamp: &[u8; 32]) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("redb.{}.{seq}.tmp", std::process::id()));
+    let res = (|| -> io::Result<()> {
+        let db = redb::Database::create(&tmp).map_err(|e| io::Error::other(e.to_string()))?;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        let wx = db.begin_write().map_err(|e| io::Error::other(e.to_string()))?;
+        {
+            let mut meta = wx.open_table(REDB_META).map_err(|e| io::Error::other(e.to_string()))?;
+            meta.insert("base_stamp", stamp.as_slice()).map_err(|e| io::Error::other(e.to_string()))?;
+            let mut table = wx.open_table(REDB_ENTRIES).map_err(|e| io::Error::other(e.to_string()))?;
+            for e in c.entries() {
+                let b = BinEntry {
+                    id: e.id.clone(),
+                    parent: e.parent.clone(),
+                    path: e.path.clone(),
+                    dir: e.dir,
+                    size: e.size,
+                    modified: e.modified,
+                    mime: e.mime.clone(),
+                    md5: e.md5.clone(),
+                };
+                if let Ok(bytes) = postcard::to_stdvec(&b) {
+                    let _ = table.insert(e.key(), bytes.as_slice());
+                }
             }
         }
+        wx.commit().map_err(|e| io::Error::other(e.to_string()))?;
+        drop(db);
+        std::fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    wx.commit().map_err(|e| io::Error::other(e.to_string()))?;
-    drop(db);
-    std::fs::rename(&tmp, path)
+    res
 }
 
 pub fn load(account: &str) -> Catalog {
@@ -415,8 +438,10 @@ pub fn write_base_to(base: &Path, delta: &Path, c: &Catalog) -> io::Result<()> {
     if let Some(dir) = base.parent() {
         paths::private_dir(dir)?;
     }
-    let tmp = base.with_extension(format!("jsonl.{}.tmp", std::process::id()));
-    {
+    static BASE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = BASE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = base.with_extension(format!("jsonl.{}.{seq}.tmp", std::process::id()));
+    let write_res = (|| -> io::Result<()> {
         let f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
         let mut w = io::BufWriter::with_capacity(64 * 1024, f);
         for e in c.entries() {
@@ -435,9 +460,18 @@ pub fn write_base_to(base: &Path, delta: &Path, c: &Catalog) -> io::Result<()> {
         }
         w.flush()?;
         w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        std::fs::rename(&tmp, base)
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
-    std::fs::rename(&tmp, base)?;
-    let _ = write_redb(&base.with_extension("redb"), c);
+    let redb_path = base.with_extension("redb");
+    if let Some(stamp) = base_stamp(base)
+        && write_redb(&redb_path, c, &stamp).is_err()
+    {
+        let _ = std::fs::remove_file(&redb_path);
+    }
     let _ = std::fs::remove_file(delta);
     Ok(())
 }
@@ -473,7 +507,9 @@ pub fn folder_change(dir: &str, entries: &[Entry]) -> Value {
 
 /// Delete an account's catalog (switch off, sign out).
 pub fn remove(account: &str) {
-    let _ = std::fs::remove_file(paths::catalog(account));
+    let base = paths::catalog(account);
+    let _ = std::fs::remove_file(base.with_extension("redb"));
+    let _ = std::fs::remove_file(&base);
     let _ = std::fs::remove_file(paths::delta(account));
 }
 
