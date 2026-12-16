@@ -3,6 +3,7 @@ package app.echoconnect
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
@@ -138,7 +139,14 @@ object Connect {
         previous?.shutdown()
         owners.clear()
         retries.clear()
-        _state.update { s -> s.copy(started = false, pair = null, laptops = s.laptops.map { it.copy(connected = false, lan = false, bluetooth = false) }) }
+        _state.update { s ->
+            s.copy(
+                started = false,
+                pair = null,
+                laptops = s.laptops.map { it.copy(connected = false, lan = false, bluetooth = false) },
+                transfers = s.transfers.map { t -> if (t.finished) t else t.copy(finished = true, error = t.error ?: "Disconnected") },
+            )
+        }
     }
 
     private fun deviceName(): String {
@@ -204,14 +212,14 @@ object Connect {
         return ok
     }
 
-    fun sendBytes(type: String, body: JSONObject, bytes: ByteArray): Long? {
-        val id = laptopId ?: return null
+    fun sendBytes(type: String, body: JSONObject, bytes: ByteArray, to: String? = laptopId): Long? {
+        val id = to ?: return null
         return core?.sendBytes(id, type, body.toString(), bytes)?.toLong()
     }
 
     /** Send a content URI (a photo, a document) as a share or any payload packet. */
-    fun sendUri(uri: Uri, type: String = "kdeconnect.share.request", extra: JSONObject = JSONObject(), count: Int = 1, total: Long = 0): Long? {
-        val id = laptopId ?: return null
+    fun sendUri(uri: Uri, type: String = "kdeconnect.share.request", extra: JSONObject = JSONObject(), count: Int = 1, total: Long = 0, to: String? = laptopId): Long? {
+        val id = to ?: return null
         val cr = app.contentResolver
         var name = "file"
         var size = -1L
@@ -234,30 +242,39 @@ object Connect {
         val transfer = active.sendFd(id, type, body.toString(), pfd.detachFd(), size.toULong())?.toLong()
         if (type == "kdeconnect.share.request" && transfer != null) {
             if (retries.size > 100) retries.clear()
-            retries[transfer] = { sendUri(uri, type, extra, count, total) }
+            retries[transfer] = { sendUri(uri, type, extra, count, total, to = id) }
         }
         return transfer
     }
 
-    fun sendFile(file: File, type: String, extra: JSONObject = JSONObject()): Long? {
-        val id = laptopId ?: return null
+    fun sendFile(file: File, type: String, extra: JSONObject = JSONObject(), to: String? = laptopId): Long? {
+        val id = to ?: return null
         val body = JSONObject(extra.toString()).put("filename", file.name).put("lastModified", file.lastModified())
         return core?.sendPath(id, type, body.toString(), file.absolutePath)?.toLong()
     }
 
-    fun acceptFile(transfer: Long, dir: File, owner: Plugin? = null) {
+    fun acceptFile(transfer: Long, dir: File, owner: Plugin? = null): Boolean {
+        val active = core ?: return false
         dir.mkdirs()
         owner?.let { owners[transfer] = it }
-        core?.acceptFile(transfer.toULong(), dir.absolutePath)
+        active.acceptFile(transfer.toULong(), dir.absolutePath)
+        return true
     }
 
-    fun acceptFileFd(transfer: Long, fd: Int, label: String, owner: Plugin? = null) {
+    fun acceptFileFd(transfer: Long, pfd: ParcelFileDescriptor, label: String, owner: Plugin? = null): Boolean {
+        val active = core ?: return false
         owner?.let { owners[transfer] = it }
-        core?.acceptFileFd(transfer.toULong(), fd, label)
+        active.acceptFileFd(transfer.toULong(), pfd.detachFd(), label)
+        return true
     }
 
     fun ownTransfer(transfer: Long, owner: Plugin) {
         owners[transfer] = owner
+        // Close the race where a fast failure/completion fired `transfer_done` before `ownTransfer` ran.
+        val finished = _state.value.transfers.firstOrNull { it.id == transfer && it.finished }
+        if (finished != null && owners.remove(transfer, owner)) {
+            owner.onTransferDone(app, transfer, null, finished.error)
+        }
     }
 
     fun stopSftp() = core?.stopSftp()
@@ -269,7 +286,11 @@ object Connect {
 
     fun progress(transfer: Long): Pair<Long, Long>? = core?.progress(transfer.toULong())?.takeIf { it.size == 2 }?.let { it[0].toLong() to it[1].toLong() }
 
-    fun adoptBluetooth(fd: Int, initiator: Boolean) = core?.adoptFd(fd, initiator)
+    fun adoptBluetooth(pfd: ParcelFileDescriptor, initiator: Boolean): Boolean {
+        val active = core ?: return false
+        active.adoptFd(pfd.detachFd(), initiator)
+        return true
+    }
 
     fun startSftp(laptop: String, roots: List<String>, names: List<String>): Result<Int> =
         runCatching { core?.startSftp(laptop, roots, names)?.toInt() ?: error("not running") }
