@@ -596,10 +596,18 @@ impl Index {
             *e = shift(*e, old_end);
         }
         self.end[id as usize] = id + 1 + added as u32;
+        // Propagate parent's HIDDEN / HIDDEN_ANCESTOR to all spliced descendants and refresh
+        // the spliced folder's own HAS_IGNORE bit from `sub`'s root.
+        let parent_hidden = (self.flags[id as usize] & (HIDDEN | HIDDEN_ANCESTOR)) != 0;
+        let sub_has_ignore = sub.flags[ROOT as usize] & HAS_IGNORE;
+        self.flags[id as usize] = (self.flags[id as usize] & !HAS_IGNORE) | sub_has_ignore;
         let base = id;
         self.parent.splice(a..b, sub.parent[1..].iter().map(|&p| p + base));
         self.end.splice(a..b, sub.end[1..].iter().map(|&e| e + base));
-        self.flags.splice(a..b, sub.flags[1..].iter().copied());
+        self.flags.splice(
+            a..b,
+            sub.flags[1..].iter().map(|&f| if parent_hidden { f | HIDDEN_ANCESTOR } else { f }),
+        );
 
         splice_arena(&mut self.off, &mut self.names, a, b, &sub.off, &sub.names);
         splice_arena(&mut self.foff, &mut self.folded, a, b, &sub.foff, &sub.folded);
