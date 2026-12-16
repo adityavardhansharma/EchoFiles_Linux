@@ -12,31 +12,56 @@ object Signal : Plugin {
     @Volatile private var lastSent: Triple<String, String, Int>? = null
 
     @Suppress("DEPRECATION")
-    @Synchronized override fun start(ctx: Context) {
-        val manager = ctx.getSystemService(TelephonyManager::class.java)
-        if (!Prefs.on(ctx, "signal") || !Work.allowed(ctx, Manifest.permission.READ_PHONE_STATE)) {
-            observer?.let { manager.listen(it, PhoneStateListener.LISTEN_NONE) }; observer = null; return
-        }
-        if (observer != null) return
+    override fun start(ctx: Context) {
         val appCtx = ctx.applicationContext
-        observer = object : PhoneStateListener() {
-            override fun onSignalStrengthsChanged(signal: SignalStrength) {
-                strength = signal.level
-                Connect.laptopId?.let { report(appCtx, it, force = false) }
+        Work.main.post {
+            synchronized(this) {
+                val manager = appCtx.getSystemService(TelephonyManager::class.java) ?: return@post
+                if (!Connect.running || !Prefs.on(appCtx, "signal") || !Work.allowed(appCtx, Manifest.permission.READ_PHONE_STATE)) {
+                    observer?.let { runCatching { manager.listen(it, PhoneStateListener.LISTEN_NONE) } }
+                    observer = null
+                    return@post
+                }
+                if (observer != null) return@post
+                val listener = object : PhoneStateListener() {
+                    override fun onSignalStrengthsChanged(signal: SignalStrength) {
+                        strength = signal.level
+                        Connect.laptopId?.let { report(appCtx, it, force = false) }
+                    }
+                    override fun onServiceStateChanged(service: ServiceState) {
+                        Connect.laptopId?.let { report(appCtx, it, force = false) }
+                    }
+                }
+                if (runCatching { manager.listen(listener, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or PhoneStateListener.LISTEN_SERVICE_STATE) }.isSuccess) {
+                    observer = listener
+                }
             }
-            override fun onServiceStateChanged(service: ServiceState) {
-                Connect.laptopId?.let { report(appCtx, it, force = false) }
-            }
-        }.also { manager.listen(it, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or PhoneStateListener.LISTEN_SERVICE_STATE) }
+        }
     }
-    override fun onReady(ctx: Context, laptop: String) { if (Prefs.on(ctx, "signal")) report(ctx, laptop, force = true) }
+    @Suppress("DEPRECATION")
+    override fun stop(ctx: Context) {
+        val appCtx = ctx.applicationContext
+        lastSent = null
+        Work.main.post {
+            synchronized(this) {
+                val manager = appCtx.getSystemService(TelephonyManager::class.java) ?: return@post
+                observer?.let { runCatching { manager.listen(it, PhoneStateListener.LISTEN_NONE) } }
+                observer = null
+            }
+        }
+    }
+    override fun onReady(ctx: Context, laptop: String) {
+        start(ctx)
+        if (Prefs.on(ctx, "signal")) report(ctx, laptop, force = true)
+    }
     private fun report(ctx: Context, laptop: String, force: Boolean) {
         if (!Prefs.on(ctx, "signal")) return
-        val manager = ctx.getSystemService(TelephonyManager::class.java)
+        val manager = ctx.getSystemService(TelephonyManager::class.java) ?: return
         val op = manager.networkOperatorName.ifBlank { "Mobile" }
         val current = Triple(laptop, op, strength)
         if (!force && lastSent == current) return
-        lastSent = current
-        Connect.send("kdeconnect.connectivity_report", JSONObject().put("signalStrengths", JSONObject().put("0", JSONObject().put("networkType", op).put("signalStrength", strength))), laptop)
+        if (Connect.send("kdeconnect.connectivity_report", JSONObject().put("signalStrengths", JSONObject().put("0", JSONObject().put("networkType", op).put("signalStrength", strength))), laptop)) {
+            lastSent = current
+        }
     }
 }
