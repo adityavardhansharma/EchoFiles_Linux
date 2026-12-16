@@ -13,6 +13,22 @@ object Share : Plugin {
     private const val COPY_BUFFER_BYTES = 256 * 1024
     private val pending = java.util.concurrent.ConcurrentHashMap<Long, String>()
     private val directUris = java.util.concurrent.ConcurrentHashMap<Long, Pair<Uri, String>>()
+    private val inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
+    override fun stop(ctx: Context) {
+        pending.clear()
+        inFlight.clear()
+        val leftover = directUris.values.map { it.first }
+        directUris.clear()
+        if (leftover.isNotEmpty()) {
+            val appCtx = ctx.applicationContext
+            Work.run {
+                for (uri in leftover) {
+                    runCatching { appCtx.contentResolver.delete(uri, null, null) }
+                }
+            }
+        }
+    }
 
     override fun onIncoming(ctx: Context, laptop: String, transfer: Long, name: String, size: Long, type: String, body: JSONObject): Boolean {
         if (type != "kdeconnect.share.request") return false
@@ -26,6 +42,7 @@ object Share : Plugin {
     }
     fun waiting() = pending.toMap()
     fun receive(ctx: Context, id: Long, knownName: String? = null) {
+        if (!inFlight.add(id)) return
         val name = pending.remove(id) ?: knownName ?: "received-$id"
         // Zero-copy receive: open an IS_PENDING=1 MediaStore Downloads descriptor directly
         // so Rust streams bytes straight into Downloads without a cacheDir double-copy.
@@ -46,13 +63,23 @@ object Share : Plugin {
         if (direct != null) {
             val (uri, pfd, displayName) = direct
             directUris[id] = uri to displayName
-            Connect.acceptFileFd(id, pfd.detachFd(), displayName, this)
+            if (!Connect.acceptFileFd(id, pfd, displayName, this)) {
+                inFlight.remove(id)
+                directUris.remove(id)
+                runCatching { pfd.close() }
+                runCatching { ctx.contentResolver.delete(uri, null, null) }
+                Connect.finishTransfer(id, "EchoConnect is not running")
+            }
             return
         }
-        Connect.acceptFile(id, File(ctx.cacheDir, "received"), this)
+        if (!Connect.acceptFile(id, File(ctx.cacheDir, "received"), this)) {
+            inFlight.remove(id)
+            Connect.finishTransfer(id, "EchoConnect is not running")
+        }
     }
-    fun decline(id: Long) { pending.remove(id); Connect.rejectFile(id); Connect.finishTransfer(id, "Declined") }
+    fun decline(id: Long) { pending.remove(id); inFlight.remove(id); Connect.rejectFile(id); Connect.finishTransfer(id, "Declined") }
     override fun onTransferDone(ctx: Context, transfer: Long, path: String?, error: String?) {
+        inFlight.remove(transfer)
         val direct = directUris.remove(transfer)
         if (direct != null) {
             val (uri, name) = direct
