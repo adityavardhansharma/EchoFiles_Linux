@@ -519,17 +519,21 @@ impl Watcher {
     /// shown unless they're landing folders.
     pub fn watch_open(&self, paths: &[PathBuf]) {
         let mut cur = self.current.lock().unwrap();
-        let landing = |wd: i32| {
+        let theme_dir = ef_theme::omarchy_theme_dir();
+        let theme_parent = theme_dir.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+        let pinned = |wd: i32| {
             let home = config::home();
             self.watches.lock().unwrap().iter().any(|(w, p)| {
                 *w == wd
                     && (p == &home
-                        || ["Downloads", "Desktop", "Documents", "Pictures", "Videos", "Music"].iter().any(|n| p == &home.join(n)))
+                        || ["Downloads", "Desktop", "Documents", "Pictures", "Videos", "Music"].iter().any(|n| p == &home.join(n))
+                        || theme_dir.as_ref().is_some_and(|d| p == d)
+                        || theme_parent.as_ref().is_some_and(|d| p == d))
             })
         };
         let wanted: Vec<i32> = paths.iter().filter_map(|p| self.add(p)).collect();
         for old in cur.drain(..) {
-            if !wanted.contains(&old) && !landing(old) {
+            if !wanted.contains(&old) && !pinned(old) {
                 let _ = inotify::remove_watch(&*self.fd, old);
                 self.watches.lock().unwrap().retain(|(w, _)| *w != old);
             }
