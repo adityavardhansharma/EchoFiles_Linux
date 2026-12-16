@@ -123,7 +123,7 @@ struct Key {
     location: PathBuf,
     cursor: Option<OsString>,
     rev: u64,
-    loaded: usize,
+    loaded: u64,
 }
 
 /// What a pane in column view shows around its list.
@@ -195,7 +195,7 @@ impl App {
                 location: pane.location.clone(),
                 cursor: cursor.as_ref().and_then(|c| c.1.file_name().map(|n| n.to_os_string())),
                 rev: self.cols.rev,
-                loaded: pane.loaded.as_ref().map_or(0, |l| Arc::as_ptr(l) as usize),
+                loaded: pane.loaded.as_ref().map_or(0, |l| l.listing.rev),
             };
             if pane.miller.key.as_ref() == Some(&key) {
                 continue;
