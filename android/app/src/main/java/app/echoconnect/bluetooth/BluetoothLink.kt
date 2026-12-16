@@ -32,8 +32,9 @@ object BluetoothLink {
 
     @android.annotation.SuppressLint("MissingPermission") // permitted() checks BLUETOOTH_CONNECT before any adapter access.
     @Synchronized fun start(ctx: Context) {
-        if (running || !permitted(ctx)) return
-        val adapter = ctx.getSystemService(BluetoothManager::class.java)?.adapter ?: return
+        val appCtx = ctx.applicationContext
+        if (running || !permitted(appCtx)) return
+        val adapter = appCtx.getSystemService(BluetoothManager::class.java)?.adapter ?: return
         if (!adapter.isEnabled) return
         running = true
         val token = ++generation
@@ -48,7 +49,7 @@ object BluetoothLink {
         thread(name = "connect-bt-reconnect", isDaemon = true) {
             var backoffMs = 15_000L
             while (running && generation == token) {
-                val mac = Prefs.laptopBluetooth(ctx)
+                val mac = Prefs.laptopBluetooth(appCtx)
                 if (mac != null && sockets.isEmpty() && !lanConnected()) {
                     var ok = false
                     runCatching {
@@ -83,10 +84,35 @@ object BluetoothLink {
     }
     private fun bridge(socket: BluetoothSocket, initiator: Boolean) {
         sockets.add(socket)
-        val pair = ParcelFileDescriptor.createSocketPair()
-        Connect.adoptBluetooth(pair[0].detachFd(), initiator)
+        val pair = try {
+            ParcelFileDescriptor.createSocketPair()
+        } catch (_: Exception) {
+            sockets.remove(socket)
+            runCatching { socket.close() }
+            nudge()
+            return
+        }
+        val dupFd = try {
+            ParcelFileDescriptor.dup(pair[1].fileDescriptor)
+        } catch (_: Exception) {
+            sockets.remove(socket)
+            runCatching { pair[0].close() }
+            runCatching { pair[1].close() }
+            runCatching { socket.close() }
+            nudge()
+            return
+        }
+        if (!Connect.adoptBluetooth(pair[0], initiator)) {
+            sockets.remove(socket)
+            runCatching { pair[0].close() }
+            runCatching { pair[1].close() }
+            runCatching { dupFd.close() }
+            runCatching { socket.close() }
+            nudge()
+            return
+        }
         val input = ParcelFileDescriptor.AutoCloseInputStream(pair[1])
-        val output = ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.dup(pair[1].fileDescriptor))
+        val output = ParcelFileDescriptor.AutoCloseOutputStream(dupFd)
         fun close() {
             sockets.remove(socket)
             runCatching { socket.close() }
