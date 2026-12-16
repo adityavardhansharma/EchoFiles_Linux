@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ef_cloud::drive::GoogleKind;
 use ef_core::Kind;
@@ -12,6 +13,11 @@ use ef_core::Kind;
 /// them `Name.link.html`; only the Drive API knows Doc from Sheet). Filled after a Drive
 /// folder is listed.
 static GOOGLE: RwLock<Option<HashMap<PathBuf, HashMap<String, GoogleKind>>>> = RwLock::new(None);
+static GOOGLE_REV: AtomicU64 = AtomicU64::new(1);
+
+pub fn google_rev() -> u64 {
+    GOOGLE_REV.load(Ordering::Relaxed)
+}
 
 pub fn set_google(dir: PathBuf, kinds: HashMap<String, GoogleKind>) {
     let mut g = GOOGLE.write().unwrap_or_else(|e| e.into_inner());
@@ -21,6 +27,7 @@ pub fn set_google(dir: PathBuf, kinds: HashMap<String, GoogleKind>) {
         map.clear();
     }
     map.insert(dir, kinds);
+    GOOGLE_REV.fetch_add(1, Ordering::Relaxed);
 }
 
 /// A Google Doc in a Drive folder: its kind (from the Drive API when known, "Google file"
