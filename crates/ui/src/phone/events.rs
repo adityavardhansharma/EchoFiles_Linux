@@ -12,6 +12,7 @@ impl App {
             | Event::NotificationGone { id, .. }
             | Event::Sms { id, .. }
             | Event::Sftp { id, .. }
+            | Event::Ready(id)
             | Event::Other { id, .. }
             | Event::Incoming { id, .. }
             | Event::TransferStarted { id, .. }
@@ -24,6 +25,7 @@ impl App {
                 | Event::NotificationGone { .. }
                 | Event::Sms { .. }
                 | Event::Sftp { .. }
+                | Event::Ready(_)
                 | Event::Other { .. }
                 | Event::Incoming { .. }
                 | Event::TransferStarted { .. }
@@ -75,6 +77,7 @@ impl App {
                 let paired = d.paired;
                 // A phone whose details changed (renamed) keeps its trust record fresh.
                 self.phone.devices.insert(id.clone(), d);
+                self.sync_phone_watchers();
                 if paired {
                     self.phone_seen(&id);
                     if self.settings.phone.clipboard
@@ -95,14 +98,7 @@ impl App {
             }
             Event::Gone(id) => {
                 if let Some(state) = self.phone.states.get_mut(&id) {
-                    state.generation = crate::pane::next_id();
-                    state.photos = None;
-                    state.photos_loading = false;
-                    state.mounting = false;
-                    state.want = None;
-                    if let Some((m, _)) = state.mount.take() {
-                        std::thread::spawn(move || m.unmount());
-                    }
+                    state.clear_files_state();
                 }
                 if self.phone.active_id == id {
                     self.phone.away_since = Some(Instant::now());
@@ -112,6 +108,7 @@ impl App {
                     self.phone_seen(&id);
                 }
                 self.phone.devices.remove(&id);
+                self.sync_phone_watchers();
                 if self.phone.code.as_ref().is_some_and(|c| c.0 == id) {
                     self.phone.code = None;
                 }
@@ -177,13 +174,13 @@ impl App {
                 if let Some(d) = self.phone.devices.get_mut(&id) {
                     d.paired = false;
                 }
-                let t = if self.phone.current.as_deref() == Some(&id) || self.phone_id().is_none() {
-                    self.phone.current = None;
+                let t = if self.phone.active_id == id || self.phone.current.as_deref() == Some(&id) || self.phone_id().is_none() {
+                    if self.phone.current.as_deref() == Some(&id) {
+                        self.phone.current = None;
+                    }
                     self.phone.notifications.clear();
                     self.phone.threads.clear();
                     self.phone.thread_msgs.clear();
-                    self.phone.photos = None;
-                    self.phone.screen = None;
                     self.drop_phone_mount()
                 } else {
                     Task::none()
@@ -379,12 +376,15 @@ impl App {
                     return Task::none();
                 }
                 if kind == "echofiles.photos.thumb" {
-                    if let Some(path) = self.phone.remote_ids.get(&body["id"].as_u64().unwrap_or(0)).cloned() {
-                        self.phone.thumb_wait.remove(&body["id"].as_u64().unwrap_or(0));
+                    let photo_id = body["id"].as_u64().unwrap_or(0);
+                    if let Some(path) = self.phone.remote_ids.get(&photo_id).cloned() {
+                        self.phone.thumb_wait.remove(&photo_id);
                         self.phone.remote_thumb.insert(transfer, path);
                         if let Some(s) = service() {
                             s.accept_file(transfer, config::state_dir().join("phone-thumbnails"));
                         }
+                    } else if let Some(s) = service() {
+                        s.reject_file(transfer);
                     }
                     return Task::none();
                 }
@@ -443,7 +443,13 @@ impl App {
                     let phone = self.phone_name(&id);
                     self.phone.offers.push((transfer, id, name.clone(), size));
                     if self.phone.offers.len() > 64 {
-                        self.phone.offers.drain(..self.phone.offers.len() - 64);
+                        let excess = self.phone.offers.len() - 64;
+                        let dropped: Vec<u64> = self.phone.offers.drain(..excess).map(|(t, ..)| t).collect();
+                        if let Some(s) = service() {
+                            for t in dropped {
+                                s.reject_file(t);
+                            }
+                        }
                     }
                     self.push_toast(
                         Tone::Accent,
@@ -468,6 +474,17 @@ impl App {
             }
             Event::Other { id, kind, body } => {
                 match kind.as_str() {
+                    "echofiles.fs.invalidate" => {
+                        if let Some((m, _)) = &self.phone.mount {
+                            if let Some(paths) = body["paths"].as_array() {
+                                for p in paths.iter().filter_map(|v| v.as_str()) {
+                                    m.invalidate_path(p);
+                                }
+                            } else if let Some(p) = body["path"].as_str() {
+                                m.invalidate_path(p);
+                            }
+                        }
+                    }
                     // A thumbnail the phone couldn't make (no payload, just why).
                     "echofiles.files.thumb" => {
                         if let Some(request) = body["requestId"].as_str() {
@@ -592,9 +609,10 @@ impl App {
                     "echofiles.photos.error" => {
                         self.phone.extra_status = body["message"].as_str().unwrap_or("Photo request failed").into();
                         self.phone.photos_loading = false;
+                        self.phone.photos_loading_at = None;
                         if let Some((path, _)) = body["id"].as_u64().and_then(|id| self.phone.thumb_wait.remove(&id)) {
                             self.phone.photo_jobs = self.phone.photo_jobs.saturating_sub(1);
-                            self.phone.photo_thumbs.insert(path, None);
+                            self.phone.insert_photo_thumb(path, None, None);
                             return self.pump_photo_thumbs();
                         }
                         // The list itself failed: the Photos page says so, with Try again.
@@ -607,7 +625,10 @@ impl App {
                             Some(Ok(p)) => p,
                             _ => Vec::new(),
                         };
+                        let prev_len = photos.len();
+                        let prev_before = self.phone.photo_before;
                         self.phone.photos_loading = false;
+                        self.phone.photos_loading_at = None;
                         self.phone.photo_more = body["more"].as_bool().unwrap_or(false);
                         if let Some(entries) = body["photos"].as_array() {
                             for entry in entries {
@@ -638,8 +659,23 @@ impl App {
                                 }
                             }
                         }
+                        let added = photos.len() > prev_len;
+                        let cursor_advanced = self.phone.photo_before != prev_before;
                         photos.sort_by_key(|p| std::cmp::Reverse(p.mtime));
+                        let total = photos.len();
                         self.phone.photos = Some(Ok(photos));
+                        // Auto-page remaining photos in the background so the full library loads
+                        // instead of stopping at the first 100 entries.
+                        if self.phone.photo_more
+                            && added
+                            && cursor_advanced
+                            && total < 10_000
+                            && let (Some(s), Some((before, before_id))) = (service(), self.phone.photo_before)
+                            && s.send_packet(&id, "echofiles.photos.request", ef_phone::json!({"before": before, "beforeId": before_id, "limit": 250}))
+                        {
+                            self.phone.photos_loading = true;
+                            self.phone.photos_loading_at = Some(Instant::now());
+                        }
                         let thumbs = self.want_photo_thumbs();
                         return Task::batch([thumbs, self.want_screen()]);
                     }
@@ -720,17 +756,22 @@ impl App {
                                 .unwrap_or(0);
                             let cache_path = thumb_cache(&remote, mtime, "grid").with_extension("jpg");
                             let generation = self.phone.generation;
+                            self.phone.photo_decoding.insert(remote.clone());
                             let r2 = remote.clone();
                             let decode = background(
                                 move || {
+                                    let mut decoded_path = file.clone();
                                     if let Some(dir) = cache_path.parent() {
                                         let _ = std::fs::create_dir_all(dir);
-                                        if let Ok(bytes) = std::fs::read(&file) {
-                                            let _ = config::atomic_write(&cache_path, &bytes);
+                                        if let Ok(bytes) = std::fs::read(&file)
+                                            && config::atomic_write(&cache_path, &bytes).is_ok()
+                                        {
+                                            let _ = std::fs::remove_file(&file);
+                                            decoded_path = cache_path;
                                         }
                                     }
-                                    let px = crate::thumbs::small_image(&file);
-                                    (file, px)
+                                    let px = crate::thumbs::small_image(&decoded_path);
+                                    (decoded_path, px)
                                 },
                                 move |(file, px)| scoped(generation, PhoneMsg::PhotoThumbReady(r2.clone(), Some(file), px)),
                             );
