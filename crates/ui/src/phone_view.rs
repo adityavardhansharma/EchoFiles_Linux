@@ -155,20 +155,22 @@ enum DeviceState {
 fn cached_device_svg(
     p: &Palette,
     palette_rev: u64,
+    device_gen: u64,
     state: DeviceState,
     wallpaper: Option<&str>,
+    screen_rev: u64,
     battery: i32,
 ) -> svg::Handle {
     use std::cell::RefCell;
-    type Key = (u64, DeviceState, usize, usize, i32);
+    type Key = (u64, u64, DeviceState, Option<u64>, i32);
     thread_local! {
         static CACHE: RefCell<Option<(Key, svg::Handle)>> = const { RefCell::new(None) };
     }
     let key: Key = (
         palette_rev,
+        device_gen,
         state,
-        wallpaper.map_or(0, |w| w.as_ptr() as usize),
-        wallpaper.map_or(0, str::len),
+        wallpaper.map(|_| screen_rev),
         battery,
     );
     CACHE.with(|cell| {
@@ -547,7 +549,7 @@ impl App {
             PhonePicture::Photo => self.phone.screen.as_ref().map(|(_, b)| b.as_str()),
             PhonePicture::Echofiles => None,
         };
-        let handle = cached_device_svg(&self.palette, self.palette_rev, state, wall, battery);
+        let handle = cached_device_svg(&self.palette, self.palette_rev, self.phone.generation, state, wall, self.phone.screen_rev, battery);
         let mut layers: Vec<Element<'a, Message>> = vec![svg(handle).width(width).height(h).into()];
         let white = Color::WHITE;
         let soft = Color { a: 0.78, ..Color::WHITE };
