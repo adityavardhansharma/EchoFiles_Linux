@@ -82,33 +82,46 @@ pub fn start() {
     STARTED.call_once(|| {
         std::thread::Builder::new()
             .name("echofiles-scribe".into())
-            .spawn(|| loop {
-                let path = sock();
-                if let Ok(mut s) = UnixStream::connect(&path) {
-                    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
-                    let mut reply = String::new();
-                    let ok = writeln!(s, "bridge").is_ok() && BufReader::new(&s).read_line(&mut reply).is_ok() && reply.trim() == "ok";
-                    if ok && let Ok(reader) = s.try_clone() {
-                        let _ = s.set_read_timeout(None);
-                        let _ = reader.set_read_timeout(None);
-                        *OUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
-                        send_phones();
-                        announce(true);
-                        for line in BufReader::new(reader).lines() {
-                            let Ok(line) = line else { break };
-                            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-                            if v["t"] == "send"
-                                && let Some(id) = v["id"].as_str()
-                            {
-                                to_phone(id, v["body"].clone());
+            .spawn(|| {
+                let mut backoff_ms: u64 = 250;
+                loop {
+                    let path = sock();
+                    let mut connected = false;
+                    if let Ok(mut s) = UnixStream::connect(&path) {
+                        let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+                        let mut reply = String::new();
+                        let ok = writeln!(s, "bridge").is_ok() && BufReader::new(&s).read_line(&mut reply).is_ok() && reply.trim() == "ok";
+                        if ok && let Ok(reader) = s.try_clone() {
+                            connected = true;
+                            backoff_ms = 250;
+                            let _ = s.set_read_timeout(None);
+                            let _ = reader.set_read_timeout(None);
+                            *OUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+                            send_phones();
+                            announce(true);
+                            for line in BufReader::new(reader).lines() {
+                                let Ok(line) = line else { break };
+                                let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                                if v["t"] == "send"
+                                    && let Some(id) = v["id"].as_str()
+                                {
+                                    to_phone(id, v["body"].clone());
+                                }
                             }
+                            *OUT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                            announce(false);
                         }
-                        *OUT.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                        announce(false);
                     }
-                }
-                if !wait_for_socket(&path) {
-                    std::thread::sleep(Duration::from_secs(30));
+                    if !connected && path.exists() {
+                        // Stale/refused socket file on disk: back off instead of busy-spinning.
+                        std::thread::sleep(Duration::from_millis(backoff_ms));
+                        backoff_ms = (backoff_ms * 2).min(5_000);
+                        continue;
+                    }
+                    backoff_ms = 250;
+                    if !wait_for_socket(&path) {
+                        std::thread::sleep(Duration::from_secs(30));
+                    }
                 }
             })
             .ok();
