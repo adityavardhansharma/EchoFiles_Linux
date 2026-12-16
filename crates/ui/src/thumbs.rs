@@ -103,15 +103,22 @@ impl Thumbs {
                 cancel.store(true, Ordering::Relaxed);
             }
         }
+        let keep = ef_core::hw::thumb_cache_entries().min(KEEP);
         for (p, m) in items {
             // A changed file (new mtime) gets a new thumbnail.
-            if let Some((t, g, _)) = self.map.get_mut(&p)
+            if let Some((t, g, slot)) = self.map.get_mut(&p)
                 && *t == m
             {
-                // Touch recency in O(1) for true LRU behavior.
-                self.lru_clock = self.lru_clock.wrapping_add(1);
-                *g = self.lru_clock;
-                self.lru.push_back((self.lru_clock, p));
+                // Touch recency in O(1) only for settled entries (never push Slot::Pending into LRU).
+                if matches!(slot, Slot::Pending) {
+                    if let Some(c) = self.cancels.get(&p) {
+                        c.store(false, Ordering::Relaxed);
+                    }
+                } else {
+                    self.lru_clock = self.lru_clock.wrapping_add(1);
+                    *g = self.lru_clock;
+                    self.lru.push_back((self.lru_clock, p));
+                }
                 continue;
             }
             // Like Nautilus: no thumbnails for network or Drive files (each one reads the
@@ -119,6 +126,11 @@ impl Thumbs {
             if thumbnailable(&p) && !crate::remote::is_remote(&p) {
                 self.queue.push_back((p, m));
             }
+        }
+        // Compact stale LRU markers so scrolling in a folder with <= `keep` items never grows `lru` unboundedly.
+        if self.lru.len() > keep.saturating_mul(4) {
+            let map = &self.map;
+            self.lru.retain(|(stamp, path)| map.get(path).is_some_and(|(_, cur, _)| cur == stamp));
         }
         self.start()
     }
@@ -146,6 +158,7 @@ impl Thumbs {
         }
         self.cancels.remove(&path);
         if token.load(Ordering::Relaxed) {
+            self.remove_by_dir(&path);
             self.map.remove(&path);
             return self.start();
         }
@@ -394,8 +407,10 @@ pub(crate) fn head_preview(p: &Path) -> Option<Pixels> {
     }
     let mut data = Vec::with_capacity(128 << 10);
     std::fs::File::open(p).ok()?.take(128 << 10).read_to_end(&mut data).ok()?;
+    let orient = crate::jpeg::exif_orientation(&data);
     let img = image::load_from_memory_with_format(crate::jpeg::exif_thumbnail(&data)?, image::ImageFormat::Jpeg).ok()?;
-    let (width, height, rgba) = resize_simd(&img, SIZE);
+    let (rw, rh, raw) = resize_simd(&img, SIZE);
+    let (width, height, rgba) = crate::jpeg::apply_orientation(rw, rh, raw, orient);
     Some(Pixels { width, height, rgba: std::sync::Arc::new(rgba) })
 }
 
