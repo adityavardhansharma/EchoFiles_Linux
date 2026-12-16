@@ -69,6 +69,7 @@ pub struct FileListPipeline {
     ring_idx: usize,
     instance_count: u32,
     tile_slots: HashMap<u64, (u32, u32)>,
+    slot_keys: Vec<Option<u64>>,
     next_slot: u32,
 }
 
@@ -141,15 +142,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
 
-    var base = in.color;
-    if (in.params.z >= 1.0) {
-        let layer = i32(in.params.z - 1.0);
-        let tile = u32(in.params.w);
-        let tx = f32(tile % 16u);
-        let ty = f32(tile / 16u);
-        let tile_uv = (vec2<f32>(tx, ty) + clamp(in.uv, vec2<f32>(0.01), vec2<f32>(0.99))) / 16.0;
-        base = textureSample(atlas_tex, atlas_sampler, tile_uv, layer) * in.color;
-    }
+    let is_tex = in.params.z >= 1.0;
+    let layer = max(i32(in.params.z - 1.0), 0);
+    let tile = u32(max(in.params.w, 0.0));
+    let tx = f32(tile % 16u);
+    let ty = f32(tile / 16u);
+    let tile_uv = (vec2<f32>(tx, ty) + clamp(in.uv, vec2<f32>(0.01), vec2<f32>(0.99))) / 16.0;
+    let texel = textureSample(atlas_tex, atlas_sampler, tile_uv, layer);
+    let base = select(in.color, texel * in.color, is_tex);
 
     if (border > 0.0) {
         let inner = clamp(0.5 - (d + border), 0.0, 1.0);
@@ -310,6 +310,7 @@ impl shader::Pipeline for FileListPipeline {
             ring_idx: 0,
             instance_count: 0,
             tile_slots: HashMap::new(),
+            slot_keys: vec![None; (ATLAS_LAYERS * TILES_PER_LAYER) as usize],
             next_slot: 0,
         }
     }
@@ -324,6 +325,9 @@ impl FileListPipeline {
         let total = ATLAS_LAYERS * TILES_PER_LAYER;
         let slot = self.next_slot % total;
         self.next_slot = self.next_slot.wrapping_add(1);
+        if let Some(evicted) = self.slot_keys[slot as usize].replace(upload.key) {
+            self.tile_slots.remove(&evicted);
+        }
         let layer = slot / TILES_PER_LAYER;
         let in_layer = slot % TILES_PER_LAYER;
         let x = (in_layer % TILES_PER_ROW) * TILE_SIZE;
