@@ -158,6 +158,7 @@ impl App {
                 }
                 if action == "dnd-sync" {
                     self.settings.phone.dnd_sync = !self.settings.phone.dnd_sync;
+                    self.sync_phone_watchers();
                     self.send_phone_settings();
                     return self.persist_settings();
                 }
@@ -375,7 +376,10 @@ impl App {
             PhoneMsg::SendFiles => {
                 let name = self.phone_id().map(|i| self.phone_name(&i)).unwrap_or_else(|| "phone".into());
                 let generation = self.phone.generation;
-                background(move || portal_pick(&format!("Send to {name}"), false), move |r| scoped(generation, PhoneMsg::Picked(r)))
+                crate::app::background_blocking(
+                    move || portal_pick(&format!("Send to {name}"), false),
+                    move |r| scoped(generation, PhoneMsg::Picked(r)),
+                )
             }
             PhoneMsg::SendPaths(paths) => self.send_to_phone(paths),
             PhoneMsg::Picked(Ok(paths)) => {
@@ -426,14 +430,29 @@ impl App {
                 Task::none()
             }
             PhoneMsg::RetryPhotos => {
+                self.phone.generation = crate::pane::next_id();
                 self.phone.photos = None;
                 self.phone.photos_loading = false;
+                self.phone.photos_loading_at = None;
+                self.phone.photo_before = None;
+                self.phone.photo_more = false;
+                self.phone.remote_photos.clear();
+                self.phone.remote_ids.clear();
+                self.phone.remote_thumb.clear();
+                self.phone.photo_decoding.clear();
+                self.phone.photo_queue.clear();
+                self.phone.photo_thumbs.clear();
+                self.phone.photo_thumb_files.clear();
+                self.phone.photo_thumbs_lru.clear();
+                self.phone.thumb_wait.clear();
+                self.phone.photo_jobs = 0;
                 self.request_photos();
                 Task::none()
             }
             PhoneMsg::Screen(path, b64) => {
                 if let Some(b) = b64 {
                     self.phone.screen = Some((path, b));
+                    self.phone.screen_rev = self.phone.screen_rev.wrapping_add(1);
                 }
                 Task::none()
             }
@@ -463,6 +482,7 @@ impl App {
             PhoneMsg::PhotoQueue => self.pump_photo_thumbs(),
             PhoneMsg::PhotoThumbReady(remote, file, px) => {
                 self.phone.photo_jobs = self.phone.photo_jobs.saturating_sub(1);
+                self.phone.photo_decoding.remove(&remote);
                 let handle = px.map(|p| {
                     let rgba = Arc::try_unwrap(p.rgba).unwrap_or_else(|a| (*a).clone());
                     iced::advanced::image::Handle::from_rgba(p.width, p.height, rgba)
@@ -473,9 +493,12 @@ impl App {
             }
             PhoneMsg::PhotosMore => {
                 if self.phone.photo_more
+                    && !self.phone.photos_loading
                     && let (Some(s), Some(id), Some((before, before_id))) = (service(), self.phone_id(), self.phone.photo_before)
+                    && s.send_packet(&id, "echofiles.photos.request", ef_phone::json!({"before":before,"beforeId":before_id,"limit":250}))
                 {
-                    s.send_packet(&id, "echofiles.photos.request", ef_phone::json!({"before":before,"beforeId":before_id}));
+                    self.phone.photos_loading = true;
+                    self.phone.photos_loading_at = Some(Instant::now());
                 }
                 self.phone.photo_limit += PHOTOS_PAGE;
                 self.want_photo_thumbs()
@@ -500,7 +523,7 @@ impl App {
             }
             PhoneMsg::PhotosSaveTo => {
                 let generation = self.phone.generation;
-                background(
+                crate::app::background_blocking(
                     || portal_pick("Save photos to", true).map(|v| v.into_iter().next()),
                     move |r| scoped(generation, PhoneMsg::SaveFolder(r)),
                 )
@@ -690,14 +713,7 @@ impl App {
                 self.settings.phone.files = on;
                 if !on {
                     for state in self.phone.states.values_mut() {
-                        state.generation = crate::pane::next_id();
-                        state.want = None;
-                        state.mounting = false;
-                        state.photos = None;
-                        state.photos_loading = false;
-                        if let Some((m, _)) = state.mount.take() {
-                            std::thread::spawn(move || m.unmount());
-                        }
+                        state.clear_files_state();
                     }
                 }
                 self.send_phone_settings();
@@ -706,6 +722,7 @@ impl App {
             }
             PhoneMsg::SetClipboard(on) => {
                 self.settings.phone.clipboard = on;
+                self.sync_phone_watchers();
                 self.send_phone_settings();
                 self.persist_settings()
             }
@@ -744,7 +761,7 @@ impl App {
                 self.settings.phone.picture = p;
                 self.persist_settings()
             }
-            PhoneMsg::ChangeSaveTo => background(
+            PhoneMsg::ChangeSaveTo => crate::app::background_blocking(
                 || portal_pick("Save files from the phone to", true).map(|v| v.into_iter().next()),
                 |r| match r {
                     Ok(Some(p)) => Message::Phone(PhoneMsg::SaveTo(p)),
