@@ -18,7 +18,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 object Photos : Plugin {
@@ -41,6 +40,12 @@ object Photos : Plugin {
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresCharging(true).build()
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("camera-backup", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<BackupWorker>(15, TimeUnit.MINUTES).setConstraints(constraints).build())
+    }
+    override fun stop(ctx: Context) {
+        val entries = pendingAck.keys.toList()
+        for (k in entries) {
+            pendingAck.remove(k)?.cancel()
+        }
     }
     override fun onPacket(ctx: Context, laptop: String, type: String, body: JSONObject) {
         if (type == "echofiles.backup.ack") {
@@ -78,8 +83,16 @@ object Photos : Plugin {
                     } finally {
                         bitmap.recycle()
                     }
-                    Connect.sendBytes("echofiles.photos.thumb", JSONObject().put("id", body.getLong("id")).put("filename", "${body.getLong("id")}.jpg"), out.toByteArray())
-                } else Connect.sendUri(uri, "echofiles.photos.file", body)
+                    val sent = Connect.sendBytes("echofiles.photos.thumb", JSONObject().put("id", body.getLong("id")).put("filename", "${body.getLong("id")}.jpg"), out.toByteArray(), to = laptop)
+                    if (sent == null) {
+                        Connect.send("echofiles.photos.error", JSONObject().put("requestId", body.optString("requestId")).put("id", body.optLong("id", -1)).put("message", "Could not send thumbnail"), laptop)
+                    }
+                } else {
+                    val sent = Connect.sendUri(uri, "echofiles.photos.file", body, to = laptop)
+                    if (sent == null) {
+                        Connect.send("echofiles.photos.error", JSONObject().put("requestId", body.optString("requestId")).put("id", body.optLong("id", -1)).put("message", "Could not send photo"), laptop)
+                    }
+                }
             } } catch (e: Exception) {
                 Connect.send("echofiles.photos.error", JSONObject().put("requestId", body.optString("requestId")).put("id", body.optLong("id", -1)).put("message", e.message ?: "Allow photo access on the phone"), laptop)
             }
@@ -87,19 +100,6 @@ object Photos : Plugin {
     }
 }
 class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
-    private fun quickSha256(ctx: Context, uri: android.net.Uri): String? = runCatching {
-        val md = MessageDigest.getInstance("SHA-256")
-        val buf = ByteArray(64 * 1024)
-        ctx.contentResolver.openInputStream(uri)?.use { input ->
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                md.update(buf, 0, n)
-            }
-        } ?: return null
-        md.digest().joinToString("") { "%02x".format(it) }
-    }.getOrNull()
-
     override suspend fun doWork(): Result = coroutineScope {
         if (!Prefs.on(applicationContext, "backup", false) || !Prefs.on(applicationContext, "photos")) return@coroutineScope Result.success()
         // A chronological backup cursor must never skip items hidden by partial access.
@@ -120,30 +120,52 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     batch.add(c.getLong(0) to c.getLong(1))
                 }
             } ?: return@coroutineScope Result.retry()
-            // 4x concurrent uploads with pre-transfer SHA-256 hash dedup and ordered cursor advance.
+            // 4x concurrent uploads with incremental ordered cursor advance so partial failures
+            // never re-upload already-acknowledged leading items.
             val sem = Semaphore(4)
-            val results = batch.map { (id, date) ->
+            val done = BooleanArray(batch.size)
+            val cursorLock = Any()
+            var nextCommit = 0
+            var commitFailed = false
+            val results = batch.mapIndexed { index, (id, date) ->
                 async(Dispatchers.IO) {
                     sem.withPermit {
                         if (isStopped || !Prefs.on(ctx, "backup", false) || Connect.laptopId != laptop) return@withPermit false
                         val uri = ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), id)
-                        val sha256 = quickSha256(ctx, uri)
-                        val request = java.util.UUID.randomUUID().toString()
-                        val ack = Photos.expectAck(request)
-                        try {
-                            val body = JSONObject().put("photoId", id).put("date", date).put("requestId", request)
-                            if (sha256 != null) body.put("sha256", sha256)
-                            Connect.sendUri(uri, "echofiles.backup", body) ?: return@withPermit false
-                            withTimeoutOrNull(120_000L) { ack.await() } == true
-                        } finally { Photos.forgetAck(request) }
+                        // Skip permanently missing/unreadable MediaStore rows so a single deleted
+                        // item at batch[0] cannot wedge cursor advancement and re-upload 49 photos forever.
+                        val readable = runCatching {
+                            ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize >= 0 } ?: false
+                        }.getOrDefault(false)
+                        val ok = if (!readable) {
+                            true
+                        } else {
+                            val request = java.util.UUID.randomUUID().toString()
+                            val ack = Photos.expectAck(request)
+                            try {
+                                val body = JSONObject().put("photoId", id).put("date", date).put("requestId", request)
+                                Connect.sendUri(uri, "echofiles.backup", body, to = laptop) ?: return@withPermit false
+                                withTimeoutOrNull(120_000L) { ack.await() } == true
+                            } finally { Photos.forgetAck(request) }
+                        }
+                        if (ok) {
+                            synchronized(cursorLock) {
+                                done[index] = true
+                                while (!commitFailed && nextCommit < batch.size && done[nextCommit]) {
+                                    val (bid, bdate) = batch[nextCommit]
+                                    if (!Prefs.setBackupCursor(ctx, laptop, bdate, bid)) {
+                                        commitFailed = true
+                                        break
+                                    }
+                                    nextCommit++
+                                }
+                            }
+                        }
+                        ok
                     }
                 }
             }.awaitAll()
-            for (i in batch.indices) {
-                if (!results[i]) return@coroutineScope Result.retry()
-                val (id, date) = batch[i]
-                if (!Prefs.setBackupCursor(ctx, laptop, date, id)) return@coroutineScope Result.retry()
-            }
+            if (commitFailed || results.any { !it }) return@coroutineScope Result.retry()
             Result.success()
         } catch (_: Exception) { Result.retry() }
     }
