@@ -132,10 +132,13 @@ impl Core {
 
     /// Connect straight to a laptop (from a QR code or a typed address).
     pub fn connect(&self, host: String, port: u16) -> bool {
-        match format!("{host}:{port}").parse::<std::net::SocketAddr>() {
-            Ok(a) => {
+        let clean = host.trim().trim_start_matches('[').trim_end_matches(']');
+        let clean = clean.split('%').next().unwrap_or(clean);
+        match clean.parse::<std::net::IpAddr>() {
+            Ok(ip) => {
+                let a = std::net::SocketAddr::new(ip, port);
                 self.svc.connect_to(a);
-                self.svc.announce_to(std::net::SocketAddr::new(a.ip(), ef_phone::UDP_PORT));
+                self.svc.announce_to(std::net::SocketAddr::new(ip, ef_phone::UDP_PORT));
                 true
             }
             Err(_) => false,
