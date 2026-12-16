@@ -269,9 +269,12 @@ pub struct App {
     pub(crate) window_size: iced::Size,
     /// Background size of the selected folders: (what was measured, totals, cancel).
     pub(crate) sel_size: Option<(Vec<PathBuf>, Arc<ef_core::ops::DirSize>, Arc<AtomicBool>)>,
-    /// The selection `sel_size` was last derived from: (pane, listing, mode) and its bits.
+    /// The selection `sel_size` was last derived from: (pane, listing rev, mode) and its bits.
     /// Messages that leave it unchanged skip rebuilding up to 10,000 folder paths.
-    sel_seen: ((u64, usize, bool), Vec<u64>),
+    sel_seen: ((u64, u64, bool), Vec<u64>),
+    /// Set when an inotify event was throttled during a bulk transfer/job so the next tick
+    /// flushes one clean trailing reload instead of dropping the change.
+    pub(crate) pending_bulk_reload: bool,
 }
 
 /// The palette as an iced theme: accent as primary, so hovered scrollbars and selected
@@ -344,7 +347,58 @@ pub(crate) fn io_pool() -> &'static rayon::ThreadPool {
     })
 }
 
-/// Run blocking work on the bounded worker pool and deliver its result as a message.
+/// Run long-blocking or user-interactive work (OAuth sign-in, portal file pickers,
+/// archive extract/compress) on a dedicated OS thread so it can never starve [`io_pool`].
+pub fn background_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    to: impl Fn(T) -> Message + Send + 'static,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            let (tx, rx) = iced::futures::channel::oneshot::channel();
+            std::thread::Builder::new()
+                .name("ef-blocking".into())
+                .spawn(move || {
+                    let _ = tx.send(work());
+                })
+                .ok();
+            rx.await
+        },
+        move |r| match r {
+            Ok(v) => to(v),
+            Err(_) => Message::Tick,
+        },
+    )
+}
+
+/// Like [`background_blocking`], but converts thread spawn failure or panic via `on_abort`
+/// so tracked UI jobs are always removed even if the worker aborts abnormally.
+pub fn background_blocking_fallible<T: Send + 'static, E: Send + 'static>(
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+    on_abort: impl Fn(String) -> E + Send + 'static,
+    to: impl Fn(Result<T, E>) -> Message + Send + 'static,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            let (tx, rx) = iced::futures::channel::oneshot::channel();
+            let spawn_res = std::thread::Builder::new().name("ef-blocking".into()).spawn(move || {
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+                let _ = tx.send(res);
+            });
+            if let Err(e) = spawn_res {
+                return Err(on_abort(format!("Could not start background worker: {e}")));
+            }
+            match rx.await {
+                Ok(Ok(r)) => r,
+                Ok(Err(_)) => Err(on_abort("Background task panicked.".into())),
+                Err(_) => Err(on_abort("Background task aborted.".into())),
+            }
+        },
+        to,
+    )
+}
+
+/// Run short blocking work on the bounded worker pool and deliver its result as a message.
 pub fn background<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     to: impl Fn(T) -> Message + Send + 'static,
@@ -565,6 +619,7 @@ impl App {
             window_size: iced::Size::new(1280.0, 800.0),
             sel_size: None,
             sel_seen: Default::default(),
+            pending_bulk_reload: false,
             settings,
         };
         let mut tasks = vec![app.load_active(start)];
@@ -868,6 +923,7 @@ impl App {
     /// active pairing/ringing/uploads). At idle, the app drops to a low-frequency timer.
     fn needs_fast_tick(&self) -> bool {
         !self.toasts.is_empty()
+            || self.pending_bulk_reload
             || self.index_dirty.is_some()
             || self.index_stale.is_some()
             || self.phone.ringing.is_some()
@@ -888,7 +944,17 @@ impl App {
         self.phone_tick();
         let space = self.refresh_drive_space();
         let cloud = self.cloud_tick();
-        Task::batch([space, cloud, self.index_tick()])
+        let bulk_reload = if self.pending_bulk_reload
+            && self.last_bulk_reload.is_none_or(|t| t.elapsed() >= Duration::from_millis(350))
+        {
+            self.pending_bulk_reload = false;
+            self.last_bulk_reload = Some(Instant::now());
+            let ids: Vec<u64> = self.tabs[self.tab].panes.iter().filter(|p| !p.special()).map(|p| p.id).collect();
+            Task::batch(ids.into_iter().map(|id| self.reload_pane(id)))
+        } else {
+            Task::none()
+        };
+        Task::batch([space, cloud, bulk_reload, self.index_tick()])
     }
 
     // ------------------------------------------------------------------ windows
@@ -996,7 +1062,7 @@ impl App {
     /// Count the selected folders' sizes in the background for the status bar.
     fn sync_selection_size(&mut self) {
         let pane = self.pane();
-        let key = (pane.id, pane.loaded.as_ref().map_or(0, |l| Arc::as_ptr(l) as usize), self.mode == Mode::Files);
+        let key = (pane.id, pane.loaded.as_ref().map_or(0, |l| l.listing.rev), self.mode == Mode::Files);
         if self.sel_seen.0 == key && self.sel_seen.1 == pane.selected {
             return;
         }
@@ -2005,6 +2071,8 @@ impl App {
             // frames and CPU wakeups. Theme updates arrive immediately via inotify.
             iced::time::every(Duration::from_secs(if self.needs_fast_tick() {
                 1
+            } else if self.cloud.status.values().any(|s| s.mounted) {
+                15
             } else if self.window.is_some() {
                 60
             } else {
