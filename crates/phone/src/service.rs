@@ -94,6 +94,7 @@ const LAPTOP_ONLY: &[&str] = &[
 /// What only a phone sends (its state, replies and media).
 const PHONE_ONLY: &[&str] = &[
     "echofiles.capture",
+    "echofiles.fs.invalidate",
     "echofiles.lock",
     "echofiles.photos",
     "echofiles.photos.error",
@@ -156,12 +157,14 @@ fn bluetooth_ok(kind: &str) -> bool {
 }
 
 type Tracer = Box<dyn Fn(&str) + Send + Sync>;
-static TRACE: std::sync::OnceLock<Option<Tracer>> = std::sync::OnceLock::new();
+static TRACE: std::sync::RwLock<Option<Tracer>> = std::sync::RwLock::new(None);
+static TRACE_ENV_INIT: std::sync::Once = std::sync::Once::new();
 
-/// Send a line per packet to `f` (first call wins). Without it, `EF_PHONE_LOG=1` prints to
-/// stderr.
+/// Send a line per packet to `f` (replaces any previous tracer, e.g. across service restarts).
+/// Without it, `EF_PHONE_LOG=1` prints to stderr.
 pub fn trace_to(f: impl Fn(&str) + Send + Sync + 'static) {
-    let _ = TRACE.set(Some(Box::new(f)));
+    TRACE_ENV_INIT.call_once(|| {});
+    *TRACE.write().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
 }
 
 fn trace(what: &str) {
@@ -169,8 +172,15 @@ fn trace(what: &str) {
     if what.ends_with("echofiles.scribe.audio") {
         return;
     }
-    let t = TRACE.get_or_init(|| std::env::var_os("EF_PHONE_LOG").map(|_| Box::new(|l: &str| eprintln!("phone: {l}")) as Tracer));
-    if let Some(f) = t {
+    TRACE_ENV_INIT.call_once(|| {
+        if std::env::var_os("EF_PHONE_LOG").is_some() {
+            let mut slot = TRACE.write().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(Box::new(|l: &str| eprintln!("phone: {l}")));
+            }
+        }
+    });
+    if let Some(f) = TRACE.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
         f(what);
     }
 }
@@ -933,9 +943,31 @@ impl Service {
 
     /// Save an offered file into `dir` (a free name is picked if one's taken).
     pub fn accept_file(&self, transfer: u64, dir: PathBuf) {
-        let Some(permit) = Permit::take(&self.inner.transfer_slots, 8) else { return };
-        let Some(o) = self.inner.offers.lock().unwrap().remove(&transfer) else { return };
+        let Some(o) = self.inner.offers.lock().unwrap().remove(&transfer) else {
+            (self.inner.emit)(Event::TransferDone {
+                id: String::new(),
+                transfer,
+                upload: false,
+                result: Err("Transfer offer is no longer available.".into()),
+            });
+            return;
+        };
+        let Some(permit) = Permit::take(&self.inner.transfer_slots, 8) else {
+            (self.inner.emit)(Event::TransferDone {
+                id: o.device,
+                transfer,
+                upload: false,
+                result: Err("Too many concurrent transfers.".into()),
+            });
+            return;
+        };
         if o.created.elapsed() > Duration::from_secs(300) || !self.inner.authorized(&o.device, &o.cert, o.generation) {
+            (self.inner.emit)(Event::TransferDone {
+                id: o.device,
+                transfer,
+                upload: false,
+                result: Err("Transfer offer expired or unauthorized.".into()),
+            });
             return;
         }
         self.inner.transfers.lock().unwrap().insert(transfer, Arc::new(AtomicBool::new(false)));
@@ -949,9 +981,34 @@ impl Service {
     /// Save an offered file directly into an already-open file descriptor (zero-copy receive
     /// for Android `MediaStore.Downloads` `IS_PENDING=1` entries without double-copying via cache).
     pub fn accept_file_fd(&self, transfer: u64, file: std::fs::File, label: PathBuf) {
-        let Some(permit) = Permit::take(&self.inner.transfer_slots, 8) else { return };
-        let Some(o) = self.inner.offers.lock().unwrap().remove(&transfer) else { return };
+        let Some(o) = self.inner.offers.lock().unwrap().remove(&transfer) else {
+            drop(file);
+            (self.inner.emit)(Event::TransferDone {
+                id: String::new(),
+                transfer,
+                upload: false,
+                result: Err("Transfer offer is no longer available.".into()),
+            });
+            return;
+        };
+        let Some(permit) = Permit::take(&self.inner.transfer_slots, 8) else {
+            drop(file);
+            (self.inner.emit)(Event::TransferDone {
+                id: o.device,
+                transfer,
+                upload: false,
+                result: Err("Too many concurrent transfers.".into()),
+            });
+            return;
+        };
         if o.created.elapsed() > Duration::from_secs(300) || !self.inner.authorized(&o.device, &o.cert, o.generation) {
+            drop(file);
+            (self.inner.emit)(Event::TransferDone {
+                id: o.device,
+                transfer,
+                upload: false,
+                result: Err("Transfer offer expired or unauthorized.".into()),
+            });
             return;
         }
         self.inner.transfers.lock().unwrap().insert(transfer, Arc::new(AtomicBool::new(false)));
@@ -1897,6 +1954,9 @@ fn download_to_fd(inner: &Arc<Inner>, transfer: u64, o: Offer, mut file: std::fs
         }
         Ok(label)
     })();
+    // Close the descriptor before notifying the caller so Android MediaProvider can publish or
+    // delete the IS_PENDING entry without racing against an open write FD.
+    drop(file);
     (inner.emit)(Event::TransferDone { id: o.device, transfer, upload: false, result: result.map_err(|e| e.to_string()) });
 }
 
