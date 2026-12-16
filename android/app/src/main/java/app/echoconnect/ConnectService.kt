@@ -4,14 +4,18 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -27,18 +31,33 @@ import app.echoconnect.clipboard.ClipboardSync
 class ConnectService : Service() {
     private var multicast: WifiManager.MulticastLock? = null
     private val main = Handler(Looper.getMainLooper())
+    @Volatile private var destroyed = false
     private val releaseMulticast = Runnable {
         runCatching { multicast?.takeIf { it.isHeld }?.release() }
     }
     private val net = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            main.postDelayed({ announceBurst() }, 1500)
+            if (!destroyed) main.postDelayed({ announceBurst() }, 1500)
         }
     }
-    @Volatile private var transferTicking = false
+    private val btStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                BluetoothAdapter.STATE_ON -> lifecycleExec.execute {
+                    if (!destroyed && Connect.running) BluetoothLink.start(applicationContext)
+                }
+                BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> lifecycleExec.execute {
+                    BluetoothLink.stop()
+                }
+            }
+        }
+    }
+    @Volatile private var btReceiverRegistered = false
+    private var transferTicking = false
     private val transferTick = object : Runnable {
         override fun run() {
-            if (Connect.state.value.transfers.any { !it.finished }) {
+            if (!destroyed && Connect.state.value.transfers.any { !it.finished }) {
                 Connect.tickTransfers()
                 main.postDelayed(this, 250)
             } else {
@@ -48,6 +67,7 @@ class ConnectService : Service() {
     }
 
     private fun announceBurst() {
+        if (destroyed) return
         val lock = multicast
         if (lock != null && !lock.isHeld) {
             runCatching { lock.acquire() }
@@ -59,9 +79,11 @@ class ConnectService : Service() {
     }
 
     private fun ensureTransferTick() {
-        if (!transferTicking) {
-            transferTicking = true
-            main.post(transferTick)
+        main.post {
+            if (!destroyed && !transferTicking) {
+                transferTicking = true
+                transferTick.run()
+            }
         }
     }
 
@@ -76,14 +98,29 @@ class ConnectService : Service() {
         }
         val cm = getSystemService(ConnectivityManager::class.java)
         cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), net)
+        runCatching {
+            val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(btStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(btStateReceiver, filter)
+            }
+            btReceiverRegistered = true
+        }
         val appCtx = applicationContext
-        Work.run {
+        lifecycleExec.execute {
+            if (destroyed) return@execute
             Connect.start()
+            if (destroyed) {
+                Connect.stop()
+                return@execute
+            }
             BluetoothLink.start(appCtx)
             NsdDiscovery.start(appCtx, android.os.Build.MODEL ?: "Phone", Connect.port().toInt()) { host, port ->
                 Work.run { Connect.connect(host, port) }
             }
             main.post {
+                if (destroyed) return@post
                 ClipboardSync.startWatching(appCtx)
                 announceBurst()
                 refresh(appCtx)
@@ -97,14 +134,19 @@ class ConnectService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         activeInstance = null
-        NsdDiscovery.stop()
+        if (btReceiverRegistered) {
+            runCatching { unregisterReceiver(btStateReceiver) }
+            btReceiverRegistered = false
+        }
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(net) }
         main.removeCallbacksAndMessages(null)
         transferTicking = false
         runCatching { multicast?.takeIf { it.isHeld }?.release() }
         ClipboardSync.stopReader()
-        Work.run {
+        lifecycleExec.execute {
+            NsdDiscovery.stop()
             BluetoothLink.stop()
             Connect.stop()
         }
@@ -113,6 +155,9 @@ class ConnectService : Service() {
 
     companion object {
         @Volatile private var activeInstance: ConnectService? = null
+        private val lifecycleExec = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+            Thread(task, "connect-lifecycle").apply { isDaemon = true }
+        }
 
         fun start(ctx: Context) {
             runCatching { ctx.startForegroundService(Intent(ctx, ConnectService::class.java)) }
