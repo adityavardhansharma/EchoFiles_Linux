@@ -23,9 +23,32 @@ pub struct EchoFsQuicClient {
 }
 
 impl EchoFsQuicClient {
-    pub async fn connect(remote: SocketAddr, fingerprint: String) -> io::Result<Self> {
+    pub async fn connect(remote: SocketAddr, fingerprint: String, token: String) -> io::Result<Self> {
         let (endpoint, conn) = quic::connect_peer(remote, Some(fingerprint), None).await?;
-        Ok(Self { endpoint, conn })
+        let client = Self { endpoint, conn };
+        if !token.is_empty() {
+            match client.rpc(&FsRequest::Auth { token }).await? {
+                FsResponse::Ok => {}
+                FsResponse::Err { errno, message } => {
+                    client.close();
+                    if errno == libc::EINVAL {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Unsupported,
+                            "Update EchoConnect on your phone to match this EchoFiles version.",
+                        ));
+                    }
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("EchoFS auth rejected (errno {errno}): {message}"),
+                    ));
+                }
+                _ => {
+                    client.close();
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected EchoFS auth reply"));
+                }
+            }
+        }
+        Ok(client)
     }
 
     async fn rpc(&self, req: &FsRequest) -> io::Result<FsResponse> {
